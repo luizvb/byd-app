@@ -43,9 +43,10 @@ class LauncherWidgetAdapter(
         fun onEqToggleChanged(enabled: Boolean)
         fun onOpenDiagnostics()
         fun onHotDayStartNow()
+        fun onOpenClimatePanel()
         fun onToggleSentry(enabled: Boolean)
         fun onToggleWebServer(enabled: Boolean)
-        fun onTestCluster()
+        fun onDetectCarPlay()
         fun onStartVoice()
         fun onBackupNow()
         fun onCheckOta()
@@ -140,7 +141,7 @@ class LauncherWidgetAdapter(
             WidgetType.TELEMETRY_TRIPS -> bindTelemetryTrips(b.widgetBody)
             WidgetType.SENTRY_DASHCAM -> bindSentryDashcam(b.widgetBody)
             WidgetType.REMOTE_CONNECTED -> bindRemoteConnected(b.widgetBody)
-            WidgetType.CLUSTER_CARPLAY -> bindClusterCarPlay(b.widgetBody)
+            WidgetType.CARPLAY_PROJECTION -> bindCarPlayProjection(b.widgetBody)
             WidgetType.VOICE_MAINTENANCE -> bindVoiceMaintenance(b.widgetBody)
         }
     }
@@ -163,7 +164,8 @@ class LauncherWidgetAdapter(
     }
 
     private fun bindDriveModes(container: LinearLayout) {
-        val status = infoText("Modo: ${prefs.driveMode} · Dir: ${prefs.steeringFeel} · Freio: ${prefs.brakeFeel}", 0xFF94A3B8.toInt())
+        fun brakeLabel(): String = if (prefs.brakeFeel.equals("Sport", ignoreCase = true)) "Sport" else "Normal"
+        val status = infoText("Modo: ${prefs.driveMode} · Dir: ${prefs.steeringFeel} · Freio: ${brakeLabel()}", 0xFF94A3B8.toInt())
         container.addView(status)
 
         val row = LinearLayout(context).apply {
@@ -178,28 +180,121 @@ class LauncherWidgetAdapter(
                 btn.setTextColor(if (active) 0xFF0B0F17.toInt() else 0xFFE2E8F0.toInt())
             }
         }
-        listOf("Eco" to VehicleAction.DRIVE_MODE_ECO, "Normal" to VehicleAction.DRIVE_MODE_NORMAL, "Sport" to VehicleAction.DRIVE_MODE_SPORT).forEach { (mode, action) ->
+        listOf("Eco" to VehicleAction.DRIVE_MODE_ECO, "Normal" to VehicleAction.DRIVE_MODE_NORMAL, "Sport" to VehicleAction.DRIVE_MODE_SPORT).forEachIndexed { idx, (mode, action) ->
             val btn = pillButton(mode, primary = mode.equals(prefs.driveMode, ignoreCase = true)) {
                 prefs.driveMode = mode
                 prefs.ecoModeEnabled = (mode == "Eco")
-                status.text = "Modo: $mode · Dir: ${prefs.steeringFeel} · Freio: ${prefs.brakeFeel}"
+                status.text = "Modo: $mode · Dir: ${prefs.steeringFeel} · Freio: ${brakeLabel()}"
                 updateModeStyles(mode)
                 callbacks.onVehicleAction(action)
             }
             modeButtons.add(mode to btn)
-            val lp = LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(6) }
+            val lp = LinearLayout.LayoutParams(0, dp(36), 1f).apply {
+                if (idx < 2) marginEnd = dp(6)
+            }
             row.addView(btn, lp)
         }
         container.addView(row)
+
+        container.addView(infoText("Sistema de Freio", 0xFF94A3B8.toInt()))
+        val brakeRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(2), 0, dp(4))
+        }
+        val brakeButtons = mutableListOf<Pair<String, TextView>>()
+        fun updateBrakeStyles(activeBrake: String) {
+            brakeButtons.forEach { (b, btn) ->
+                val active = b.equals(activeBrake, ignoreCase = true)
+                btn.setBackgroundResource(if (active) R.drawable.bg_btn_primary_obsidian else R.drawable.bg_btn_secondary_obsidian)
+                btn.setTextColor(if (active) 0xFF0B0F17.toInt() else 0xFFE2E8F0.toInt())
+            }
+        }
+        listOf("Normal" to VehicleAction.BRAKE_COMFORT, "Sport" to VehicleAction.BRAKE_SPORT).forEachIndexed { idx, (feel, action) ->
+            val btn = pillButton(feel, primary = feel.equals(brakeLabel(), ignoreCase = true)) {
+                prefs.brakeFeel = feel
+                status.text = "Modo: ${prefs.driveMode} · Dir: ${prefs.steeringFeel} · Freio: $feel"
+                updateBrakeStyles(feel)
+                callbacks.onVehicleAction(action)
+            }
+            brakeButtons.add(feel to btn)
+            val lp = LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+                if (idx == 0) marginEnd = dp(6)
+            }
+            brakeRow.addView(btn, lp)
+        }
+        container.addView(brakeRow)
         container.addView(switchRow("Somente em P (Park)", prefs.applyOnlyInPark) { prefs.applyOnlyInPark = it })
     }
 
     private fun bindLaneKeep(container: LinearLayout) {
-        container.addView(switchRow("Assist. Faixa (LKA/LDW)", prefs.laneKeepEnabled) {
-            prefs.laneKeepEnabled = it
-            if (!it) callbacks.onVehicleAction(VehicleAction.LKA_OFF)
-        })
-        container.addView(infoText("Ajustável em Config → Avançado → Diagnóstico.", 0xFF94A3B8.toInt()))
+        fun modeLabel(mode: String): String = when {
+            mode.equals("Avisos", true) -> "Avisos"
+            mode.equals("Manutencao", true) || mode.equals("Manutenção", true) -> "Manutenção"
+            else -> "Off"
+        }
+        val status = infoText("Faixa: ${modeLabel(prefs.laneAssistMode)} · Assist.: ${prefs.laneAssistFeel}", 0xFF94A3B8.toInt())
+        container.addView(status)
+
+        val modeRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        val modeButtons = mutableListOf<Pair<String, TextView>>()
+        fun updateModeStyles(active: String) {
+            modeButtons.forEach { (key, btn) ->
+                val isActive = key.equals(active, ignoreCase = true)
+                btn.setBackgroundResource(if (isActive) R.drawable.bg_btn_primary_obsidian else R.drawable.bg_btn_secondary_obsidian)
+                btn.setTextColor(if (isActive) 0xFF0B0F17.toInt() else 0xFFE2E8F0.toInt())
+            }
+        }
+        listOf(
+            Triple("Off", "Off", VehicleAction.LKA_OFF),
+            Triple("Avisos", "Avisos", VehicleAction.LANE_ASSIST_WARNING),
+            Triple("Manutencao", "Manut.", VehicleAction.LANE_ASSIST_KEEP)
+        ).forEachIndexed { idx, (key, label, action) ->
+            val btn = pillButton(label, primary = key.equals(prefs.laneAssistMode, ignoreCase = true)) {
+                prefs.laneAssistMode = key
+                updateModeStyles(key)
+                status.text = "Faixa: ${modeLabel(key)} · Assist.: ${prefs.laneAssistFeel}"
+                callbacks.onVehicleAction(action)
+            }
+            modeButtons.add(key to btn)
+            val lp = LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+                if (idx < 2) marginEnd = dp(6)
+            }
+            modeRow.addView(btn, lp)
+        }
+        container.addView(modeRow)
+
+        val feelRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(2), 0, dp(2))
+        }
+        val feelButtons = mutableListOf<Pair<String, TextView>>()
+        fun updateFeelStyles(active: String) {
+            feelButtons.forEach { (key, btn) ->
+                val isActive = key.equals(active, ignoreCase = true)
+                btn.setBackgroundResource(if (isActive) R.drawable.bg_btn_primary_obsidian else R.drawable.bg_btn_secondary_obsidian)
+                btn.setTextColor(if (isActive) 0xFF0B0F17.toInt() else 0xFFE2E8F0.toInt())
+            }
+        }
+        listOf(
+            "Normal" to VehicleAction.LANE_ASSIST_NORMAL,
+            "Sport" to VehicleAction.LANE_ASSIST_SPORT
+        ).forEachIndexed { idx, (feel, action) ->
+            val btn = pillButton(feel, primary = feel.equals(prefs.laneAssistFeel, ignoreCase = true)) {
+                prefs.laneAssistFeel = feel
+                updateFeelStyles(feel)
+                status.text = "Faixa: ${modeLabel(prefs.laneAssistMode)} · Assist.: $feel"
+                callbacks.onVehicleAction(action)
+            }
+            feelButtons.add(feel to btn)
+            val lp = LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+                if (idx == 0) marginEnd = dp(6)
+            }
+            feelRow.addView(btn, lp)
+        }
+        container.addView(feelRow)
     }
 
     private fun bindSensors(container: LinearLayout) {
@@ -213,11 +308,8 @@ class LauncherWidgetAdapter(
         container.addView(switchRow("Desligar Alerta Limite Velocidade ao ligar", prefs.speedLimitAlertOff) {
             prefs.speedLimitAlertOff = it
         })
-        container.addView(switchRow("Desligar Alerta de Fadiga / Distração", prefs.fatigueAlertOff) {
-            prefs.fatigueAlertOff = it
-        })
-        container.addView(switchRow("Desligar Alerta Presença Infantil", prefs.childPresenceAlertOff) {
-            prefs.childPresenceAlertOff = it
+        container.addView(actionButton("Desligar Alerta Velocidade agora") {
+            callbacks.onVehicleAction(VehicleAction.SPEED_LIMIT_OFF)
         })
     }
 
@@ -265,6 +357,14 @@ class LauncherWidgetAdapter(
     }
 
     private fun bindClimateComfort(container: LinearLayout) {
+        val s = callbacks.getSnapshot()
+        val cycleShort = if (s.acCycleMode == br.com.songplus.companion.automation.AcCycleMode.INTERNAL) "Recirc." else "Externo"
+        container.addView(
+            infoText(
+                "A/C: ${s.climateShortLabel()} · $cycleShort · Bancos: ${s.seatShortLabel()}",
+                0xFFE2E8F0.toInt()
+            )
+        )
         container.addView(switchRow("Hot Day Start (≥ ${prefs.hotDayTempThresholdC}°C: A/C Max + fresta)", prefs.hotDayStartEnabled) {
             prefs.hotDayStartEnabled = it
         })
@@ -275,10 +375,12 @@ class LauncherWidgetAdapter(
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(4), 0, 0)
         }
-        val btnHot = pillButton("Resfriar agora", primary = true) { callbacks.onHotDayStartNow() }
-        val btnDefrost = pillButton("Desembaçar", primary = false) { callbacks.onVehicleAction(VehicleAction.AC_DEFROST) }
-        row.addView(btnHot, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(6) })
-        row.addView(btnDefrost, LinearLayout.LayoutParams(0, dp(36), 1f))
+        val btnPanel = pillButton("Clima & Bancos", primary = true) { callbacks.onOpenClimatePanel() }
+        val btnHot = pillButton("Hot Day", primary = false) { callbacks.onHotDayStartNow() }
+        val btnDefrost = pillButton("Desemb.", primary = false) { callbacks.onVehicleAction(VehicleAction.AC_DEFROST) }
+        row.addView(btnPanel, LinearLayout.LayoutParams(0, dp(36), 1.3f).apply { marginEnd = dp(6) })
+        row.addView(btnHot, LinearLayout.LayoutParams(0, dp(36), 0.9f).apply { marginEnd = dp(6) })
+        row.addView(btnDefrost, LinearLayout.LayoutParams(0, dp(36), 0.9f))
         container.addView(row)
     }
 
@@ -320,10 +422,10 @@ class LauncherWidgetAdapter(
         container.addView(infoText("MQTT/HA: $mqttTxt · Telegram: $tgTxt", 0xFF94A3B8.toInt()))
     }
 
-    private fun bindClusterCarPlay(container: LinearLayout) {
-        container.addView(infoText("Projeção no painel & DiPlay/DiAuto/CarLink", 0xFF94A3B8.toInt()))
-        container.addView(compactOutlinedButton("Detectar Cluster") {
-            callbacks.onTestCluster()
+    private fun bindCarPlayProjection(container: LinearLayout) {
+        container.addView(infoText("Receptores CarPlay / Android Auto (DiPlay/DiAuto/CarLink)", 0xFF94A3B8.toInt()))
+        container.addView(compactOutlinedButton("Detectar CarPlay / AA") {
+            callbacks.onDetectCarPlay()
         })
     }
 

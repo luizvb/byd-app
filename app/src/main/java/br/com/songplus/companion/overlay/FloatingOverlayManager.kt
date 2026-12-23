@@ -13,7 +13,10 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import br.com.songplus.companion.data.AppPrefs
+import br.com.songplus.companion.data.TripRecord
 import br.com.songplus.companion.data.VehicleSnapshot
+import java.util.Locale
 
 /**
  * Manages optional draggable floating overlays over Waze / YouTube / CarPlay:
@@ -27,8 +30,10 @@ class FloatingOverlayManager(private val context: Context) {
 
     private var quickButtonView: View? = null
     private var telemetryView: View? = null
+    private var tripSummaryOverlayView: View? = null
     private var telemetryPrimaryText: TextView? = null
     private var telemetrySecondaryText: TextView? = null
+    private val splitResizeOverlay = SplitResizeOverlay(context)
 
     fun canDrawOverlays(): Boolean = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
 
@@ -204,9 +209,163 @@ class FloatingOverlayManager(private val context: Context) {
 
     fun isQuickButtonVisible(): Boolean = quickButtonView != null
     fun isTelemetryVisible(): Boolean = telemetryView != null
+    fun isTripSummaryVisible(): Boolean = tripSummaryOverlayView != null
+
+    /**
+     * Displays a sleek Obsidian floating trip summary card over Waze / YouTube / Split Screen
+     * when the car shifts into P (Park) while the app is not in the foreground.
+     */
+    fun showTripSummaryOverlay(
+        record: TripRecord,
+        prefs: AppPrefs,
+        onOpenApp: () -> Unit,
+        onDismiss: () -> Unit
+    ): Boolean {
+        if (!canDrawOverlays() || windowManager == null) return false
+        hideTripSummaryOverlay()
+
+        val ptBr = Locale("pt", "BR")
+        val kmL = record.effectiveAvgKmPerL
+        val consumptionTxt = when {
+            kmL != null && prefs.showKmPerLiter -> "${"%.1f".format(ptBr, kmL)} km/L"
+            kmL != null && !prefs.showKmPerLiter -> "${"%.1f".format(ptBr, 100f / kmL)} L/100"
+            record.electricKwh >= 0.05f -> "100% EV (${"%.1f".format(ptBr, record.electricKwh)} kWh)"
+            else -> "--"
+        }
+        val rangeTxt = record.endTotalRangeKm?.let { end ->
+            val delta = record.totalRangeDeltaKm?.let { d -> " (${if (d > 0) "+$d" else "$d"} km)" }.orEmpty()
+            "$end km$delta"
+        } ?: "--"
+        val savingsSign = if (record.savingsVsGasBrl >= 0f) "+" else ""
+
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            type,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+        }
+
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            minimumWidth = 440
+            setPadding(36, 28, 36, 24)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F2111620"))
+                cornerRadius = 28f
+                setStroke(2, Color.parseColor("#38BDF8"))
+            }
+
+            addView(TextView(context).apply {
+                text = "Viagem encerrada · Modo P"
+                setTextColor(Color.parseColor("#F8FAFC"))
+                textSize = 16f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            addView(TextView(context).apply {
+                text = "${"%.1f".format(ptBr, record.distanceKm)} km · ${record.formattedDuration()}"
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 12.5f
+                setPadding(0, 4, 0, 14)
+            })
+            addView(TextView(context).apply {
+                text = "Consumo: $consumptionTxt"
+                setTextColor(Color.parseColor("#38BDF8"))
+                textSize = 14.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            addView(TextView(context).apply {
+                text = "Autonomia total: $rangeTxt"
+                setTextColor(Color.parseColor("#E2E8F0"))
+                textSize = 13.5f
+                setPadding(0, 6, 0, 2)
+            })
+            addView(TextView(context).apply {
+                text = "Custo: R$ ${"%.2f".format(ptBr, record.totalCostBrl)} · Economia: ${savingsSign}R$ ${"%.2f".format(ptBr, record.savingsVsGasBrl)}"
+                setTextColor(if (record.savingsVsGasBrl >= 0f) Color.parseColor("#34D399") else Color.parseColor("#F59E0B"))
+                textSize = 12.5f
+                setPadding(0, 2, 0, 16)
+            })
+
+            val btnRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+            }
+            val btnClose = TextView(context).apply {
+                text = "Fechar"
+                setTextColor(Color.parseColor("#CBD5E1"))
+                textSize = 13f
+                setPadding(24, 12, 24, 12)
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#1E293B"))
+                    cornerRadius = 16f
+                }
+                setOnClickListener {
+                    hideTripSummaryOverlay()
+                    onDismiss()
+                }
+            }
+            val btnDetails = TextView(context).apply {
+                text = "Ver detalhes"
+                setTextColor(Color.parseColor("#0B0F17"))
+                textSize = 13f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(26, 12, 26, 12)
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#38BDF8"))
+                    cornerRadius = 16f
+                }
+                setOnClickListener {
+                    hideTripSummaryOverlay()
+                    onOpenApp()
+                }
+            }
+            btnRow.addView(btnClose)
+            btnRow.addView(btnDetails, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = 12 })
+            addView(btnRow)
+        }
+
+        return runCatching {
+            val wm = windowManager ?: return@runCatching false
+            wm.addView(card, params)
+            tripSummaryOverlayView = card
+            true
+        }.getOrDefault(false)
+    }
+
+    fun hideTripSummaryOverlay() {
+        tripSummaryOverlayView?.let { v ->
+            runCatching { windowManager?.removeView(v) }
+            tripSummaryOverlayView = null
+        }
+    }
+
+    fun showOrUpdateSplitResizeHandle(
+        session: br.com.songplus.companion.split.ActiveSplitSession,
+        callbacks: SplitResizeOverlay.Callbacks
+    ): Boolean = splitResizeOverlay.showOrUpdate(session, callbacks)
+
+    fun hideSplitResizeHandle() = splitResizeOverlay.hideAll()
+
+    fun toggleSplitResizeToolbar() = splitResizeOverlay.toggleToolbar()
+
+    fun isSplitResizeHandleVisible(): Boolean = splitResizeOverlay.isVisible()
 
     fun releaseAll() {
         hideQuickButton()
         hideTelemetryMini()
+        hideTripSummaryOverlay()
+        hideSplitResizeHandle()
     }
 }

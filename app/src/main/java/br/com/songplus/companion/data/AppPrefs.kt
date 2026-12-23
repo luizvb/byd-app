@@ -5,6 +5,11 @@ import org.json.JSONObject
 
 class AppPrefs(context: Context) {
 
+    companion object {
+        const val DEFAULT_OTA_REPO_SLUG = "luizvb/byd-app"
+        const val LEGACY_OTA_REPO_SLUG = "song-plus-companion/song-plus-companion"
+    }
+
     private val prefs = context.getSharedPreferences("song_plus_companion_prefs", Context.MODE_PRIVATE)
 
     // --- ADB ---
@@ -43,7 +48,7 @@ class AppPrefs(context: Context) {
         get() = prefs.getString("steering_feel", "Comfort") ?: "Comfort"
         set(value) = prefs.edit().putString("steering_feel", value).apply()
 
-    /** "Comfort" or "Sport" */
+    /** "Comfort" (Normal) or "Sport" */
     var brakeFeel: String
         get() = prefs.getString("brake_feel", "Comfort") ?: "Comfort"
         set(value) = prefs.edit().putString("brake_feel", value).apply()
@@ -67,7 +72,7 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("auto_switch_context", true)
         set(value) = prefs.edit().putBoolean("auto_switch_context", value).apply()
 
-    // --- Home button launcher interception (BYD DiLink safe without category.HOME) ---
+    // --- Home button launcher interception & official Android Home ---
     var homeButtonInterceptEnabled: Boolean
         get() = prefs.getBoolean("home_button_intercept_enabled", false)
         set(value) = prefs.edit().putBoolean("home_button_intercept_enabled", value).apply()
@@ -76,10 +81,83 @@ class AppPrefs(context: Context) {
         get() = prefs.getLong("pause_home_intercept_until_ms", 0L)
         set(value) = prefs.edit().putLong("pause_home_intercept_until_ms", value).apply()
 
+    var officialHomeEnabled: Boolean
+        get() = prefs.getBoolean("official_home_enabled", false)
+        set(value) = prefs.edit().putBoolean("official_home_enabled", value).apply()
+
+    // --- Custom Android bottom navigation bar replacement ---
+    var customNavBarEnabled: Boolean
+        get() = prefs.getBoolean("custom_nav_bar_enabled", false)
+        set(value) = prefs.edit().putBoolean("custom_nav_bar_enabled", value).apply()
+
+    var hideSystemNavBarViaAdb: Boolean
+        get() = prefs.getBoolean("hide_system_nav_bar_via_adb", true)
+        set(value) = prefs.edit().putBoolean("hide_system_nav_bar_via_adb", value).apply()
+
+    /** "IMMERSIVE", "OVERSCAN", or "OVERLAY_ONLY" */
+    var systemNavBarHideMode: String
+        get() = prefs.getString("system_nav_bar_hide_mode", "IMMERSIVE") ?: "IMMERSIVE"
+        set(value) {
+            val normalized = when (value.trim().uppercase()) {
+                "OVERSCAN" -> "OVERSCAN"
+                "OVERLAY_ONLY" -> "OVERLAY_ONLY"
+                else -> "IMMERSIVE"
+            }
+            prefs.edit().putString("system_nav_bar_hide_mode", normalized).apply()
+        }
+
+    var systemNavBarOverscanPx: Int
+        get() = prefs.getInt("system_nav_bar_overscan_px", 90).coerceIn(40, 180)
+        set(value) = prefs.edit().putInt("system_nav_bar_overscan_px", value.coerceIn(40, 180)).apply()
+
+    var customNavBarHeightDp: Int
+        get() = prefs.getInt("custom_nav_bar_height_dp", 56).coerceIn(44, 72)
+        set(value) = prefs.edit().putInt("custom_nav_bar_height_dp", value.coerceIn(44, 72)).apply()
+
+    var customNavBarShowLabels: Boolean
+        get() = prefs.getBoolean("custom_nav_bar_show_labels", true)
+        set(value) = prefs.edit().putBoolean("custom_nav_bar_show_labels", value).apply()
+
     // --- Launcher widgets: Lane, Sensors & Alerts ---
     var laneKeepEnabled: Boolean
         get() = prefs.getBoolean("lane_keep_enabled", false)
-        set(value) = prefs.edit().putBoolean("lane_keep_enabled", value).apply()
+        set(value) {
+            val editor = prefs.edit().putBoolean("lane_keep_enabled", value)
+            val currentMode = prefs.getString("lane_assist_mode", null)
+            if (!value) {
+                editor.putString("lane_assist_mode", "Off")
+            } else if (currentMode == null || currentMode.equals("Off", ignoreCase = true)) {
+                editor.putString("lane_assist_mode", "Manutencao")
+            }
+            editor.apply()
+        }
+
+    /** "Off", "Avisos", or "Manutencao" */
+    var laneAssistMode: String
+        get() {
+            val saved = prefs.getString("lane_assist_mode", null)
+            if (!saved.isNullOrBlank()) return saved
+            return if (prefs.getBoolean("lane_keep_enabled", false)) "Manutencao" else "Off"
+        }
+        set(value) {
+            val normalized = when (value.trim().lowercase()) {
+                "avisos", "aviso", "warning", "ldw" -> "Avisos"
+                "manutencao", "manutenção", "keep", "lka", "lks" -> "Manutencao"
+                else -> "Off"
+            }
+            prefs.edit()
+                .putString("lane_assist_mode", normalized)
+                .putBoolean("lane_keep_enabled", normalized != "Off")
+                .apply()
+        }
+
+    /** "Normal" or "Sport" */
+    var laneAssistFeel: String
+        get() = prefs.getString("lane_assist_feel", "Normal") ?: "Normal"
+        set(value) {
+            val normalized = if (value.equals("Sport", ignoreCase = true)) "Sport" else "Normal"
+            prefs.edit().putString("lane_assist_feel", normalized).apply()
+        }
 
     var blindSpotEnabled: Boolean
         get() = prefs.getBoolean("blind_spot_enabled", true)
@@ -92,14 +170,6 @@ class AppPrefs(context: Context) {
     var speedLimitAlertOff: Boolean
         get() = prefs.getBoolean("speed_limit_alert_off", false)
         set(value) = prefs.edit().putBoolean("speed_limit_alert_off", value).apply()
-
-    var fatigueAlertOff: Boolean
-        get() = prefs.getBoolean("fatigue_alert_off", false)
-        set(value) = prefs.edit().putBoolean("fatigue_alert_off", value).apply()
-
-    var childPresenceAlertOff: Boolean
-        get() = prefs.getBoolean("child_presence_alert_off", false)
-        set(value) = prefs.edit().putBoolean("child_presence_alert_off", value).apply()
 
     // --- Comfort, climate & Wi-Fi ---
     var keepWifiOn: Boolean
@@ -161,10 +231,6 @@ class AppPrefs(context: Context) {
         get() = prefs.getFloat("ac_tariff_brl", 0.85f).coerceIn(0f, 10f)
         set(value) = prefs.edit().putFloat("ac_tariff_brl", value.coerceIn(0f, 10f)).apply()
 
-    var dcTariffBrl: Float
-        get() = prefs.getFloat("dc_tariff_brl", 2.20f).coerceIn(0f, 10f)
-        set(value) = prefs.edit().putFloat("dc_tariff_brl", value.coerceIn(0f, 10f)).apply()
-
     var gasPriceBrl: Float
         get() = prefs.getFloat("gas_price_brl", 6.10f).coerceIn(0f, 20f)
         set(value) = prefs.edit().putFloat("gas_price_brl", value.coerceIn(0f, 20f)).apply()
@@ -172,6 +238,48 @@ class AppPrefs(context: Context) {
     var gasBaselineKmPerL: Float
         get() = prefs.getFloat("gas_baseline_km_per_l", 11.5f).coerceIn(3f, 35f)
         set(value) = prefs.edit().putFloat("gas_baseline_km_per_l", value.coerceIn(3f, 35f)).apply()
+
+    // --- Automatic D -> P Trip Tracking ---
+    var autoTripTrackingEnabled: Boolean
+        get() = prefs.getBoolean("auto_trip_tracking_enabled", true)
+        set(value) = prefs.edit().putBoolean("auto_trip_tracking_enabled", value).apply()
+
+    var showTripSummaryOnPark: Boolean
+        get() = prefs.getBoolean("show_trip_summary_on_park", true)
+        set(value) = prefs.edit().putBoolean("show_trip_summary_on_park", value).apply()
+
+    // --- Real-time GPS Route, Consumption & Slope Tracking ---
+    var routeTrackingEnabled: Boolean
+        get() = prefs.getBoolean("route_tracking_enabled", false)
+        set(value) = prefs.edit().putBoolean("route_tracking_enabled", value).apply()
+
+    var routeMinIntervalSec: Int
+        get() = prefs.getInt("route_min_interval_sec", 3).coerceIn(1, 15)
+        set(value) = prefs.edit().putInt("route_min_interval_sec", value.coerceIn(1, 15)).apply()
+
+    var routeMinDistanceM: Int
+        get() = prefs.getInt("route_min_distance_m", 15).coerceIn(5, 100)
+        set(value) = prefs.edit().putInt("route_min_distance_m", value.coerceIn(5, 100)).apply()
+
+    var routeFollowCar: Boolean
+        get() = prefs.getBoolean("route_follow_car", true)
+        set(value) = prefs.edit().putBoolean("route_follow_car", value).apply()
+
+    var routeColorMetric: String
+        get() = prefs.getString("route_color_metric", "CONSUMPTION") ?: "CONSUMPTION"
+        set(value) = prefs.edit().putString("route_color_metric", value).apply()
+
+    var routeDarkMapTiles: Boolean
+        get() = prefs.getBoolean("route_dark_map_tiles", true)
+        set(value) = prefs.edit().putBoolean("route_dark_map_tiles", value).apply()
+
+    var routePitchZeroDeg: Float
+        get() = prefs.getFloat("route_pitch_zero_deg", 0f)
+        set(value) = prefs.edit().putFloat("route_pitch_zero_deg", value).apply()
+
+    var routeRollZeroDeg: Float
+        get() = prefs.getFloat("route_roll_zero_deg", 0f)
+        set(value) = prefs.edit().putFloat("route_roll_zero_deg", value).apply()
 
     // --- Dashcam & Sentry Mode ---
     var dashcamEnabled: Boolean
@@ -198,6 +306,19 @@ class AppPrefs(context: Context) {
         get() = prefs.getFloat("sentry_motion_threshold_percent", 3.5f).coerceIn(0.5f, 50f)
         set(value) = prefs.edit().putFloat("sentry_motion_threshold_percent", value.coerceIn(0.5f, 50f)).apply()
 
+    /** Empty = auto-pick best available Camera2 ID (external -> back -> front). */
+    var dashcamCameraId: String
+        get() = prefs.getString("dashcam_camera_id", "") ?: ""
+        set(value) = prefs.edit().putString("dashcam_camera_id", value.trim()).apply()
+
+    var dashcamRecordAudio: Boolean
+        get() = prefs.getBoolean("dashcam_record_audio", false)
+        set(value) = prefs.edit().putBoolean("dashcam_record_audio", value).apply()
+
+    var sentryClipSeconds: Int
+        get() = prefs.getInt("sentry_clip_seconds", 30).coerceIn(10, 180)
+        set(value) = prefs.edit().putInt("sentry_clip_seconds", value.coerceIn(10, 180)).apply()
+
     // --- Connected car: Web Dashboard, Telegram, MQTT/HA, Proximity, LAN Backup, OTA ---
     var webServerEnabled: Boolean
         get() = prefs.getBoolean("web_server_enabled", false)
@@ -210,6 +331,31 @@ class AppPrefs(context: Context) {
     var webTunnelUrl: String
         get() = prefs.getString("web_tunnel_url", "") ?: ""
         set(value) = prefs.edit().putString("web_tunnel_url", value.trim()).apply()
+
+    // --- Mobile companion internet sync & remote authentication ---
+    var cloudSyncEnabled: Boolean
+        get() = prefs.getBoolean("cloud_sync_enabled", false)
+        set(value) = prefs.edit().putBoolean("cloud_sync_enabled", value).apply()
+
+    var cloudSyncUrl: String
+        get() = prefs.getString("cloud_sync_url", "") ?: ""
+        set(value) = prefs.edit().putString("cloud_sync_url", value.trim()).apply()
+
+    var remoteApiToken: String
+        get() = prefs.getString("remote_api_token", "") ?: ""
+        set(value) = prefs.edit().putString("remote_api_token", value.trim()).apply()
+
+    var cloudSyncIntervalSec: Int
+        get() = prefs.getInt("cloud_sync_interval_sec", 15).coerceIn(5, 300)
+        set(value) = prefs.edit().putInt("cloud_sync_interval_sec", value.coerceIn(5, 300)).apply()
+
+    var cloudSyncIncludeSnapshot: Boolean
+        get() = prefs.getBoolean("cloud_sync_include_snapshot", true)
+        set(value) = prefs.edit().putBoolean("cloud_sync_include_snapshot", value).apply()
+
+    var vehicleDisplayName: String
+        get() = prefs.getString("vehicle_display_name", "BYD Song Plus DM-i 2024") ?: "BYD Song Plus DM-i 2024"
+        set(value) = prefs.edit().putString("vehicle_display_name", value.trim().ifBlank { "BYD Song Plus DM-i 2024" }).apply()
 
     var telegramBotToken: String
         get() = prefs.getString("telegram_bot_token", "") ?: ""
@@ -273,8 +419,15 @@ class AppPrefs(context: Context) {
         set(value) = prefs.edit().putString("lan_backup_url", value.trim()).apply()
 
     var otaRepoSlug: String
-        get() = prefs.getString("ota_repo_slug", "song-plus-companion/song-plus-companion") ?: "song-plus-companion/song-plus-companion"
-        set(value) = prefs.edit().putString("ota_repo_slug", value.trim()).apply()
+        get() {
+            val raw = prefs.getString("ota_repo_slug", DEFAULT_OTA_REPO_SLUG)?.trim().orEmpty()
+            return if (raw.isBlank() || raw == LEGACY_OTA_REPO_SLUG) DEFAULT_OTA_REPO_SLUG else raw
+        }
+        set(value) = prefs.edit().putString("ota_repo_slug", value.trim().ifBlank { DEFAULT_OTA_REPO_SLUG }).apply()
+
+    var lastInstalledVersionCode: Int
+        get() = prefs.getInt("last_installed_version_code", -1)
+        set(value) = prefs.edit().putInt("last_installed_version_code", value).apply()
 
     // --- Editable shell commands (legacy + full JSON map for all VehicleActions) ---
     var parkCheckCmd: String
@@ -349,18 +502,56 @@ class AppPrefs(context: Context) {
         get() = prefs.getString("split_app2_pkg", "com.google.android.youtube") ?: "com.google.android.youtube"
         set(value) = prefs.edit().putString("split_app2_pkg", value.trim()).apply()
 
-    /** Percentage of horizontal screen width allocated to App 1 (range: 30..80). */
+    /** Percentage of primary dimension allocated to App 1 (range: 15..85). */
     var splitRatioPercent: Int
-        get() = prefs.getInt("split_ratio_percent", 65).coerceIn(30, 80)
-        set(value) = prefs.edit().putInt("split_ratio_percent", value.coerceIn(30, 80)).apply()
+        get() = prefs.getInt("split_ratio_percent", 65).coerceIn(15, 85)
+        set(value) = prefs.edit().putInt("split_ratio_percent", value.coerceIn(15, 85)).apply()
+
+    /** "HORIZONTAL" (side-by-side) or "VERTICAL" (top/bottom). */
+    var splitOrientation: String
+        get() = prefs.getString("split_orientation", "HORIZONTAL") ?: "HORIZONTAL"
+        set(value) {
+            val norm = if (value.equals("VERTICAL", ignoreCase = true)) "VERTICAL" else "HORIZONTAL"
+            prefs.edit().putString("split_orientation", norm).apply()
+        }
 
     var autoLaunchSplitOnBoot: Boolean
         get() = prefs.getBoolean("auto_launch_split_on_boot", false)
         set(value) = prefs.edit().putBoolean("auto_launch_split_on_boot", value).apply()
 
     var splitDividerGapPx: Int
-        get() = prefs.getInt("split_divider_gap_px", 8).coerceIn(0, 32)
-        set(value) = prefs.edit().putInt("split_divider_gap_px", value.coerceIn(0, 32)).apply()
+        get() = prefs.getInt("split_divider_gap_px", 8).coerceIn(0, 48)
+        set(value) = prefs.edit().putInt("split_divider_gap_px", value.coerceIn(0, 48)).apply()
+
+    /** Top margin in px. -1 = auto BYD safe area (80px on screens >= 1000px tall). */
+    var splitTopMarginPx: Int
+        get() = prefs.getInt("split_top_margin_px", -1).coerceIn(-1, 400)
+        set(value) = prefs.edit().putInt("split_top_margin_px", value.coerceIn(-1, 400)).apply()
+
+    /** Bottom margin in px. -1 = auto BYD safe area (90px on screens >= 1000px tall). */
+    var splitBottomMarginPx: Int
+        get() = prefs.getInt("split_bottom_margin_px", -1).coerceIn(-1, 400)
+        set(value) = prefs.edit().putInt("split_bottom_margin_px", value.coerceIn(-1, 400)).apply()
+
+    /** Show live draggable divider & resize toolbar overlay when split is active. */
+    var splitResizeHandleEnabled: Boolean
+        get() = prefs.getBoolean("split_resize_handle_enabled", true)
+        set(value) = prefs.edit().putBoolean("split_resize_handle_enabled", value).apply()
+
+    /** When true, use independent custom bounds ("l,t,r,b") for App 1 and App 2. */
+    var splitFreeformManualEnabled: Boolean
+        get() = prefs.getBoolean("split_freeform_manual_enabled", false)
+        set(value) = prefs.edit().putBoolean("split_freeform_manual_enabled", value).apply()
+
+    /** Custom bounds for App 1 in freeform manual mode: "left,top,right,bottom". */
+    var splitApp1CustomBounds: String
+        get() = prefs.getString("split_app1_custom_bounds", "") ?: ""
+        set(value) = prefs.edit().putString("split_app1_custom_bounds", value.trim()).apply()
+
+    /** Custom bounds for App 2 in freeform manual mode: "left,top,right,bottom". */
+    var splitApp2CustomBounds: String
+        get() = prefs.getString("split_app2_custom_bounds", "") ?: ""
+        set(value) = prefs.edit().putString("split_app2_custom_bounds", value.trim()).apply()
 
     // --- Audio: Bass Booster & Equalizer ---
     var eqEnabled: Boolean

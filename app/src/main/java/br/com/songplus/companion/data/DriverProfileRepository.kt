@@ -8,16 +8,15 @@ import java.util.UUID
 data class DriverProfile(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
-    val seatMemorySlot: Int = 1,
     val driveMode: String = "Eco",
     val highRegen: Boolean = true,
     val steeringFeel: String = "Comfort",
     val brakeFeel: String = "Comfort",
     val evHevMode: String = "EV",
     val laneKeepOff: Boolean = false,
+    val laneAssistMode: String = if (laneKeepOff) "Off" else "Manutencao",
+    val laneAssistFeel: String = "Normal",
     val speedLimitAlertOff: Boolean = false,
-    val fatigueAlertOff: Boolean = false,
-    val childPresenceAlertOff: Boolean = false,
     val hotDayStartEnabled: Boolean = false,
     val hotDayTempC: Int = 28,
     val seatVentMode: String = "Off",
@@ -30,16 +29,15 @@ data class DriverProfile(
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("name", name)
-        put("seatMemorySlot", seatMemorySlot)
         put("driveMode", driveMode)
         put("highRegen", highRegen)
         put("steeringFeel", steeringFeel)
         put("brakeFeel", brakeFeel)
         put("evHevMode", evHevMode)
         put("laneKeepOff", laneKeepOff)
+        put("laneAssistMode", laneAssistMode)
+        put("laneAssistFeel", laneAssistFeel)
         put("speedLimitAlertOff", speedLimitAlertOff)
-        put("fatigueAlertOff", fatigueAlertOff)
-        put("childPresenceAlertOff", childPresenceAlertOff)
         put("hotDayStartEnabled", hotDayStartEnabled)
         put("hotDayTempC", hotDayTempC)
         put("seatVentMode", seatVentMode)
@@ -54,16 +52,15 @@ data class DriverProfile(
         fun fromJson(obj: JSONObject): DriverProfile = DriverProfile(
             id = obj.optString("id", UUID.randomUUID().toString()),
             name = obj.optString("name", "Motorista"),
-            seatMemorySlot = obj.optInt("seatMemorySlot", 1).coerceIn(1, 2),
             driveMode = obj.optString("driveMode", "Eco"),
             highRegen = obj.optBoolean("highRegen", true),
             steeringFeel = obj.optString("steeringFeel", "Comfort"),
             brakeFeel = obj.optString("brakeFeel", "Comfort"),
             evHevMode = obj.optString("evHevMode", "EV"),
             laneKeepOff = obj.optBoolean("laneKeepOff", false),
+            laneAssistMode = obj.optString("laneAssistMode", if (obj.optBoolean("laneKeepOff", false)) "Off" else "Manutencao"),
+            laneAssistFeel = obj.optString("laneAssistFeel", "Normal"),
             speedLimitAlertOff = obj.optBoolean("speedLimitAlertOff", false),
-            fatigueAlertOff = obj.optBoolean("fatigueAlertOff", false),
-            childPresenceAlertOff = obj.optBoolean("childPresenceAlertOff", false),
             hotDayStartEnabled = obj.optBoolean("hotDayStartEnabled", false),
             hotDayTempC = obj.optInt("hotDayTempC", 28),
             seatVentMode = obj.optString("seatVentMode", "Off"),
@@ -120,10 +117,9 @@ class DriverProfileRepository(context: Context) {
             it.steeringFeel = profile.steeringFeel
             it.brakeFeel = profile.brakeFeel
             it.evHevMode = profile.evHevMode
-            it.laneKeepEnabled = !profile.laneKeepOff
+            it.laneAssistMode = if (profile.laneKeepOff) "Off" else profile.laneAssistMode
+            it.laneAssistFeel = profile.laneAssistFeel
             it.speedLimitAlertOff = profile.speedLimitAlertOff
-            it.fatigueAlertOff = profile.fatigueAlertOff
-            it.childPresenceAlertOff = profile.childPresenceAlertOff
             it.hotDayStartEnabled = profile.hotDayStartEnabled
             it.hotDayTempThresholdC = profile.hotDayTempC
             it.sunshadeAutoMode = profile.sunshadeMode
@@ -167,7 +163,6 @@ class DriverProfileRepository(context: Context) {
         DriverProfile(
             id = "driver_1",
             name = "Motorista 1",
-            seatMemorySlot = 1,
             driveMode = "Eco",
             highRegen = true,
             steeringFeel = "Comfort",
@@ -184,7 +179,6 @@ class DriverProfileRepository(context: Context) {
         DriverProfile(
             id = "driver_2",
             name = "Motorista 2",
-            seatMemorySlot = 2,
             driveMode = "Normal",
             highRegen = false,
             steeringFeel = "Sport",

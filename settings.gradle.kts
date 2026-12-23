@@ -16,4 +16,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "SongPlusCompanion"
-include(":app")
+include(":app", ":mobile")

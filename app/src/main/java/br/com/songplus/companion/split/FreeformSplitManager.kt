@@ -1,25 +1,69 @@
 package br.com.songplus.companion.split
 
 import android.content.Context
-import android.content.Intent
 import br.com.songplus.companion.adb.LocalAdbClient
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.SplitPreset
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+data class WindowRect(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int
+) {
+    val width: Int get() = (right - left).coerceAtLeast(0)
+    val height: Int get() = (bottom - top).coerceAtLeast(0)
+
+    fun toCsv(): String = "$left,$top,$right,$bottom"
+    fun toArgs(): String = "$left $top $right $bottom"
+    fun toPretty(): String = "${width}×${height} px ($left,$top–$right,$bottom)"
+
+    fun clamped(screenW: Int, screenH: Int, minSize: Int = 180): WindowRect {
+        val safeMinW = minSize.coerceAtMost(screenW)
+        val safeMinH = minSize.coerceAtMost(screenH)
+        val l = left.coerceIn(0, (screenW - safeMinW).coerceAtLeast(0))
+        val t = top.coerceIn(0, (screenH - safeMinH).coerceAtLeast(0))
+        val r = right.coerceIn(l + safeMinW, screenW)
+        val b = bottom.coerceIn(t + safeMinH, screenH)
+        return WindowRect(l, t, r, b)
+    }
+}
+
+data class SplitLayout(
+    val screenW: Int,
+    val screenH: Int,
+    val topBound: Int,
+    val bottomBound: Int,
+    val gapPx: Int,
+    val orientation: String, // "HORIZONTAL" or "VERTICAL"
+    val ratioPercent: Int,
+    val app1Rect: WindowRect,
+    val app2Rect: WindowRect,
+    val isManualBounds: Boolean = false
+)
+
+data class ActiveSplitSession(
+    val app1Pkg: String,
+    val app2Pkg: String,
+    val layout: SplitLayout
+)
 
 /**
- * Launches two apps (default: Waze + YouTube ReVanced) side-by-side at ANY custom horizontal
- * ratio (50/50, 60/40, 65/35, 70/30, 80/20) on Android 10 DiLink 3.0 (13.1.32.2608).
+ * Launches ANY two installed apps side-by-side (HORIZONTAL) or stacked (VERTICAL) — or at
+ * independent freeform bounds — on Android 10 DiLink 3.0 (13.1.32.2608).
  *
  * Strategy:
- *  1. Enables Android 10 freeform + force-resizable flags via local ADB.
- *  2. Launches App 1 and App 2 cleanly.
- *  3. Invokes our built-in [AdbWindowTool] via `app_process /system/bin` (running under the
- *     user-authorized ADB shell `uid=2000`) which calls the car's own `IActivityTaskManager`:
- *       `setTaskResizeable(3)` -> `setTaskWindowingMode(5 /* FREEFORM */, true)` ->
- *       `resizeStack(stackId, rect, true, true, false, -1)` -> `resizeTask(taskId, rect, 1)`.
- *     This bypasses BYD SystemUI's fixed 50/50 split-screen dismissal and lands exact ratios
- *     within the 1920x1080 safe viewport (top 80px status bar, bottom 90px HVAC bar).
+ *  1. Enables Android 10 freeform + force-resizable flags via local ADB so even apps declaring
+ *     `resizeableActivity=false` can be split and resized.
+ *  2. Resolves ANY installed app via [InstalledAppsCatalog] (LAUNCHER, LEANBACK, launch intent,
+ *     exported activity) plus an ADB `cmd package resolve-activity` / `monkey` fallback.
+ *  3. Invokes [AdbWindowTool] via `app_process /system/bin` (under user-authorized ADB shell
+ *     `uid=2000`) to switch tasks to FREEFORM (`windowingMode=5`) and apply exact bounds.
+ *  4. Supports instant live resizing (`resize`) without relaunching apps, powering the floating
+ *     draggable divider handle and exact dimension toolbar right over the split screen.
  */
 class FreeformSplitManager(
     private val context: Context,
@@ -29,7 +73,20 @@ class FreeformSplitManager(
 
     data class SplitResult(val success: Boolean, val message: String)
 
+    private val mutex = Mutex()
+
+    @Volatile
+    var activeSession: ActiveSplitSession? = null
+        private set
+
+    var onSessionChanged: ((ActiveSplitSession?) -> Unit)? = null
+
     companion object {
+        const val ORIENTATION_HORIZONTAL = "HORIZONTAL"
+        const val ORIENTATION_VERTICAL = "VERTICAL"
+        const val MIN_RATIO = 15
+        const val MAX_RATIO = 85
+
         val YOUTUBE_CANDIDATES = listOf(
             "app.revanced.android.youtube",
             "app.rvx.android.youtube",
@@ -47,6 +104,118 @@ class FreeformSplitManager(
             return "app.revanced.android.youtube"
         }
 
+        fun normalizeOrientation(raw: String?): String {
+            return if (raw.equals(ORIENTATION_VERTICAL, ignoreCase = true)) {
+                ORIENTATION_VERTICAL
+            } else {
+                ORIENTATION_HORIZONTAL
+            }
+        }
+
+        fun parseBounds(raw: String?, screenW: Int, screenH: Int): WindowRect? {
+            if (raw.isNullOrBlank()) return null
+            val parts = raw.split(",").map { it.trim().toIntOrNull() }
+            if (parts.size != 4 || parts.any { it == null }) return null
+            return WindowRect(parts[0]!!, parts[1]!!, parts[2]!!, parts[3]!!)
+                .clamped(screenW, screenH, minSize = 180)
+        }
+
+        fun computeSafeVerticalBounds(
+            screenH: Int,
+            topMarginPref: Int,
+            bottomMarginPref: Int,
+            customNavBarHeightPx: Int = 0
+        ): Pair<Int, Int> {
+            val top = if (topMarginPref >= 0) {
+                topMarginPref.coerceIn(0, (screenH / 3).coerceAtLeast(0))
+            } else {
+                if (screenH >= 1000) 80 else 0
+            }
+            val bottomMargin = if (bottomMarginPref >= 0) {
+                bottomMarginPref.coerceIn(0, (screenH / 3).coerceAtLeast(0))
+            } else {
+                val defaultBottom = if (screenH >= 1000) 90 else 0
+                if (customNavBarHeightPx > 0) maxOf(defaultBottom, customNavBarHeightPx + 6) else defaultBottom
+            }
+            val bottom = (screenH - bottomMargin).coerceAtLeast(top + 200).coerceAtMost(screenH)
+            return top to bottom
+        }
+
+        fun computeSplitLayout(
+            screenW: Int,
+            screenH: Int,
+            ratioPercent: Int,
+            gapPx: Int,
+            orientation: String = ORIENTATION_HORIZONTAL,
+            topMarginPref: Int = -1,
+            bottomMarginPref: Int = -1,
+            customApp1Bounds: String? = null,
+            customApp2Bounds: String? = null,
+            customNavBarHeightPx: Int = 0
+        ): SplitLayout {
+            val safeRatio = ratioPercent.coerceIn(MIN_RATIO, MAX_RATIO)
+            val safeGap = gapPx.coerceIn(0, 48)
+            val normOrient = normalizeOrientation(orientation)
+            val (topBound, bottomBound) = computeSafeVerticalBounds(
+                screenH,
+                topMarginPref,
+                bottomMarginPref,
+                customNavBarHeightPx
+            )
+
+            val custom1 = parseBounds(customApp1Bounds, screenW, screenH)
+            val custom2 = parseBounds(customApp2Bounds, screenW, screenH)
+            if (custom1 != null && custom2 != null) {
+                return SplitLayout(
+                    screenW = screenW,
+                    screenH = screenH,
+                    topBound = topBound,
+                    bottomBound = bottomBound,
+                    gapPx = safeGap,
+                    orientation = normOrient,
+                    ratioPercent = safeRatio,
+                    app1Rect = custom1,
+                    app2Rect = custom2,
+                    isManualBounds = true
+                )
+            }
+
+            return if (normOrient == ORIENTATION_VERTICAL) {
+                val usableH = (bottomBound - topBound - safeGap).coerceAtLeast(200)
+                val topH = (usableH * safeRatio) / 100
+                val app1Bottom = (topBound + topH).coerceIn(topBound + 120, bottomBound - safeGap - 120)
+                val app2Top = (app1Bottom + safeGap).coerceAtMost(bottomBound - 120)
+                SplitLayout(
+                    screenW = screenW,
+                    screenH = screenH,
+                    topBound = topBound,
+                    bottomBound = bottomBound,
+                    gapPx = safeGap,
+                    orientation = ORIENTATION_VERTICAL,
+                    ratioPercent = safeRatio,
+                    app1Rect = WindowRect(0, topBound, screenW, app1Bottom),
+                    app2Rect = WindowRect(0, app2Top, screenW, bottomBound),
+                    isManualBounds = false
+                )
+            } else {
+                val usableW = (screenW - safeGap).coerceAtLeast(200)
+                val leftW = ((usableW * safeRatio) / 100).coerceIn(120, screenW - safeGap - 120)
+                val rightStart = (leftW + safeGap).coerceAtMost(screenW - 120)
+                SplitLayout(
+                    screenW = screenW,
+                    screenH = screenH,
+                    topBound = topBound,
+                    bottomBound = bottomBound,
+                    gapPx = safeGap,
+                    orientation = ORIENTATION_HORIZONTAL,
+                    ratioPercent = safeRatio,
+                    app1Rect = WindowRect(0, topBound, leftW, bottomBound),
+                    app2Rect = WindowRect(rightStart, topBound, screenW, bottomBound),
+                    isManualBounds = false
+                )
+            }
+        }
+
         fun buildWindowToolCommand(
             selfPackage: String,
             pkg1: String,
@@ -58,155 +227,280 @@ class FreeformSplitManager(
             l2: Int,
             t2: Int,
             r2: Int,
-            b2: Int
+            b2: Int,
+            action: String = "split"
         ): String {
             return "APK=\$(pm path $selfPackage | head -n 1 | sed 's/package://'); " +
                 "CLASSPATH=\"\$APK\" app_process /system/bin " +
                 "br.com.songplus.companion.split.AdbWindowTool " +
-                "split $pkg1 $l1 $t1 $r1 $b1 $pkg2 $l2 $t2 $r2 $b2"
+                "$action $pkg1 $l1 $t1 $r1 $b1 $pkg2 $l2 $t2 $r2 $b2"
+        }
+
+        fun buildWindowToolSingleCommand(
+            selfPackage: String,
+            action: String,
+            pkg: String,
+            rect: WindowRect? = null
+        ): String {
+            val args = if (rect != null) "$action $pkg ${rect.toArgs()}" else "$action $pkg"
+            return "APK=\$(pm path $selfPackage | head -n 1 | sed 's/package://'); " +
+                "CLASSPATH=\"\$APK\" app_process /system/bin " +
+                "br.com.songplus.companion.split.AdbWindowTool $args"
         }
     }
 
     suspend fun launchPreset(preset: SplitPreset): SplitResult {
         val resolvedApp1 = resolvePackageWithFallback(preset.app1Pkg)
         if (preset.isSingleFullscreen || preset.app2Pkg.isBlank() || preset.ratioPercent >= 100) {
-            val comp = resolveLauncherComponent(resolvedApp1)
-                ?: return SplitResult(false, "App não encontrado: $resolvedApp1")
-            val res = adb.shell(
-                "am start --windowingMode 1 -f 0x10000000 -n $comp",
-                prefs.adbHost,
-                prefs.adbPort
-            )
-            return SplitResult(
-                success = res.isSuccess,
-                message = if (res.isSuccess) {
-                    "Preset '${preset.name}' aberto em tela cheia."
-                } else {
-                    "Erro ao abrir '${preset.name}': ${res.error.ifBlank { res.output }}"
-                }
-            )
+            return makeFullscreen(resolvedApp1, preset.name)
         }
         val resolvedApp2 = resolvePackageWithFallback(preset.app2Pkg)
+        val hasCustomBounds = preset.app1Bounds.isNotBlank() && preset.app2Bounds.isNotBlank()
         prefs.app1Package = resolvedApp1
         prefs.app2Package = resolvedApp2
-        prefs.splitRatioPercent = preset.ratioPercent.coerceIn(30, 80)
-        return launchCustomSplit(resolvedApp1, resolvedApp2, prefs.splitRatioPercent)
+        prefs.splitOrientation = normalizeOrientation(preset.orientation)
+        prefs.splitRatioPercent = preset.ratioPercent.coerceIn(MIN_RATIO, MAX_RATIO)
+        prefs.splitFreeformManualEnabled = hasCustomBounds
+        if (hasCustomBounds) {
+            prefs.splitApp1CustomBounds = preset.app1Bounds
+            prefs.splitApp2CustomBounds = preset.app2Bounds
+        }
+        return launchCustomSplit(
+            app1Pkg = resolvedApp1,
+            app2Pkg = resolvedApp2,
+            ratioPercent = prefs.splitRatioPercent,
+            orientation = prefs.splitOrientation,
+            customApp1Bounds = if (hasCustomBounds) preset.app1Bounds else null,
+            customApp2Bounds = if (hasCustomBounds) preset.app2Bounds else null
+        )
     }
 
     suspend fun launchCustomSplit(
         app1Pkg: String = prefs.app1Package,
         app2Pkg: String = prefs.app2Package,
-        ratioPercent: Int = prefs.splitRatioPercent
-    ): SplitResult {
+        ratioPercent: Int = prefs.splitRatioPercent,
+        orientation: String = prefs.splitOrientation,
+        customApp1Bounds: String? = if (prefs.splitFreeformManualEnabled) prefs.splitApp1CustomBounds else null,
+        customApp2Bounds: String? = if (prefs.splitFreeformManualEnabled) prefs.splitApp2CustomBounds else null
+    ): SplitResult = mutex.withLock {
         val host = prefs.adbHost
         val port = prefs.adbPort
-        val ratio = ratioPercent.coerceIn(30, 80)
+        val ratio = ratioPercent.coerceIn(MIN_RATIO, MAX_RATIO)
+        val normOrient = normalizeOrientation(orientation)
         val finalPkg1 = resolvePackageWithFallback(app1Pkg)
         val finalPkg2 = resolvePackageWithFallback(app2Pkg)
 
-        val comp1 = resolveLauncherComponent(finalPkg1)
-            ?: return SplitResult(false, "App 1 não encontrado: $finalPkg1 (use 'Escolher' nas Config)")
-        val comp2 = resolveLauncherComponent(finalPkg2)
-            ?: return SplitResult(false, "App 2 não encontrado: $finalPkg2 (use 'Escolher' nas Config)")
+        if (finalPkg1.isBlank() || finalPkg2.isBlank()) {
+            return@withLock SplitResult(false, "Escolha os dois aplicativos antes de abrir o split.")
+        }
+        if (finalPkg1 == finalPkg2) {
+            return@withLock SplitResult(false, "Escolha dois aplicativos diferentes para o split.")
+        }
 
-        // 1. Enable Freeform + Force Resizable flags in Global settings
+        val comp1 = resolveComponentWithAdbFallback(finalPkg1)
+        val comp2 = resolveComponentWithAdbFallback(finalPkg2)
+
+        // 1. Enable Freeform + Force Resizable flags in Global settings (for ANY app)
         adb.shell("settings put global enable_freeform_support 1", host, port)
         adb.shell("settings put global force_resizable_activities 1", host, port)
         adb.shell("settings put global development_force_resizable_activities 1", host, port)
+        adb.shell("settings put global enable_non_resizable_multi_window 1", host, port)
 
-        // 2. Compute exact safe viewport bounds on 1920x1080 DiLink 3.0 (top 80px, bottom 90px HVAC)
+        // 2. Compute layout bounds (side-by-side, stacked, or independent custom freeform)
         val (screenW, screenH) = readScreenSize()
-        val gap = prefs.splitDividerGapPx
-        val topBound = if (screenH >= 1000) 80 else 0
-        val bottomBound = if (screenH >= 1000) screenH - 90 else screenH
-        val leftWidth = ((screenW - gap) * ratio) / 100
-        val rightStart = leftWidth + gap
+        val layout = computeSplitLayout(
+            screenW = screenW,
+            screenH = screenH,
+            ratioPercent = ratio,
+            gapPx = prefs.splitDividerGapPx,
+            orientation = normOrient,
+            topMarginPref = prefs.splitTopMarginPx,
+            bottomMarginPref = prefs.splitBottomMarginPx,
+            customApp1Bounds = customApp1Bounds,
+            customApp2Bounds = customApp2Bounds,
+            customNavBarHeightPx = activeCustomNavBarHeightPx()
+        )
 
         // 3. Launch both apps cleanly so they have live TaskRecords in ActivityTaskManager
-        val r1 = adb.shell("am start -f 0x10000000 -n $comp1", host, port)
+        val r1 = startAppViaAdb(finalPkg1, comp1, host, port)
         if (!r1.isSuccess) {
-            return SplitResult(false, "Erro ao abrir App 1 ($finalPkg1): ${r1.error.ifBlank { r1.output }}")
+            return@withLock SplitResult(false, "Erro ao abrir App 1 ($finalPkg1): ${r1.error.ifBlank { r1.output }}")
         }
         delay(650)
 
-        val r2 = adb.shell("am start -f 0x10000000 -n $comp2", host, port)
+        val r2 = startAppViaAdb(finalPkg2, comp2, host, port)
         if (!r2.isSuccess) {
-            return SplitResult(false, "Erro ao abrir App 2 ($finalPkg2): ${r2.error.ifBlank { r2.output }}")
+            return@withLock SplitResult(false, "Erro ao abrir App 2 ($finalPkg2): ${r2.error.ifBlank { r2.output }}")
         }
         delay(750)
 
-        // 4. Switch both tasks to FREEFORM (windowingMode=5) & apply exact custom-ratio bounds via IActivityTaskManager
-        val toolCmd = buildWindowToolCommand(
-            selfPackage = context.packageName,
-            pkg1 = finalPkg1,
-            l1 = 0,
-            t1 = topBound,
-            r1 = leftWidth,
-            b1 = bottomBound,
-            pkg2 = finalPkg2,
-            l2 = rightStart,
-            t2 = topBound,
-            r2 = screenW,
-            b2 = bottomBound
+        // 4. Switch both tasks to FREEFORM (windowingMode=5) & apply exact bounds
+        val res = applyBoundsViaWindowTool(finalPkg1, finalPkg2, layout, action = "split")
+        if (res.success) {
+            val session = ActiveSplitSession(finalPkg1, finalPkg2, layout)
+            activeSession = session
+            onSessionChanged?.invoke(session)
+        }
+        res
+    }
+
+    /**
+     * Resizes the already-open split tasks live in place without relaunching either app.
+     */
+    suspend fun resizeActiveSplit(
+        ratioPercent: Int = prefs.splitRatioPercent,
+        orientation: String = prefs.splitOrientation,
+        customApp1Bounds: String? = null,
+        customApp2Bounds: String? = null,
+        pkg1Override: String? = null,
+        pkg2Override: String? = null
+    ): SplitResult = mutex.withLock {
+        val current = activeSession
+        val pkg1 = (pkg1Override ?: current?.app1Pkg ?: prefs.app1Package).trim()
+        val pkg2 = (pkg2Override ?: current?.app2Pkg ?: prefs.app2Package).trim()
+        val normOrient = normalizeOrientation(orientation)
+        val safeRatio = ratioPercent.coerceIn(MIN_RATIO, MAX_RATIO)
+
+        val (screenW, screenH) = if (current != null) {
+            current.layout.screenW to current.layout.screenH
+        } else {
+            readScreenSize()
+        }
+
+        val layout = computeSplitLayout(
+            screenW = screenW,
+            screenH = screenH,
+            ratioPercent = safeRatio,
+            gapPx = prefs.splitDividerGapPx,
+            orientation = normOrient,
+            topMarginPref = prefs.splitTopMarginPx,
+            bottomMarginPref = prefs.splitBottomMarginPx,
+            customApp1Bounds = customApp1Bounds,
+            customApp2Bounds = customApp2Bounds,
+            customNavBarHeightPx = activeCustomNavBarHeightPx()
         )
+
+        prefs.app1Package = pkg1
+        prefs.app2Package = pkg2
+        prefs.splitOrientation = normOrient
+        prefs.splitRatioPercent = safeRatio
+        if (layout.isManualBounds) {
+            prefs.splitFreeformManualEnabled = true
+            prefs.splitApp1CustomBounds = layout.app1Rect.toCsv()
+            prefs.splitApp2CustomBounds = layout.app2Rect.toCsv()
+        } else {
+            prefs.splitFreeformManualEnabled = false
+        }
+
+        val res = applyBoundsViaWindowTool(pkg1, pkg2, layout, action = "resize")
+        if (res.success) {
+            val session = ActiveSplitSession(pkg1, pkg2, layout)
+            activeSession = session
+            onSessionChanged?.invoke(session)
+        }
+        res
+    }
+
+    /**
+     * Replaces one of the two apps in the active split and places it into that exact window rect.
+     */
+    suspend fun replaceAppInActiveSplit(slot: Int, newPkgRaw: String): SplitResult = mutex.withLock {
+        val host = prefs.adbHost
+        val port = prefs.adbPort
+        val current = activeSession
+        val newPkg = resolvePackageWithFallback(newPkgRaw)
+        if (newPkg.isBlank()) return@withLock SplitResult(false, "Pacote inválido.")
+
+        val pkg1 = if (slot == 1) newPkg else (current?.app1Pkg ?: prefs.app1Package)
+        val pkg2 = if (slot == 2) newPkg else (current?.app2Pkg ?: prefs.app2Package)
+        if (pkg1 == pkg2) return@withLock SplitResult(false, "Os dois apps precisam ser diferentes.")
+
+        val comp = resolveComponentWithAdbFallback(newPkg)
+        val launchRes = startAppViaAdb(newPkg, comp, host, port)
+        if (!launchRes.isSuccess) {
+            return@withLock SplitResult(false, "Erro ao abrir $newPkg: ${launchRes.error.ifBlank { launchRes.output }}")
+        }
+        delay(650)
+
+        val (screenW, screenH) = current?.let { it.layout.screenW to it.layout.screenH } ?: readScreenSize()
+        val layout = current?.layout ?: computeSplitLayout(
+            screenW = screenW,
+            screenH = screenH,
+            ratioPercent = prefs.splitRatioPercent,
+            gapPx = prefs.splitDividerGapPx,
+            orientation = prefs.splitOrientation,
+            topMarginPref = prefs.splitTopMarginPx,
+            bottomMarginPref = prefs.splitBottomMarginPx,
+            customApp1Bounds = if (prefs.splitFreeformManualEnabled) prefs.splitApp1CustomBounds else null,
+            customApp2Bounds = if (prefs.splitFreeformManualEnabled) prefs.splitApp2CustomBounds else null
+        )
+
+        prefs.app1Package = pkg1
+        prefs.app2Package = pkg2
+
+        val res = applyBoundsViaWindowTool(pkg1, pkg2, layout, action = "split")
+        if (res.success) {
+            val session = ActiveSplitSession(pkg1, pkg2, layout)
+            activeSession = session
+            onSessionChanged?.invoke(session)
+        }
+        res
+    }
+
+    suspend fun swapActiveSplit(): SplitResult {
+        val current = activeSession
+        val pkg1 = current?.app1Pkg ?: prefs.app1Package
+        val pkg2 = current?.app2Pkg ?: prefs.app2Package
+        val custom1 = if (current?.layout?.isManualBounds == true) current.layout.app1Rect.toCsv() else null
+        val custom2 = if (current?.layout?.isManualBounds == true) current.layout.app2Rect.toCsv() else null
+        return resizeActiveSplit(
+            ratioPercent = current?.layout?.ratioPercent ?: prefs.splitRatioPercent,
+            orientation = current?.layout?.orientation ?: prefs.splitOrientation,
+            customApp1Bounds = custom1,
+            customApp2Bounds = custom2,
+            pkg1Override = pkg2,
+            pkg2Override = pkg1
+        )
+    }
+
+    suspend fun makeFullscreen(pkgRaw: String, label: String? = null): SplitResult = mutex.withLock {
+        val host = prefs.adbHost
+        val port = prefs.adbPort
+        val pkg = resolvePackageWithFallback(pkgRaw)
+        val comp = resolveComponentWithAdbFallback(pkg)
+        val toolCmd = buildWindowToolSingleCommand(context.packageName, "fullscreen", pkg)
         val toolRes = adb.shell(toolCmd, host, port)
-        val toolOut = listOf(toolRes.output, toolRes.error).filter { it.isNotBlank() }.joinToString("\n").trim()
-        val ok = toolRes.isSuccess && toolOut.contains("OK_SPLIT")
+        val okTool = toolRes.isSuccess && toolRes.output.contains("OK_FULLSCREEN")
 
-        if (ok) {
-            val detailLines = toolOut.lines().filter { it.startsWith("APP1:") || it.startsWith("APP2:") }
-            return SplitResult(
-                success = true,
-                message = "Split Freeform ${ratio}% / ${100 - ratio}% (${screenW}x${screenH} · ${topBound}..${bottomBound}px)\n" +
-                    detailLines.joinToString("\n")
-            )
-        }
-
-        // 5. Fallback if app_process was blocked: resize stacks directly via am stack resize
-        val stackList = adb.shell("am stack list", host, port).output
-        val s1 = findStackIdForPackage(stackList, finalPkg1)
-        val s2 = findStackIdForPackage(stackList, finalPkg2)
-        val notes = mutableListOf<String>()
-        notes.add("WindowTool: ${toolOut.lines().firstOrNull() ?: "sem saída"}")
-        var fallbackOk = false
-        if (s1 != null) {
-            val rs1 = adb.shell("am stack resize $s1 0 $topBound $leftWidth $bottomBound", host, port)
-            notes.add("Fallback stack#$s1 → [0,$topBound,$leftWidth,$bottomBound] ${if (rs1.isSuccess) "OK" else rs1.error}")
-            fallbackOk = rs1.isSuccess
-        }
-        if (s2 != null) {
-            val rs2 = adb.shell("am stack resize $s2 $rightStart $topBound $screenW $bottomBound", host, port)
-            notes.add("Fallback stack#$s2 → [$rightStart,$topBound,$screenW,$bottomBound] ${if (rs2.isSuccess) "OK" else rs2.error}")
-            fallbackOk = fallbackOk && rs2.isSuccess
-        }
-        return SplitResult(
-            success = fallbackOk,
-            message = "Tela ${screenW}x${screenH} (${ratio}% / ${100 - ratio}%)\n" + notes.joinToString("\n")
-        )
-    }
-
-    private fun resolvePackageWithFallback(requestedPkg: String): String {
-        val pkg = requestedPkg.trim()
-        if (resolveLauncherComponent(pkg) != null) return pkg
-        if (pkg in YOUTUBE_CANDIDATES) {
-            for (alt in YOUTUBE_CANDIDATES) {
-                if (resolveLauncherComponent(alt) != null) return alt
+        val finalOk: Boolean
+        val msg: String
+        if (okTool) {
+            finalOk = true
+            msg = "${label ?: pkg} em tela cheia."
+        } else {
+            val res = if (comp != null) {
+                adb.shell("am start --windowingMode 1 -f 0x10000000 -n $comp", host, port)
+            } else {
+                adb.shell("monkey -p $pkg -c android.intent.category.LAUNCHER 1", host, port)
             }
+            finalOk = res.isSuccess
+            msg = if (finalOk) "${label ?: pkg} aberto em tela cheia."
+            else "Erro ao abrir ${label ?: pkg}: ${res.error.ifBlank { res.output }}"
         }
-        return pkg
+
+        if (finalOk) {
+            activeSession = null
+            onSessionChanged?.invoke(null)
+        }
+        SplitResult(finalOk, msg)
     }
 
-    private fun resolveLauncherComponent(packageName: String): String? {
-        if (packageName.isBlank()) return null
-        val intent = Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-            `package` = packageName
-        }
-        val info = context.packageManager.queryIntentActivities(intent, 0).firstOrNull() ?: return null
-        return "${info.activityInfo.packageName}/${info.activityInfo.name}"
+    fun clearActiveSession() {
+        activeSession = null
+        onSessionChanged?.invoke(null)
     }
 
-    private suspend fun readScreenSize(): Pair<Int, Int> {
+    suspend fun readScreenSize(): Pair<Int, Int> {
         val out = adb.shell("wm size", prefs.adbHost, prefs.adbPort).output
         val overrideMatch = Regex("""Override size:\s*(\d+)x(\d+)""").find(out)
         val physicalMatch = Regex("""Physical size:\s*(\d+)x(\d+)""").find(out)
@@ -216,6 +510,112 @@ class FreeformSplitManager(
         } else {
             Pair(1920, 1080)
         }
+    }
+
+    private suspend fun applyBoundsViaWindowTool(
+        pkg1: String,
+        pkg2: String,
+        layout: SplitLayout,
+        action: String
+    ): SplitResult {
+        val host = prefs.adbHost
+        val port = prefs.adbPort
+        val a1 = layout.app1Rect
+        val a2 = layout.app2Rect
+
+        val toolCmd = buildWindowToolCommand(
+            selfPackage = context.packageName,
+            pkg1 = pkg1,
+            l1 = a1.left,
+            t1 = a1.top,
+            r1 = a1.right,
+            b1 = a1.bottom,
+            pkg2 = pkg2,
+            l2 = a2.left,
+            t2 = a2.top,
+            r2 = a2.right,
+            b2 = a2.bottom,
+            action = action
+        )
+        val toolRes = adb.shell(toolCmd, host, port)
+        val toolOut = listOf(toolRes.output, toolRes.error).filter { it.isNotBlank() }.joinToString("\n").trim()
+        val okToken = if (action == "resize") "OK_RESIZE" else "OK_SPLIT"
+        val ok = toolRes.isSuccess && (toolOut.contains(okToken) || toolOut.contains("OK_SPLIT") || toolOut.contains("OK_RESIZE"))
+
+        if (ok) {
+            val detailLines = toolOut.lines().filter { it.startsWith("APP1:") || it.startsWith("APP2:") }
+            val modeLabel = when {
+                layout.isManualBounds -> "Livre (${a1.width}×${a1.height} | ${a2.width}×${a2.height})"
+                layout.orientation == ORIENTATION_VERTICAL -> "Vertical ${layout.ratioPercent}% / ${100 - layout.ratioPercent}%"
+                else -> "${layout.ratioPercent}% / ${100 - layout.ratioPercent}%"
+            }
+            return SplitResult(
+                success = true,
+                message = "Split Freeform $modeLabel (${layout.screenW}x${layout.screenH} · ${layout.topBound}..${layout.bottomBound}px)\n" +
+                    detailLines.joinToString("\n")
+            )
+        }
+
+        // Fallback if app_process was blocked: resize stacks directly via am stack resize
+        val stackList = adb.shell("am stack list", host, port).output
+        val s1 = findStackIdForPackage(stackList, pkg1)
+        val s2 = findStackIdForPackage(stackList, pkg2)
+        val notes = mutableListOf<String>()
+        notes.add("WindowTool: ${toolOut.lines().firstOrNull() ?: "sem saída"}")
+        var fallbackOk = false
+        if (s1 != null) {
+            val rs1 = adb.shell("am stack resize $s1 ${a1.toArgs()}", host, port)
+            notes.add("Fallback stack#$s1 → [${a1.toCsv()}] ${if (rs1.isSuccess) "OK" else rs1.error}")
+            fallbackOk = rs1.isSuccess
+        }
+        if (s2 != null) {
+            val rs2 = adb.shell("am stack resize $s2 ${a2.toArgs()}", host, port)
+            notes.add("Fallback stack#$s2 → [${a2.toCsv()}] ${if (rs2.isSuccess) "OK" else rs2.error}")
+            fallbackOk = fallbackOk && rs2.isSuccess
+        }
+        return SplitResult(
+            success = fallbackOk,
+            message = "Tela ${layout.screenW}x${layout.screenH} (${layout.ratioPercent}% / ${100 - layout.ratioPercent}%)\n" + notes.joinToString("\n")
+        )
+    }
+
+    private suspend fun startAppViaAdb(
+        pkg: String,
+        comp: String?,
+        host: String,
+        port: Int
+    ): br.com.songplus.companion.adb.ShellResult {
+        if (comp != null) {
+            val r = adb.shell("am start -f 0x10000000 -n $comp", host, port)
+            if (r.isSuccess && !r.output.contains("Error type") && !r.error.contains("Error type")) {
+                return r
+            }
+        }
+        // Fallback: monkey launcher handles apps without explicit exported component resolution
+        return adb.shell("monkey -p $pkg -c android.intent.category.LAUNCHER 1", host, port)
+    }
+
+    private suspend fun resolveComponentWithAdbFallback(pkg: String): String? {
+        InstalledAppsCatalog.resolveLaunchComponent(context, pkg)?.let { return it }
+        val res = adb.shell("cmd package resolve-activity --brief $pkg", prefs.adbHost, prefs.adbPort)
+        if (res.isSuccess) {
+            val candidate = res.output.lines()
+                .map { it.trim() }
+                .lastOrNull { it.contains("/") && !it.startsWith("No activity") }
+            if (candidate != null) return candidate
+        }
+        return null
+    }
+
+    private fun resolvePackageWithFallback(requestedPkg: String): String {
+        val pkg = requestedPkg.trim()
+        if (InstalledAppsCatalog.resolveLaunchComponent(context, pkg) != null) return pkg
+        if (pkg in YOUTUBE_CANDIDATES) {
+            for (alt in YOUTUBE_CANDIDATES) {
+                if (InstalledAppsCatalog.resolveLaunchComponent(context, alt) != null) return alt
+            }
+        }
+        return pkg
     }
 
     private fun findStackIdForPackage(stackListOutput: String, packageName: String): Int? {

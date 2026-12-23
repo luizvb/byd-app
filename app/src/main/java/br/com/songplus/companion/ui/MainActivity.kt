@@ -1,39 +1,43 @@
 package br.com.songplus.companion.ui
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.IBinder
 import android.provider.Settings
-import android.text.Editable
-import android.text.TextWatcher
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import br.com.songplus.companion.BuildConfig
+import br.com.songplus.companion.adb.AdbConnectionState
 import br.com.songplus.companion.automation.VehicleAction
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.DriverProfileRepository
-import br.com.songplus.companion.data.SplitPreset
-import br.com.songplus.companion.data.SplitPresetRepository
 import br.com.songplus.companion.data.TripAndBatteryRepository
 import br.com.songplus.companion.databinding.ActivityMainBinding
 import br.com.songplus.companion.extras.OtaUpdateChecker
 import br.com.songplus.companion.launcher.LauncherActivity
 import br.com.songplus.companion.service.CompanionService
 import br.com.songplus.companion.service.SongPlusAccessibilityService
-import br.com.songplus.companion.split.FreeformSplitManager
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
@@ -41,24 +45,63 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: AppPrefs
     private lateinit var profileRepo: DriverProfileRepository
-    private lateinit var splitPresetRepo: SplitPresetRepository
     private lateinit var tripRepo: TripAndBatteryRepository
 
     private var companionService: CompanionService? = null
     private var bound = false
+    private var isResumed = false
+    private var serviceForegroundNotified = false
     private var isSyncingUi = false
+    private var adbStateJob: Job? = null
+    private var tripSummaryJob: Job? = null
+    private var cameraStatusJob: Job? = null
+    private var cloudSyncStatusJob: Job? = null
+
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val (_, msg) = companionService?.dashcamEngine?.syncFromPrefs() ?: (false to "Serviço inicializando...")
+            binding.tvCameraStatus.text = msg
+            toast(msg)
+        } else {
+            prefs.dashcamEnabled = false
+            prefs.sentryEnabled = false
+            companionService?.stateStore?.update { it.copy(dashcamRecording = false, sentryArmed = false) }
+            syncUiFromPrefs()
+            toast("Permissão de Câmera negada.")
+        }
+    }
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val binder = service as? CompanionService.LocalBinder ?: return
-            companionService = binder.getService()
+            val svc = binder.getService()
+            companionService = svc
             bound = true
-            binding.tvAudioStatus.text = companionService?.audioManager?.lastStatusMessage
+            if (isResumed && !serviceForegroundNotified) {
+                svc.onActivityForeground()
+                serviceForegroundNotified = true
+            }
+            observeAdbState()
+            observePendingTripSummary()
+            observeCameraStatus()
+            observeCloudSyncStatus()
+            svc.requestAdbCheck()
+            binding.tvAudioStatus.text = svc.audioManager.lastStatusMessage
             rebuildEqBandSliders()
             refreshTripsSummary()
+            maybeShowPendingTripSummary()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            adbStateJob?.cancel()
+            cameraStatusJob?.cancel()
+            cloudSyncStatusJob?.cancel()
+            adbStateJob = null
+            tripSummaryJob?.cancel()
+            tripSummaryJob = null
+            serviceForegroundNotified = false
             companionService = null
             bound = false
         }
@@ -71,7 +114,6 @@ class MainActivity : AppCompatActivity() {
 
         prefs = AppPrefs(this)
         profileRepo = DriverProfileRepository(this)
-        splitPresetRepo = SplitPresetRepository(this)
         tripRepo = TripAndBatteryRepository(this, prefs)
 
         binding.tvHeaderTitle.text = "Configurações · v${BuildConfig.VERSION_NAME}"
@@ -94,7 +136,6 @@ class MainActivity : AppCompatActivity() {
         setupProfileAndOverlayControls()
         setupAutomationControls()
         setupClimateControls()
-        setupSplitScreenControls()
         setupTripsAndCameraControls()
         setupConnectedAndExtrasControls()
         setupAudioControls()
@@ -106,20 +147,43 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        isResumed = true
         syncUiFromPrefs()
         refreshPresetPillHighlights()
-        companionService?.audioManager?.let {
-            binding.tvAudioStatus.text = it.lastStatusMessage
-            rebuildEqBandSliders()
+        companionService?.let { svc ->
+            if (!serviceForegroundNotified) {
+                svc.onActivityForeground()
+                serviceForegroundNotified = true
+            }
+            renderAdbState(svc.adbClient.connectionState.value)
+            svc.requestAdbCheck()
+            svc.audioManager.let {
+                binding.tvAudioStatus.text = it.lastStatusMessage
+                rebuildEqBandSliders()
+            }
+            maybeShowPendingTripSummary()
         }
     }
 
     override fun onPause() {
+        isResumed = false
+        if (serviceForegroundNotified) {
+            companionService?.onActivityBackground()
+            serviceForegroundNotified = false
+        }
         persistTextFields()
         super.onPause()
     }
 
     override fun onDestroy() {
+        adbStateJob?.cancel()
+        tripSummaryJob?.cancel()
+        cameraStatusJob?.cancel()
+        cloudSyncStatusJob?.cancel()
+        if (serviceForegroundNotified) {
+            companionService?.onActivityBackground()
+            serviceForegroundNotified = false
+        }
         persistTextFields()
         if (bound) {
             unbindService(connection)
@@ -128,12 +192,84 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private fun observePendingTripSummary() {
+        val svc = companionService ?: return
+        tripSummaryJob?.cancel()
+        tripSummaryJob = lifecycleScope.launch {
+            svc.tripTracker.pendingSummary.collect { record ->
+                if (record != null && isResumed) {
+                    maybeShowPendingTripSummary()
+                }
+            }
+        }
+    }
+
+    private fun maybeShowPendingTripSummary() {
+        val svc = companionService ?: return
+        if (!isResumed || isFinishing || isDestroyed) return
+        val record = svc.tripTracker.consumePendingSummary() ?: return
+        TripDialogs.showTripSummaryDialog(
+            activity = this,
+            record = record,
+            prefs = prefs,
+            tripRepo = tripRepo,
+            onOpenHistory = {
+                TripDialogs.showConsumptionHistoryDialog(
+                    activity = this,
+                    prefs = prefs,
+                    tripRepo = tripRepo,
+                    onDataChanged = { refreshTripsSummary() }
+                )
+            },
+            onDataChanged = { refreshTripsSummary() }
+        )
+    }
+
+    private fun observeAdbState() {
+        val svc = companionService ?: return
+        adbStateJob?.cancel()
+        renderAdbState(svc.adbClient.connectionState.value)
+        adbStateJob = lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                svc.adbClient.connectionState.collectLatest { state ->
+                    renderAdbState(state)
+                }
+            }
+        }
+    }
+
+    private fun renderAdbState(state: AdbConnectionState) {
+        when (state) {
+            is AdbConnectionState.Connected -> {
+                binding.tvAdbStatus.text = "● Conectado (${state.host}:${state.port})"
+                binding.tvAdbStatus.setTextColor(0xFF34D399.toInt())
+                binding.btnConnectAdb.isEnabled = true
+                binding.btnConnectAdb.text = "Reconectar"
+            }
+            is AdbConnectionState.Connecting -> {
+                binding.tvAdbStatus.text = "◌ Conectando (${state.host}:${state.port})..."
+                binding.tvAdbStatus.setTextColor(0xFF38BDF8.toInt())
+                binding.btnConnectAdb.isEnabled = false
+                binding.btnConnectAdb.text = "Conectando..."
+            }
+            is AdbConnectionState.Error -> {
+                binding.tvAdbStatus.text = "● Erro (${state.host}:${state.port}): ${state.message}"
+                binding.tvAdbStatus.setTextColor(0xFFF59E0B.toInt())
+                binding.btnConnectAdb.isEnabled = true
+                binding.btnConnectAdb.text = "Conectar agora"
+            }
+            is AdbConnectionState.Disconnected -> {
+                val suffix = state.reason?.let { " · $it" }.orEmpty()
+                binding.tvAdbStatus.text = "○ Desconectado (${state.host}:${state.port})$suffix"
+                binding.tvAdbStatus.setTextColor(0xFF94A3B8.toInt())
+                binding.btnConnectAdb.isEnabled = true
+                binding.btnConnectAdb.text = "Conectar agora"
+            }
+        }
+    }
+
     private fun persistTextFields() {
-        if (!::binding.isInitialized || !::prefs.isInitialized) return
-        val pkg1 = binding.etApp1.text?.toString()?.trim().orEmpty()
-        val pkg2 = binding.etApp2.text?.toString()?.trim().orEmpty()
-        if (pkg1.isNotBlank()) prefs.app1Package = pkg1
-        if (pkg2.isNotBlank()) prefs.app2Package = pkg2
+        // Text fields are persisted on change.
     }
 
     /**
@@ -157,29 +293,15 @@ class MainActivity : AppCompatActivity() {
             binding.switchSeatAuto.isChecked = prefs.seatAutoTempEnabled
             binding.switchKeepWifiOn.isChecked = prefs.keepWifiOn
 
-            if (binding.etApp1.text.toString().trim() != prefs.app1Package) {
-                binding.etApp1.setText(prefs.app1Package)
-            }
-            val resolvedApp2 = if (prefs.app2Package == "com.google.android.youtube") {
-                FreeformSplitManager.resolveBestYouTubePackage(this).also { best ->
-                    if (best != prefs.app2Package) prefs.app2Package = best
-                }
-            } else {
-                prefs.app2Package
-            }
-            if (binding.etApp2.text.toString().trim() != resolvedApp2) {
-                binding.etApp2.setText(resolvedApp2)
-            }
-
-            binding.seekSplitRatio.progress = (prefs.splitRatioPercent - 30).coerceIn(0, 50)
-            binding.tvSplitRatio.text =
-                "Proporção: ${prefs.splitRatioPercent}% App 1 / ${100 - prefs.splitRatioPercent}% App 2"
-            binding.switchAutoSplitBoot.isChecked = prefs.autoLaunchSplitOnBoot
+            binding.switchAutoTripTracking.isChecked = prefs.autoTripTrackingEnabled
+            binding.switchShowTripSummaryOnPark.isChecked = prefs.showTripSummaryOnPark
+            binding.switchRouteTracking.isChecked = prefs.routeTrackingEnabled
 
             binding.switchDashcam.isChecked = prefs.dashcamEnabled
             binding.switchSentry.isChecked = prefs.sentryEnabled
 
             binding.switchWebServer.isChecked = prefs.webServerEnabled
+            binding.switchCloudSync.isChecked = prefs.cloudSyncEnabled
             binding.switchMqtt.isChecked = prefs.mqttEnabled
             binding.switchTelegram.isChecked = prefs.telegramAlertsEnabled
             binding.switchProximity.isChecked = prefs.proximityEnabled
@@ -193,6 +315,7 @@ class MainActivity : AppCompatActivity() {
 
             refreshProfileInfo()
             refreshTripsSummary()
+            refreshPresetPillHighlights()
         } finally {
             isSyncingUi = false
         }
@@ -201,13 +324,12 @@ class MainActivity : AppCompatActivity() {
     private fun setupAdbAndHomeControls() {
         binding.btnConnectAdb.setOnClickListener {
             val svc = companionService ?: return@setOnClickListener
-            binding.tvAdbStatus.text = "Conectando em ${prefs.adbHost}:${prefs.adbPort}..."
             lifecycleScope.launch {
-                val res = svc.adbClient.connect(prefs.adbHost, prefs.adbPort)
-                binding.tvAdbStatus.text = if (res.isSuccess) {
-                    "Status: conectado (${prefs.adbHost}:${prefs.adbPort})"
+                val res = svc.requestAdbConnectNow()
+                if (res.isFailure) {
+                    toast("Erro ADB: ${res.exceptionOrNull()?.message ?: "verifique a depuração no carro"}")
                 } else {
-                    "Erro ADB: ${res.exceptionOrNull()?.message}"
+                    toast("Conectado ao carro (${prefs.adbHost}:${prefs.adbPort})")
                 }
             }
         }
@@ -232,10 +354,9 @@ class MainActivity : AppCompatActivity() {
                 openAccessibilitySettingsFallback()
                 return@setOnClickListener
             }
-            binding.tvAdbStatus.text = "Habilitando botão Casa via Acessibilidade ADB..."
+            toast("Habilitando botão Casa via Acessibilidade ADB...")
             lifecycleScope.launch {
                 val (ok, msg) = svc.enableHomeAccessibilityViaAdb()
-                binding.tvAdbStatus.text = msg
                 syncUiFromPrefs()
                 toast(msg)
                 if (!ok) {
@@ -290,7 +411,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnSwitchProfile.setOnClickListener {
             val profiles = profileRepo.loadAll()
-            val labels = profiles.map { "M${it.seatMemorySlot} · ${it.name} (${it.driveMode})" }.toTypedArray()
+            val labels = profiles.map { "${it.name} (${it.driveMode})" }.toTypedArray()
             AlertDialog.Builder(this)
                 .setTitle("Trocar Perfil de Motorista")
                 .setItems(labels) { _, which ->
@@ -305,14 +426,19 @@ class MainActivity : AppCompatActivity() {
         binding.btnManageOverlays.setOnClickListener {
             val labels = arrayOf(
                 "Quick Button Flutuante: ${if (prefs.floatingQuickButtonEnabled) "ON" else "OFF"}",
-                "Mini-Janela de Telemetria: ${if (prefs.floatingTelemetryEnabled) "ON" else "OFF"}"
+                "Mini-Janela de Telemetria: ${if (prefs.floatingTelemetryEnabled) "ON" else "OFF"}",
+                "Alça de Redimensionamento do Split: ${if (prefs.splitResizeHandleEnabled) "ON" else "OFF"}"
             )
             AlertDialog.Builder(this)
                 .setTitle("Overlays Flutuantes")
                 .setItems(labels) { _, which ->
-                    if (which == 0) prefs.floatingQuickButtonEnabled = !prefs.floatingQuickButtonEnabled
-                    if (which == 1) prefs.floatingTelemetryEnabled = !prefs.floatingTelemetryEnabled
+                    when (which) {
+                        0 -> prefs.floatingQuickButtonEnabled = !prefs.floatingQuickButtonEnabled
+                        1 -> prefs.floatingTelemetryEnabled = !prefs.floatingTelemetryEnabled
+                        2 -> prefs.splitResizeHandleEnabled = !prefs.splitResizeHandleEnabled
+                    }
                     companionService?.syncOverlays()
+                    syncUiFromPrefs()
                     toast("Overlays atualizados.")
                 }
                 .setNegativeButton("Fechar", null)
@@ -323,7 +449,7 @@ class MainActivity : AppCompatActivity() {
     private fun refreshProfileInfo() {
         val active = profileRepo.getActive(prefs)
         binding.tvActiveProfileInfo.text =
-            "Ativo: ${active.name} (${active.driveMode} · ${if (active.highRegen) "Regen Alto" else "Regen Padrão"} · Banco M${active.seatMemorySlot})"
+            "Ativo: ${active.name} (${active.driveMode} · ${if (active.highRegen) "Regen Alto" else "Regen Padrão"})"
     }
 
     private fun setupAutomationControls() {
@@ -332,6 +458,7 @@ class MainActivity : AppCompatActivity() {
             prefs.ecoModeEnabled = checked
             if (checked) prefs.driveMode = "Eco"
             companionService?.stateStore?.update { it.copy(driveMode = prefs.driveMode) }
+            refreshPresetPillHighlights()
         }
         binding.switchHighRegen.setOnCheckedChangeListener { _, checked ->
             if (isSyncingUi) return@setOnCheckedChangeListener
@@ -343,6 +470,74 @@ class MainActivity : AppCompatActivity() {
         }
         binding.switchAutoBoot.setOnCheckedChangeListener { _, checked ->
             if (!isSyncingUi) prefs.autoApplyOnBoot = checked
+        }
+
+        fun applyQuickAction(action: VehicleAction, onSaved: () -> Unit) {
+            onSaved()
+            refreshPresetPillHighlights()
+            val svc = companionService
+            if (svc != null) {
+                lifecycleScope.launch {
+                    val report = svc.vehicleController.executeAction(action)
+                    binding.tvAutomationLog.text = report.summary
+                }
+            } else {
+                binding.tvAutomationLog.text = "${action.label}: salvo nas preferências."
+            }
+        }
+
+        // 1 - Sistema de faixa & assistência (Off / Avisos / Manutenção + Normal / Sport)
+        binding.btnCfgLaneOff.setOnClickListener {
+            applyQuickAction(VehicleAction.LKA_OFF) { prefs.laneAssistMode = "Off" }
+        }
+        binding.btnCfgLaneWarn.setOnClickListener {
+            applyQuickAction(VehicleAction.LANE_ASSIST_WARNING) { prefs.laneAssistMode = "Avisos" }
+        }
+        binding.btnCfgLaneKeep.setOnClickListener {
+            applyQuickAction(VehicleAction.LANE_ASSIST_KEEP) { prefs.laneAssistMode = "Manutencao" }
+        }
+        binding.btnCfgLaneNormal.setOnClickListener {
+            applyQuickAction(VehicleAction.LANE_ASSIST_NORMAL) { prefs.laneAssistFeel = "Normal" }
+        }
+        binding.btnCfgLaneSport.setOnClickListener {
+            applyQuickAction(VehicleAction.LANE_ASSIST_SPORT) { prefs.laneAssistFeel = "Sport" }
+        }
+
+        // 2 - Sistema de Freio (Normal / Sport)
+        binding.btnCfgBrakeNormal.setOnClickListener {
+            applyQuickAction(VehicleAction.BRAKE_COMFORT) { prefs.brakeFeel = "Normal" }
+        }
+        binding.btnCfgBrakeSport.setOnClickListener {
+            applyQuickAction(VehicleAction.BRAKE_SPORT) { prefs.brakeFeel = "Sport" }
+        }
+
+        // 3 - Sistema de modo (Eco / Normal / Sport)
+        binding.btnCfgModeEco.setOnClickListener {
+            applyQuickAction(VehicleAction.DRIVE_MODE_ECO) {
+                prefs.driveMode = "Eco"
+                prefs.ecoModeEnabled = true
+                isSyncingUi = true
+                binding.switchEco.isChecked = true
+                isSyncingUi = false
+            }
+        }
+        binding.btnCfgModeNormal.setOnClickListener {
+            applyQuickAction(VehicleAction.DRIVE_MODE_NORMAL) {
+                prefs.driveMode = "Normal"
+                prefs.ecoModeEnabled = false
+                isSyncingUi = true
+                binding.switchEco.isChecked = false
+                isSyncingUi = false
+            }
+        }
+        binding.btnCfgModeSport.setOnClickListener {
+            applyQuickAction(VehicleAction.DRIVE_MODE_SPORT) {
+                prefs.driveMode = "Sport"
+                prefs.ecoModeEnabled = false
+                isSyncingUi = true
+                binding.switchEco.isChecked = false
+                isSyncingUi = false
+            }
         }
 
         binding.btnApplyAutomation.setOnClickListener {
@@ -382,109 +577,46 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun setupSplitScreenControls() {
-        binding.etApp1.addTextChangedListener(simpleTextSaver { prefs.app1Package = it })
-        binding.etApp2.addTextChangedListener(simpleTextSaver { prefs.app2Package = it })
-
-        binding.btnPickApp1.setOnClickListener {
-            showInstalledAppPicker("Escolher App 1 (Esquerda)") { pkg ->
-                prefs.app1Package = pkg
-                binding.etApp1.setText(pkg)
-                toast("App 1 salvo: $pkg")
-            }
-        }
-        binding.btnPickApp2.setOnClickListener {
-            showInstalledAppPicker("Escolher App 2 (Direita)") { pkg ->
-                prefs.app2Package = pkg
-                binding.etApp2.setText(pkg)
-                toast("App 2 salvo: $pkg")
-            }
-        }
-
-        fun updateRatioLabel(ratio: Int) {
-            binding.tvSplitRatio.text = "Proporção: ${ratio}% App 1 / ${100 - ratio}% App 2"
-        }
-
-        binding.seekSplitRatio.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                val ratio = progress + 30
-                updateRatioLabel(ratio)
-                if (!isSyncingUi) {
-                    prefs.splitRatioPercent = ratio
-                    refreshPresetPillHighlights()
-                }
-            }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
-        })
-
-        val setPreset: (Int) -> Unit = { ratio ->
-            prefs.splitRatioPercent = ratio
-            binding.seekSplitRatio.progress = (ratio - 30).coerceIn(0, 50)
-            updateRatioLabel(ratio)
-            refreshPresetPillHighlights()
-        }
-
-        binding.btnPreset50.setOnClickListener { setPreset(50) }
-        binding.btnPreset60.setOnClickListener { setPreset(60) }
-        binding.btnPreset65.setOnClickListener { setPreset(65) }
-        binding.btnPreset70.setOnClickListener { setPreset(70) }
-        binding.btnPreset80.setOnClickListener { setPreset(80) }
-
-        binding.btnSaveSplitPreset.setOnClickListener {
-            persistTextFields()
-            val pkg1 = prefs.app1Package
-            val pkg2 = prefs.app2Package
-            val input = EditText(this).apply { hint = "Nome do preset (ex: Estrada 70/30)" }
-            AlertDialog.Builder(this)
-                .setTitle("Salvar Preset de Split")
-                .setView(input)
-                .setPositiveButton("Salvar") { _, _ ->
-                    val name = input.text.toString().trim().ifBlank { "Split ${prefs.splitRatioPercent}/${100 - prefs.splitRatioPercent}" }
-                    splitPresetRepo.addOrUpdate(
-                        SplitPreset(
-                            name = name,
-                            app1Pkg = pkg1,
-                            app2Pkg = pkg2,
-                            ratioPercent = prefs.splitRatioPercent
-                        )
-                    )
-                    toast("Preset '$name' salvo!")
-                }
-                .setNegativeButton("Cancelar", null)
-                .show()
-        }
-
-        binding.switchAutoSplitBoot.setOnCheckedChangeListener { _, checked ->
-            if (!isSyncingUi) prefs.autoLaunchSplitOnBoot = checked
-        }
-
-        binding.btnLaunchSplit.setOnClickListener {
-            val svc = companionService ?: return@setOnClickListener
-            persistTextFields()
-            val pkg1 = prefs.app1Package
-            val pkg2 = prefs.app2Package
-
-            binding.tvSplitLog.text = "Abrindo tela dividida (${prefs.splitRatioPercent}/${100 - prefs.splitRatioPercent})..."
-            lifecycleScope.launch {
-                val res = svc.splitManager.launchCustomSplit(pkg1, pkg2, prefs.splitRatioPercent)
-                binding.tvSplitLog.text = res.message
-            }
-        }
-    }
-
-    private fun simpleTextSaver(onSave: (String) -> Unit): TextWatcher = object : TextWatcher {
-        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-        override fun afterTextChanged(s: Editable?) {
-            if (isSyncingUi) return
-            val value = s?.toString()?.trim().orEmpty()
-            if (value.isNotBlank()) onSave(value)
-        }
-    }
-
     private fun setupTripsAndCameraControls() {
+        binding.switchAutoTripTracking.setOnCheckedChangeListener { _, checked ->
+            if (!isSyncingUi) prefs.autoTripTrackingEnabled = checked
+        }
+        binding.switchShowTripSummaryOnPark.setOnCheckedChangeListener { _, checked ->
+            if (!isSyncingUi) prefs.showTripSummaryOnPark = checked
+        }
+        binding.switchRouteTracking.setOnCheckedChangeListener { _, checked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            val tracker = companionService?.routeTracker
+            if (checked) {
+                if (tracker != null && tracker.hasLocationPermission()) {
+                    val (_, msg) = tracker.startTracking()
+                    toast(msg)
+                } else {
+                    prefs.routeTrackingEnabled = true
+                    toast("Abra o Mapa para conceder a permissão de GPS.")
+                    startActivity(Intent(this, RouteMapActivity::class.java))
+                }
+            } else {
+                val saved = tracker?.stopTracking(save = true)
+                prefs.routeTrackingEnabled = false
+                if (saved != null) {
+                    toast("Rota salva (${saved.pointCount} pts · ${"%.2f".format(saved.distanceKm)} km)")
+                } else {
+                    toast("Rastreio de rota desativado.")
+                }
+            }
+        }
+        binding.btnOpenRouteMapMain.setOnClickListener {
+            startActivity(Intent(this, RouteMapActivity::class.java))
+        }
+        binding.btnOpenTripHistory.setOnClickListener {
+            TripDialogs.showConsumptionHistoryDialog(
+                activity = this,
+                prefs = prefs,
+                tripRepo = tripRepo,
+                onDataChanged = { refreshTripsSummary() }
+            )
+        }
         binding.btnLogSampleTrip.setOnClickListener {
             val record = tripRepo.logTrip(distanceKm = 42f, durationMin = 48, electricKwh = 6.2f, fuelLiters = 0f)
             refreshTripsSummary()
@@ -500,28 +632,152 @@ class MainActivity : AppCompatActivity() {
             if (isSyncingUi) return@setOnCheckedChangeListener
             prefs.dashcamEnabled = checked
             companionService?.stateStore?.update { it.copy(dashcamRecording = checked) }
+            reconcileCameraEngine()
         }
         binding.switchSentry.setOnCheckedChangeListener { _, checked ->
             if (isSyncingUi) return@setOnCheckedChangeListener
             prefs.sentryEnabled = checked
             companionService?.stateStore?.update { it.copy(sentryArmed = checked) }
+            reconcileCameraEngine()
         }
 
         binding.btnProbeCameras.setOnClickListener {
-            val cams = companionService?.dashcamManager?.probeCameras().orEmpty()
-            binding.tvCameraStatus.text = if (cams.isEmpty()) {
-                "Câmeras Camera2: nenhuma ID padrão exposta (verifique HAL BYD no Diagnóstico)."
+            val svc = companionService ?: return@setOnClickListener
+            val descs = svc.dashcamManager.describeCameras()
+            if (descs.isEmpty()) {
+                binding.tvCameraStatus.text =
+                    "Câmeras Camera2: nenhuma ID padrão exposta (verifique HAL BYD no Diagnóstico)."
+                return@setOnClickListener
+            }
+            val labels = (listOf("Automático (Externa → Traseira → Frontal)") + descs.map { it.displayLabel() }).toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("Selecionar Câmera (Dashcam/Sentinela)")
+                .setItems(labels) { _, which ->
+                    prefs.dashcamCameraId = if (which == 0) "" else descs[which - 1].id
+                    val chosen = svc.dashcamManager.resolvePreferredCamera(descs)
+                    binding.tvCameraStatus.text = chosen?.let { "Selecionada: ${it.displayLabel()}" } ?: "Auto"
+                    if (prefs.dashcamEnabled || prefs.sentryEnabled) {
+                        reconcileCameraEngine()
+                    }
+                    toast(if (which == 0) "Seleção automática de câmera ativada." else "Câmera ${descs[which - 1].id} selecionada.")
+                }
+                .setNegativeButton("Fechar", null)
+                .show()
+        }
+
+        binding.btnSaveCameraEvent.setOnClickListener {
+            val saved = companionService?.dashcamEngine?.saveManualEventClip()
+            if (saved != null) {
+                toast("Evento protegido em Sentinela: ${saved.name}")
             } else {
-                "Câmeras detectadas: ${cams.joinToString(", ")}"
+                toast("Nenhum clipe gravado ainda para proteger.")
             }
         }
+
+        binding.btnManageClips.setOnClickListener {
+            showSavedClipsDialog()
+        }
+    }
+
+    private fun observeCameraStatus() {
+        cameraStatusJob?.cancel()
+        val svc = companionService ?: return
+        cameraStatusJob = lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                svc.dashcamEngine.status.collectLatest { status ->
+                    val count = svc.dashcamManager.listClips().size
+                    val mb = svc.dashcamManager.totalStorageBytes() / (1024.0 * 1024.0)
+                    binding.tvCameraStatus.text = "$status · $count clipe(s) (${"%.1f".format(mb)} MB)"
+                }
+            }
+        }
+    }
+
+    private fun reconcileCameraEngine() {
+        val svc = companionService ?: return
+        if ((prefs.dashcamEnabled || prefs.sentryEnabled) &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+        ) {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            return
+        }
+        val (_, msg) = svc.dashcamEngine.syncFromPrefs()
+        binding.tvCameraStatus.text = msg
+        toast(msg)
+    }
+
+    private fun showSavedClipsDialog() {
+        val mgr = companionService?.dashcamManager ?: return
+        val clips = mgr.listClips()
+        if (clips.isEmpty()) {
+            toast("Nenhum clipe MP4 salvo ainda.")
+            return
+        }
+        val labels = clips.map { c ->
+            val tag = if (c.isSentry) "🔒 SENTINELA" else "LOOP"
+            val date = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale("pt", "BR"))
+                .format(java.util.Date(c.timestampMs))
+            "$tag · $date · ${c.formattedSize()}\n${c.name}"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Clipes salvos (${clips.size})")
+            .setItems(labels) { _, which ->
+                val clip = clips[which]
+                val actions = if (clip.isSentry) {
+                    arrayOf("Reproduzir vídeo", "Compartilhar MP4", "Excluir clipe")
+                } else {
+                    arrayOf("Reproduzir vídeo", "Compartilhar MP4", "Proteger (Sentinela)", "Excluir clipe")
+                }
+                AlertDialog.Builder(this)
+                    .setTitle(clip.name)
+                    .setItems(actions) { _, act ->
+                        val file = java.io.File(clip.path)
+                        when {
+                            act == 0 -> {
+                                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                                val view = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(uri, "video/mp4")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                runCatching { startActivity(view) }.onFailure {
+                                    toast("Nenhum player MP4 instalado na central.")
+                                }
+                            }
+                            act == 1 -> {
+                                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                                val share = Intent(Intent.ACTION_SEND).apply {
+                                    type = "video/mp4"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                runCatching { startActivity(Intent.createChooser(share, "Compartilhar clipe")) }.onFailure {
+                                    toast("Salvo em: ${file.absolutePath}")
+                                }
+                            }
+                            !clip.isSentry && act == 2 -> {
+                                val promoted = mgr.promoteClipToSentry(file, label = "protected")
+                                toast(if (promoted != null) "Protegido: ${promoted.name}" else "Erro ao proteger clipe.")
+                            }
+                            else -> {
+                                if (mgr.deleteClip(clip.path)) toast("Clipe excluído.")
+                                else toast("Erro ao excluir clipe.")
+                            }
+                        }
+                    }
+                    .setNegativeButton("Voltar", null)
+                    .show()
+            }
+            .setNegativeButton("Fechar", null)
+            .show()
     }
 
     private fun refreshTripsSummary() {
         val t = tripRepo.getTotals()
         val soh = t.lastSohPercent?.let { "${"%.1f".format(it)}%" } ?: "N/D"
+        val avgKmL = t.overallKmPerL?.let { "${"%.1f".format(it)} km/L" } ?: "--"
         binding.tvTripsSummary.text =
-            "Viagens: ${t.tripCount} (${"%.0f".format(t.totalDistanceKm)} km) · Economia vs gas.: R$ ${"%.2f".format(t.totalSavingsBrl)} · Recargas: ${t.chargeCount} · SOH: $soh"
+            "Viagens: ${t.tripCount} (${t.autoTripCount} auto D→P) · ${"%.1f".format(t.totalDistanceKm)} km · Média: $avgKmL · ${"%.1f".format(t.totalFuelLiters)} L / ${"%.1f".format(t.totalElectricKwh)} kWh · Economia: R$ ${"%.2f".format(t.totalSavingsBrl)} · SOH: $soh"
     }
 
     private fun setupConnectedAndExtrasControls() {
@@ -535,6 +791,38 @@ class MainActivity : AppCompatActivity() {
             } else {
                 svc.webServer.stop()
             }
+            updateRemoteSyncStatusLabel()
+        }
+        binding.switchCloudSync.setOnCheckedChangeListener { _, checked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            prefs.cloudSyncEnabled = checked
+            if (checked && prefs.cloudSyncUrl.isBlank()) {
+                toast("Configure a URL de sincronização em 'Credenciais'.")
+            } else if (checked) {
+                lifecycleScope.launch {
+                    val res = companionService?.syncCloudNow()
+                    res?.onSuccess { toast(it) }?.onFailure { toast("Erro sync: ${it.message}") }
+                }
+            }
+            updateRemoteSyncStatusLabel()
+        }
+        binding.btnSyncCloudNow.setOnClickListener {
+            val svc = companionService ?: return@setOnClickListener
+            lifecycleScope.launch {
+                val res = svc.syncCloudNow()
+                res.fold(
+                    onSuccess = { toast(it) },
+                    onFailure = { toast("Erro sync: ${it.message}") }
+                )
+                updateRemoteSyncStatusLabel()
+            }
+        }
+        binding.btnCopyPairingCode.setOnClickListener {
+            val svc = companionService ?: return@setOnClickListener
+            val uri = svc.getPairingUri()
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Song Plus Pairing", uri))
+            toast("Código de pareamento copiado! Cole no app Song Plus Mobile.")
         }
         binding.switchMqtt.setOnCheckedChangeListener { _, checked ->
             if (!isSyncingUi) prefs.mqttEnabled = checked
@@ -548,13 +836,6 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnConfigureConnected.setOnClickListener { showConnectedCredentialsDialog() }
 
-        binding.btnDetectCluster.setOnClickListener {
-            val svc = companionService ?: return@setOnClickListener
-            lifecycleScope.launch {
-                val info = svc.clusterManager.detectClusterViaAdb()
-                binding.tvExtrasLog.text = info.summary
-            }
-        }
         binding.btnDetectCarPlay.setOnClickListener {
             val apps = companionService?.carProjectionHelper?.detectApps().orEmpty()
             val found = apps.filter { it.installed }.map { it.name }
@@ -576,17 +857,31 @@ class MainActivity : AppCompatActivity() {
             binding.tvExtrasLog.text = if (res.isSuccess) "Backup restaurado!" else "Erro: ${res.exceptionOrNull()?.message}"
         }
         binding.btnCheckOta.setOnClickListener {
-            lifecycleScope.launch {
-                val url = "https://api.github.com/repos/${prefs.otaRepoSlug}/releases/latest"
-                val res = OtaUpdateChecker.checkLatest(url, BuildConfig.VERSION_NAME)
-                binding.tvExtrasLog.text = res.fold(
-                    onSuccess = {
-                        if (it.hasUpdate) "Nova versão ${it.latestVersion} disponível!" else "Atualizado (${it.currentVersion})."
-                    },
-                    onFailure = { "OTA offline: ${it.message}" }
-                )
+            OtaUpdateDialog.checkAndShow(this, prefs) { status ->
+                binding.tvExtrasLog.text = status
             }
         }
+    }
+
+    private fun observeCloudSyncStatus() {
+        cloudSyncStatusJob?.cancel()
+        val svc = companionService ?: return
+        cloudSyncStatusJob = lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                svc.cloudSyncManager.syncStatus.collectLatest {
+                    updateRemoteSyncStatusLabel()
+                }
+            }
+        }
+    }
+
+    private fun updateRemoteSyncStatusLabel() {
+        val svc = companionService ?: return
+        val localUrl = svc.getLocalServerUrl()
+        val st = svc.cloudSyncManager.syncStatus.value
+        val err = st.lastError?.let { " · $it" }.orEmpty()
+        binding.tvRemoteSyncStatus.text =
+            "Web: $localUrl · Nuvem: ${st.state} (${st.syncCount} envio(s))$err"
     }
 
     private fun showConnectedCredentialsDialog() {
@@ -594,24 +889,40 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 20, 40, 12)
         }
+        val etCloudUrl = EditText(this).apply { hint = "URL Nuvem / Firebase RTDB (ex: https://...firebaseio.com/songplus)"; setText(prefs.cloudSyncUrl) }
+        val etApiToken = EditText(this).apply { hint = "Token de API / Secret (opcional, recomendado)"; setText(prefs.remoteApiToken) }
+        val etTunnelUrl = EditText(this).apply { hint = "URL Túnel/Cloudflare/Tailscale (ex: https://carro.trycloudflare.com)"; setText(prefs.webTunnelUrl) }
+        val etIntervalSec = EditText(this).apply {
+            hint = "Intervalo sync nuvem em seg (5-300)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(prefs.cloudSyncIntervalSec.toString())
+        }
         val etTgToken = EditText(this).apply { hint = "Telegram Bot Token"; setText(prefs.telegramBotToken) }
         val etTgChat = EditText(this).apply { hint = "Telegram Chat ID"; setText(prefs.telegramChatId) }
         val etMqttHost = EditText(this).apply { hint = "MQTT Broker Host"; setText(prefs.mqttHost) }
         val etBtMac = EditText(this).apply { hint = "MACs BT confiáveis (vírgula)"; setText(prefs.proximityTrustedMacs) }
         val etHomeSsid = EditText(this).apply { hint = "Wi-Fi de casa (backup LAN)"; setText(prefs.homeWifiSsid) }
         val etLanUrl = EditText(this).apply { hint = "URL Backup NAS/LAN"; setText(prefs.lanBackupUrl) }
-        listOf(etTgToken, etTgChat, etMqttHost, etBtMac, etHomeSsid, etLanUrl).forEach { layout.addView(it) }
+        listOf(
+            etCloudUrl, etApiToken, etTunnelUrl, etIntervalSec,
+            etTgToken, etTgChat, etMqttHost, etBtMac, etHomeSsid, etLanUrl
+        ).forEach { layout.addView(it) }
 
         AlertDialog.Builder(this)
-            .setTitle("Credenciais & Rede")
+            .setTitle("Credenciais, Nuvem & App Celular")
             .setView(ScrollView(this).apply { addView(layout) })
             .setPositiveButton("Salvar") { _, _ ->
+                prefs.cloudSyncUrl = etCloudUrl.text.toString()
+                prefs.remoteApiToken = etApiToken.text.toString()
+                prefs.webTunnelUrl = etTunnelUrl.text.toString()
+                etIntervalSec.text.toString().toIntOrNull()?.let { prefs.cloudSyncIntervalSec = it }
                 prefs.telegramBotToken = etTgToken.text.toString()
                 prefs.telegramChatId = etTgChat.text.toString()
                 prefs.mqttHost = etMqttHost.text.toString()
                 prefs.proximityTrustedMacs = etBtMac.text.toString()
                 prefs.homeWifiSsid = etHomeSsid.text.toString()
                 prefs.lanBackupUrl = etLanUrl.text.toString()
+                updateRemoteSyncStatusLabel()
                 toast("Configurações salvas!")
             }
             .setNegativeButton("Cancelar", null)
@@ -766,22 +1077,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showInstalledAppPicker(title: String, onSelected: (String) -> Unit) {
-        val pm = packageManager
-        val mainIntent = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) }
-        val apps = pm.queryIntentActivities(mainIntent, 0)
-            .sortedBy { it.loadLabel(pm).toString().lowercase() }
-        val labels = apps.map { "${it.loadLabel(pm)} (${it.activityInfo.packageName})" }.toTypedArray()
-
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setItems(labels) { _, which ->
-                onSelected(apps[which].activityInfo.packageName)
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
-    }
-
     private fun setupConfigTabs() {
         val tabs = listOf(
             binding.tabConfigGeneral to binding.tabPanelGeneral,
@@ -810,21 +1105,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshPresetPillHighlights() {
-        val splitRatio = prefs.splitRatioPercent
-        listOf(
-            binding.btnPreset50 to 50,
-            binding.btnPreset60 to 60,
-            binding.btnPreset65 to 65,
-            binding.btnPreset70 to 70,
-            binding.btnPreset80 to 80
-        ).forEach { (btn, ratio) ->
-            val active = ratio == splitRatio
+        fun stylePill(btn: TextView, active: Boolean) {
             btn.setBackgroundResource(
                 if (active) br.com.songplus.companion.R.drawable.bg_btn_primary_obsidian
                 else br.com.songplus.companion.R.drawable.bg_btn_secondary_obsidian
             )
             btn.setTextColor(if (active) 0xFF0B0F17.toInt() else 0xFFE2E8F0.toInt())
         }
+
+        val laneMode = prefs.laneAssistMode
+        stylePill(binding.btnCfgLaneOff, laneMode.equals("Off", ignoreCase = true))
+        stylePill(binding.btnCfgLaneWarn, laneMode.equals("Avisos", ignoreCase = true))
+        stylePill(
+            binding.btnCfgLaneKeep,
+            laneMode.equals("Manutencao", ignoreCase = true) || laneMode.equals("Manutenção", ignoreCase = true)
+        )
+        val laneFeel = prefs.laneAssistFeel
+        stylePill(binding.btnCfgLaneNormal, !laneFeel.equals("Sport", ignoreCase = true))
+        stylePill(binding.btnCfgLaneSport, laneFeel.equals("Sport", ignoreCase = true))
+
+        val brakeFeel = prefs.brakeFeel
+        stylePill(binding.btnCfgBrakeNormal, !brakeFeel.equals("Sport", ignoreCase = true))
+        stylePill(binding.btnCfgBrakeSport, brakeFeel.equals("Sport", ignoreCase = true))
+
+        val driveMode = prefs.driveMode
+        stylePill(binding.btnCfgModeEco, driveMode.equals("Eco", ignoreCase = true))
+        stylePill(binding.btnCfgModeNormal, driveMode.equals("Normal", ignoreCase = true))
+        stylePill(binding.btnCfgModeSport, driveMode.equals("Sport", ignoreCase = true))
 
         val eqPreset = prefs.eqPreset
         listOf(
@@ -833,12 +1140,7 @@ class MainActivity : AppCompatActivity() {
             binding.btnEqVocal to "Vocal",
             binding.btnEqRock to "Rock"
         ).forEach { (btn, name) ->
-            val active = name.equals(eqPreset, ignoreCase = true)
-            btn.setBackgroundResource(
-                if (active) br.com.songplus.companion.R.drawable.bg_btn_primary_obsidian
-                else br.com.songplus.companion.R.drawable.bg_btn_secondary_obsidian
-            )
-            btn.setTextColor(if (active) 0xFF0B0F17.toInt() else 0xFFE2E8F0.toInt())
+            stylePill(btn, name.equals(eqPreset, ignoreCase = true))
         }
     }
 

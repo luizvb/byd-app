@@ -17,24 +17,27 @@ import java.lang.reflect.Method
  * Usage:
  *   app_process /system/bin br.com.songplus.companion.split.AdbWindowTool \
  *       split <pkg1> <l1> <t1> <r1> <b1> <pkg2> <l2> <t2> <r2> <b2>
+ *   app_process /system/bin br.com.songplus.companion.split.AdbWindowTool \
+ *       resize <pkg1> <l1> <t1> <r1> <b1> <pkg2> <l2> <t2> <r2> <b2>
+ *   app_process /system/bin br.com.songplus.companion.split.AdbWindowTool \
+ *       single <pkg> <l> <t> <r> <b>
+ *   app_process /system/bin br.com.songplus.companion.split.AdbWindowTool \
+ *       fullscreen <pkg>
  */
 object AdbWindowTool {
 
+    private const val WINDOWING_MODE_FULLSCREEN = 1
     private const val WINDOWING_MODE_FREEFORM = 5
     private const val RESIZE_MODE_FORCE_RESIZEABLE = 3
     private const val RESIZE_MODE_FORCED = 1
 
     @JvmStatic
     fun main(args: Array<String>) {
-        if (args.size < 11 || args[0] != "split") {
-            println("ERR usage: split <pkg1> <l1> <t1> <r1> <b1> <pkg2> <l2> <t2> <r2> <b2>")
+        if (args.isEmpty()) {
+            println("ERR usage: split|resize <pkg1> <l1> <t1> <r1> <b1> <pkg2> <l2> <t2> <r2> <b2> | single <pkg> <l> <t> <r> <b> | fullscreen <pkg>")
             return
         }
-        val pkg1 = args[1]
-        val r1 = Rect(args[2].toInt(), args[3].toInt(), args[4].toInt(), args[5].toInt())
-        val pkg2 = args[6]
-        val r2 = Rect(args[7].toInt(), args[8].toInt(), args[9].toInt(), args[10].toInt())
-
+        val cmd = args[0]
         try {
             val iAtm = getActivityTaskManager()
                 ?: run {
@@ -42,22 +45,86 @@ object AdbWindowTool {
                     return
                 }
 
-            val log1 = placeTaskInFreeform(iAtm, pkg1, r1)
-            Thread.sleep(150)
-            val log2 = placeTaskInFreeform(iAtm, pkg2, r2)
-            Thread.sleep(150)
+            when (cmd) {
+                "split", "resize" -> {
+                    if (args.size < 11) {
+                        println("ERR usage: $cmd <pkg1> <l1> <t1> <r1> <b1> <pkg2> <l2> <t2> <r2> <b2>")
+                        return
+                    }
+                    val pkg1 = args[1]
+                    val r1 = Rect(args[2].toInt(), args[3].toInt(), args[4].toInt(), args[5].toInt())
+                    val pkg2 = args[6]
+                    val r2 = Rect(args[7].toInt(), args[8].toInt(), args[9].toInt(), args[10].toInt())
 
-            // Re-focus both freeform tasks so both remain visible side-by-side
-            val t1 = findTaskAndStack(iAtm, pkg1)?.first
-            val t2 = findTaskAndStack(iAtm, pkg2)?.first
-            if (t1 != null) invokeQuietly(iAtm, "setFocusedTask", arrayOf(Int::class.javaPrimitiveType!!), arrayOf(t1))
-            if (t2 != null) invokeQuietly(iAtm, "setFocusedTask", arrayOf(Int::class.javaPrimitiveType!!), arrayOf(t2))
+                    val isLiveResize = cmd == "resize"
+                    val log1 = placeTaskInFreeform(iAtm, pkg1, r1, forceWindowingMode = !isLiveResize)
+                    Thread.sleep(if (isLiveResize) 60 else 150)
+                    val log2 = placeTaskInFreeform(iAtm, pkg2, r2, forceWindowingMode = !isLiveResize)
+                    Thread.sleep(if (isLiveResize) 60 else 150)
 
-            val b1 = describeStackBounds(iAtm, pkg1)
-            val b2 = describeStackBounds(iAtm, pkg2)
-            println("OK_SPLIT")
-            println("APP1: $log1 | $b1")
-            println("APP2: $log2 | $b2")
+                    // Re-focus both freeform tasks so both remain visible side-by-side
+                    val t1 = findTaskAndStack(iAtm, pkg1)?.first
+                    val t2 = findTaskAndStack(iAtm, pkg2)?.first
+                    if (t1 != null) invokeQuietly(iAtm, "setFocusedTask", arrayOf(Int::class.javaPrimitiveType!!), arrayOf(t1))
+                    if (t2 != null) invokeQuietly(iAtm, "setFocusedTask", arrayOf(Int::class.javaPrimitiveType!!), arrayOf(t2))
+
+                    val b1 = describeStackBounds(iAtm, pkg1)
+                    val b2 = describeStackBounds(iAtm, pkg2)
+                    println(if (isLiveResize) "OK_RESIZE" else "OK_SPLIT")
+                    println("APP1: $log1 | $b1")
+                    println("APP2: $log2 | $b2")
+                }
+
+                "single" -> {
+                    if (args.size < 6) {
+                        println("ERR usage: single <pkg> <l> <t> <r> <b>")
+                        return
+                    }
+                    val pkg = args[1]
+                    val r = Rect(args[2].toInt(), args[3].toInt(), args[4].toInt(), args[5].toInt())
+                    val log = placeTaskInFreeform(iAtm, pkg, r, forceWindowingMode = true)
+                    val t = findTaskAndStack(iAtm, pkg)?.first
+                    if (t != null) invokeQuietly(iAtm, "setFocusedTask", arrayOf(Int::class.javaPrimitiveType!!), arrayOf(t))
+                    val b = describeStackBounds(iAtm, pkg)
+                    println("OK_SINGLE")
+                    println("APP1: $log | $b")
+                }
+
+                "fullscreen" -> {
+                    if (args.size < 2) {
+                        println("ERR usage: fullscreen <pkg>")
+                        return
+                    }
+                    val pkg = args[1]
+                    val found = findTaskAndStack(iAtm, pkg)
+                    if (found == null) {
+                        println("ERR $pkg taskId=NOT_FOUND")
+                        return
+                    }
+                    val taskId = found.first
+                    val modeRes = invokeBySignature(
+                        iAtm,
+                        "setTaskWindowingMode",
+                        listOf(
+                            arrayOf<Class<*>>(
+                                Int::class.javaPrimitiveType!!,
+                                Int::class.javaPrimitiveType!!,
+                                Boolean::class.javaPrimitiveType!!
+                            ),
+                            arrayOf<Class<*>>(Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!)
+                        ),
+                        listOf(
+                            arrayOf<Any>(taskId, WINDOWING_MODE_FULLSCREEN, true),
+                            arrayOf<Any>(taskId, WINDOWING_MODE_FULLSCREEN)
+                        )
+                    )
+                    invokeQuietly(iAtm, "setFocusedTask", arrayOf(Int::class.javaPrimitiveType!!), arrayOf(taskId))
+                    println("OK_FULLSCREEN")
+                    println("APP1: $pkg#$taskId mode1=$modeRes | ${describeStackBounds(iAtm, pkg)}")
+                }
+
+                else -> println("ERR unknown cmd: $cmd")
+            }
         } catch (t: Throwable) {
             val root = (t as? InvocationTargetException)?.targetException ?: t
             println("ERR ${root.javaClass.simpleName}: ${root.message}")
@@ -80,7 +147,12 @@ object AdbWindowTool {
         return null
     }
 
-    private fun placeTaskInFreeform(iAtm: Any, pkg: String, rect: Rect): String {
+    private fun placeTaskInFreeform(
+        iAtm: Any,
+        pkg: String,
+        rect: Rect,
+        forceWindowingMode: Boolean = true
+    ): String {
         val found = findTaskAndStack(iAtm, pkg)
             ?: return "$pkg taskId=NOT_FOUND"
         val taskId = found.first
@@ -96,23 +168,28 @@ object AdbWindowTool {
         parts.add("rsz=$resz")
 
         // 2. Switch task's stack to FREEFORM (5) via setTaskWindowingMode(taskId, 5, true)
-        val modeRes = invokeBySignature(
-            iAtm,
-            "setTaskWindowingMode",
-            listOf(
-                arrayOf<Class<*>>(
-                    Int::class.javaPrimitiveType!!,
-                    Int::class.javaPrimitiveType!!,
-                    Boolean::class.javaPrimitiveType!!
+        val needModeSwitch = forceWindowingMode || !isTaskInFreeform(iAtm, pkg)
+        if (needModeSwitch) {
+            val modeRes = invokeBySignature(
+                iAtm,
+                "setTaskWindowingMode",
+                listOf(
+                    arrayOf<Class<*>>(
+                        Int::class.javaPrimitiveType!!,
+                        Int::class.javaPrimitiveType!!,
+                        Boolean::class.javaPrimitiveType!!
+                    ),
+                    arrayOf<Class<*>>(Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!)
                 ),
-                arrayOf<Class<*>>(Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!)
-            ),
-            listOf(
-                arrayOf<Any>(taskId, WINDOWING_MODE_FREEFORM, true),
-                arrayOf<Any>(taskId, WINDOWING_MODE_FREEFORM)
+                listOf(
+                    arrayOf<Any>(taskId, WINDOWING_MODE_FREEFORM, true),
+                    arrayOf<Any>(taskId, WINDOWING_MODE_FREEFORM)
+                )
             )
-        )
-        parts.add("mode5=$modeRes")
+            parts.add("mode5=$modeRes")
+        } else {
+            parts.add("mode5=KEEP")
+        }
 
         // 3. Re-query stackId (setTaskWindowingMode may have moved the task into a new freeform stack)
         val updated = findTaskAndStack(iAtm, pkg)
@@ -173,6 +250,28 @@ object AdbWindowTool {
         }
     }
 
+    private fun matchesPackage(raw: String?, pkg: String): Boolean {
+        if (raw.isNullOrBlank()) return false
+        return raw == pkg ||
+            raw.startsWith("$pkg/") ||
+            raw.contains("{$pkg/") ||
+            raw.contains(" $pkg/")
+    }
+
+    private fun isTaskInFreeform(iAtm: Any, pkg: String): Boolean {
+        val stacks = getAllStacks(iAtm)
+        for (stack in stacks) {
+            val taskNames = readField(stack, "taskNames") as? Array<*>
+                ?: readField(stack, "childTaskNames") as? Array<*>
+            val hasPkg = taskNames?.any { matchesPackage(it?.toString(), pkg) } == true
+            if (hasPkg) {
+                val cfg = readField(stack, "configuration")?.toString().orEmpty()
+                if (cfg.contains("mWindowingMode=freeform")) return true
+            }
+        }
+        return false
+    }
+
     /** Returns Pair(taskId, stackId) for the most recent task matching [pkg]. */
     private fun findTaskAndStack(iAtm: Any, pkg: String): Pair<Int, Int>? {
         val stacks = getAllStacks(iAtm)
@@ -183,18 +282,22 @@ object AdbWindowTool {
                 ?: readField(stack, "childTaskIds") as? IntArray
             val taskNames = readField(stack, "taskNames") as? Array<*>
                 ?: readField(stack, "childTaskNames") as? Array<*>
+            var matchedInStack = false
             if (taskIds != null && taskNames != null) {
                 val n = minOf(taskIds.size, taskNames.size)
                 for (i in 0 until n) {
-                    val name = taskNames[i]?.toString().orEmpty()
-                    if (name.startsWith("$pkg/") || name == pkg) {
+                    if (matchesPackage(taskNames[i]?.toString(), pkg)) {
                         match = taskIds[i] to stackId
+                        matchedInStack = true
                     }
                 }
             }
-            if (match == null) {
-                val topAct = readField(stack, "topActivity")?.toString().orEmpty()
-                if (topAct.contains(pkg) && taskIds != null && taskIds.isNotEmpty()) {
+            if (!matchedInStack) {
+                val topAct = readField(stack, "topActivity")?.toString()
+                val baseAct = readField(stack, "baseActivity")?.toString()
+                if ((matchesPackage(topAct, pkg) || matchesPackage(baseAct, pkg)) &&
+                    taskIds != null && taskIds.isNotEmpty()
+                ) {
                     match = taskIds.last() to stackId
                 }
             }
@@ -207,7 +310,7 @@ object AdbWindowTool {
         for (stack in stacks) {
             val taskNames = readField(stack, "taskNames") as? Array<*>
                 ?: readField(stack, "childTaskNames") as? Array<*>
-            val hasPkg = taskNames?.any { it?.toString()?.startsWith("$pkg/") == true } == true
+            val hasPkg = taskNames?.any { matchesPackage(it?.toString(), pkg) } == true
             if (hasPkg) {
                 val stackId = readIntField(stack, "stackId") ?: -1
                 val bounds = readField(stack, "bounds")

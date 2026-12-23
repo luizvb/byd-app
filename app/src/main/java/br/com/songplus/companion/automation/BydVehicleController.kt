@@ -111,7 +111,21 @@ class BydVehicleController(
                 battery12vVolts = r.battery12vVolts ?: s.battery12vVolts,
                 outsideTempC = r.outsideTempC ?: s.outsideTempC,
                 acOn = r.acOn ?: s.acOn,
+                acAutoMode = r.acAutoMode ?: s.acAutoMode,
+                acCompressorOn = r.acCompressorOn ?: s.acCompressorOn,
+                acMaxCool = r.acMaxCool ?: s.acMaxCool,
+                acDualZone = r.acDualZone ?: s.acDualZone,
                 acTargetTempC = r.acTargetTempC ?: s.acTargetTempC,
+                acPassengerTempC = r.acPassengerTempC ?: s.acPassengerTempC,
+                acFanLevel = r.acFanLevel ?: s.acFanLevel,
+                acCycleMode = r.acCycleMode ?: s.acCycleMode,
+                acFrontDefrost = r.acFrontDefrost ?: s.acFrontDefrost,
+                acRearDefrost = r.acRearDefrost ?: s.acRearDefrost,
+                acAirPurifier = r.acAirPurifier ?: s.acAirPurifier,
+                seatVentLevel = r.seatDriverVentLevel ?: s.seatVentLevel,
+                seatHeatLevel = r.seatDriverHeatLevel ?: s.seatHeatLevel,
+                seatPassVentLevel = r.seatPassVentLevel ?: s.seatPassVentLevel,
+                seatPassHeatLevel = r.seatPassHeatLevel ?: s.seatPassHeatLevel,
                 tpmsPsi = r.tpmsPsi ?: s.tpmsPsi,
                 tpmsBar = r.tpmsBar ?: s.tpmsBar,
                 instantFuelLPer100Km = nextInstFuel,
@@ -120,6 +134,10 @@ class BydVehicleController(
                 consumptionHistory = nextHistory,
                 driveMode = r.driveMode ?: s.driveMode,
                 evHevMode = r.evHevMode ?: s.evHevMode,
+                steeringFeel = r.steeringFeel ?: s.steeringFeel,
+                brakeFeel = r.brakeFeel ?: s.brakeFeel,
+                laneAssistMode = r.laneAssistMode ?: s.laneAssistMode,
+                laneAssistFeel = r.laneAssistFeel ?: s.laneAssistFeel,
                 socTargetPercent = nextSocTarget,
                 windowsState = nextWinState,
                 windowLevels = nextWinLevels,
@@ -127,7 +145,7 @@ class BydVehicleController(
                 sunshadeOpen = nextSunshade,
                 trunkOpen = r.trunkOpen ?: s.trunkOpen,
                 doorsLocked = r.doorsLocked ?: s.doorsLocked,
-                telemetryLive = hasAny || s.telemetryLive,
+                telemetryLive = hasAny,
                 lastActionStatus = buildTelemetryStatusLine(r, nextTotal)
             )
         }
@@ -169,22 +187,58 @@ class BydVehicleController(
 
         var allOk = true
 
-        if (prefs.ecoModeEnabled) {
-            val customCmd = prefs.ecoModeCmd.ifBlank { prefs.getCommand("DRIVE_MODE_ECO") }
+        val shouldApplyDriveMode = prefs.ecoModeEnabled || !prefs.driveMode.equals("Eco", ignoreCase = true)
+        if (shouldApplyDriveMode) {
+            val modeAction = when (prefs.driveMode.lowercase()) {
+                "sport" -> VehicleAction.DRIVE_MODE_SPORT
+                "normal" -> VehicleAction.DRIVE_MODE_NORMAL
+                "neve", "snow" -> VehicleAction.DRIVE_MODE_SNOW
+                else -> VehicleAction.DRIVE_MODE_ECO
+            }
+            val customCmd = if (modeAction == VehicleAction.DRIVE_MODE_ECO) {
+                prefs.ecoModeCmd.ifBlank { prefs.getCommand(modeAction.key) }
+            } else {
+                prefs.getCommand(modeAction.key)
+            }
             if (customCmd.isNotBlank()) {
                 val res = adb.shell(customCmd, prefs.adbHost, prefs.adbPort)
                 if (res.isSuccess) {
-                    logs.add("Modo Eco: aplicado (${res.output.ifBlank { "ok" }})")
-                    stateStore.update { it.copy(driveMode = "Eco") }
+                    logs.add("${modeAction.label}: aplicado (${res.output.ifBlank { "ok" }})")
+                    stateStore.update { it.copy(driveMode = prefs.driveMode) }
                 } else {
                     allOk = false
-                    logs.add("Modo Eco: erro (${res.error.ifBlank { res.output }})")
+                    logs.add("${modeAction.label}: erro (${res.error.ifBlank { res.output }})")
                 }
             } else {
-                val r = executeAction(VehicleAction.DRIVE_MODE_ECO)
+                val r = executeAction(modeAction)
                 if (!r.success) allOk = false
                 logs.add(r.summary)
             }
+        }
+
+        if (prefs.brakeFeel.equals("Sport", ignoreCase = true)) {
+            val r = executeAction(VehicleAction.BRAKE_SPORT)
+            if (!r.success) allOk = false
+            logs.add(r.summary)
+        }
+
+        when (prefs.laneAssistMode.lowercase()) {
+            "avisos" -> {
+                val r = executeAction(VehicleAction.LANE_ASSIST_WARNING)
+                if (!r.success) allOk = false
+                logs.add(r.summary)
+            }
+            "manutencao", "manutenção" -> {
+                val r = executeAction(VehicleAction.LANE_ASSIST_KEEP)
+                if (!r.success) allOk = false
+                logs.add(r.summary)
+            }
+        }
+
+        if (prefs.laneAssistFeel.equals("Sport", ignoreCase = true)) {
+            val r = executeAction(VehicleAction.LANE_ASSIST_SPORT)
+            if (!r.success) allOk = false
+            logs.add(r.summary)
         }
 
         if (prefs.highRegenEnabled) {
@@ -205,7 +259,11 @@ class BydVehicleController(
             }
         }
 
-        if (!prefs.ecoModeEnabled && !prefs.highRegenEnabled) {
+        if (!shouldApplyDriveMode && !prefs.highRegenEnabled &&
+            !prefs.brakeFeel.equals("Sport", ignoreCase = true) &&
+            prefs.laneAssistMode.equals("Off", ignoreCase = true) &&
+            !prefs.laneAssistFeel.equals("Sport", ignoreCase = true)
+        ) {
             logs.add("Nenhuma automação de condução ativada.")
         }
 
@@ -279,6 +337,134 @@ class BydVehicleController(
         return AutomationReport(success = true, summary = msg)
     }
 
+    /**
+     * Executes any granular climate or seat command ([ClimateCommand]) with optimistic UI state,
+     * automatic SYNC/DUAL zone coupling, mutual exclusion between heating/ventilation, custom
+     * command override support, and honest `autoservice` binder reply reporting.
+     */
+    suspend fun executeClimateCommand(cmd: ClimateCommand): AutomationReport {
+        val syncMode = !stateStore.current.acDualZone
+        applyOptimisticClimateState(cmd)
+
+        val customCmd = prefs.getCommand(cmd.prefKey)
+        if (customCmd.isNotBlank()) {
+            val res = adb.shell(customCmd, prefs.adbHost, prefs.adbPort)
+            val msg = if (res.isSuccess) {
+                "${cmd.label}: enviado via ADB (${res.output.ifBlank { "ok" }})"
+            } else {
+                "${cmd.label}: erro ADB (${res.error.ifBlank { res.output }})"
+            }
+            stateStore.update { it.copy(lastActionStatus = msg) }
+            return AutomationReport(success = res.isSuccess, summary = msg)
+        }
+
+        val writes = autoservice.resolveClimateCommand(cmd = cmd, syncMode = syncMode)
+        if (writes.isNotEmpty()) {
+            val batch = autoservice.executeWriteBatch(writes)
+            val msg = if (batch.accepted) {
+                "${cmd.label}: aceito (${batch.summary})"
+            } else {
+                "${cmd.label}: recusado/erro (${batch.summary})"
+            }
+            stateStore.update { it.copy(lastActionStatus = msg) }
+            return AutomationReport(success = batch.accepted, summary = msg)
+        }
+
+        val msg = "${cmd.label}: UI atualizada · FID não encontrado nesta ROM (${cmd.prefKey})"
+        stateStore.update { it.copy(lastActionStatus = msg) }
+        return AutomationReport(success = false, summary = msg)
+    }
+
+    private fun applyOptimisticClimateState(cmd: ClimateCommand) {
+        stateStore.update { s ->
+            when (cmd) {
+                is ClimateCommand.SetAcPower -> s.copy(
+                    acOn = cmd.on,
+                    acMaxCool = if (!cmd.on) false else s.acMaxCool
+                )
+                is ClimateCommand.SetAutoMode -> s.copy(
+                    acAutoMode = cmd.auto,
+                    acOn = if (cmd.auto) true else s.acOn
+                )
+                is ClimateCommand.SetCompressor -> s.copy(
+                    acCompressorOn = cmd.on,
+                    acOn = if (cmd.on) true else s.acOn
+                )
+                is ClimateCommand.SetMaxCool -> if (cmd.on) {
+                    s.copy(
+                        acOn = true,
+                        acMaxCool = true,
+                        acAutoMode = false,
+                        acCompressorOn = true,
+                        acTargetTempC = ClimateCommand.MIN_TEMP_C,
+                        acPassengerTempC = ClimateCommand.MIN_TEMP_C,
+                        acFanLevel = ClimateCommand.MAX_FAN_LEVEL,
+                        acCycleMode = AcCycleMode.INTERNAL
+                    )
+                } else {
+                    s.copy(acMaxCool = false)
+                }
+                is ClimateCommand.SetDualZone -> if (cmd.dual) {
+                    s.copy(acDualZone = true)
+                } else {
+                    s.copy(acDualZone = false, acPassengerTempC = s.acTargetTempC)
+                }
+                is ClimateCommand.SetDriverTemp -> {
+                    val t = cmd.tempC.coerceIn(ClimateCommand.MIN_TEMP_C, ClimateCommand.MAX_TEMP_C)
+                    s.copy(
+                        acTargetTempC = t,
+                        acPassengerTempC = if (!s.acDualZone) t else s.acPassengerTempC,
+                        acMaxCool = if (t > ClimateCommand.MIN_TEMP_C) false else s.acMaxCool
+                    )
+                }
+                is ClimateCommand.SetPassengerTemp -> {
+                    val t = cmd.tempC.coerceIn(ClimateCommand.MIN_TEMP_C, ClimateCommand.MAX_TEMP_C)
+                    s.copy(
+                        acPassengerTempC = t,
+                        acDualZone = true,
+                        acMaxCool = false
+                    )
+                }
+                is ClimateCommand.SetFanLevel -> {
+                    val lvl = cmd.level.coerceIn(0, ClimateCommand.MAX_FAN_LEVEL)
+                    s.copy(
+                        acFanLevel = lvl,
+                        acAutoMode = false,
+                        acOn = lvl > 0,
+                        acMaxCool = if (lvl < ClimateCommand.MAX_FAN_LEVEL) false else s.acMaxCool
+                    )
+                }
+                is ClimateCommand.SetCycleMode -> s.copy(acCycleMode = cmd.mode)
+                is ClimateCommand.SetFrontDefrost -> s.copy(
+                    acFrontDefrost = cmd.on,
+                    acOn = if (cmd.on) true else s.acOn
+                )
+                is ClimateCommand.SetRearDefrost -> s.copy(acRearDefrost = cmd.on)
+                is ClimateCommand.SetAirPurifier -> s.copy(acAirPurifier = cmd.on)
+                is ClimateCommand.SetSeatVent -> {
+                    val lvl = cmd.level.coerceIn(0, 2)
+                    when (cmd.seat) {
+                        SeatPosition.DRIVER -> s.copy(seatVentLevel = lvl, seatHeatLevel = if (lvl > 0) 0 else s.seatHeatLevel)
+                        SeatPosition.PASSENGER -> s.copy(seatPassVentLevel = lvl, seatPassHeatLevel = if (lvl > 0) 0 else s.seatPassHeatLevel)
+                    }
+                }
+                is ClimateCommand.SetSeatHeat -> {
+                    val lvl = cmd.level.coerceIn(0, 2)
+                    when (cmd.seat) {
+                        SeatPosition.DRIVER -> s.copy(seatHeatLevel = lvl, seatVentLevel = if (lvl > 0) 0 else s.seatVentLevel)
+                        SeatPosition.PASSENGER -> s.copy(seatPassHeatLevel = lvl, seatPassVentLevel = if (lvl > 0) 0 else s.seatPassVentLevel)
+                    }
+                }
+                ClimateCommand.TurnOffAllSeats -> s.copy(
+                    seatVentLevel = 0,
+                    seatHeatLevel = 0,
+                    seatPassVentLevel = 0,
+                    seatPassHeatLevel = 0
+                )
+            }
+        }
+    }
+
     private fun driveModeGlobalSettingCmd(action: VehicleAction): String = when (action) {
         VehicleAction.DRIVE_MODE_ECO -> "settings put global key_eco_sport_state 1"
         VehicleAction.DRIVE_MODE_NORMAL -> "settings put global key_eco_sport_state 0"
@@ -319,11 +505,40 @@ class BydVehicleController(
                 VehicleAction.DOORS_LOCK -> s.copy(doorsLocked = true)
                 VehicleAction.DOORS_UNLOCK -> s.copy(doorsLocked = false)
                 VehicleAction.LIGHTS_FLASH_HORN -> s.copy(lightsFlashing = !s.lightsFlashing)
-                VehicleAction.AC_MAX_COOL -> s.copy(acOn = true, acTargetTempC = 17)
-                VehicleAction.AC_OFF -> s.copy(acOn = false)
-                VehicleAction.AC_DEFROST -> s.copy(acOn = true)
+                VehicleAction.AC_ON -> s.copy(acOn = true)
+                VehicleAction.AC_MAX_COOL -> s.copy(
+                    acOn = true,
+                    acMaxCool = true,
+                    acAutoMode = false,
+                    acCompressorOn = true,
+                    acTargetTempC = ClimateCommand.MIN_TEMP_C,
+                    acPassengerTempC = ClimateCommand.MIN_TEMP_C,
+                    acFanLevel = ClimateCommand.MAX_FAN_LEVEL,
+                    acCycleMode = AcCycleMode.INTERNAL
+                )
+                VehicleAction.AC_OFF -> s.copy(acOn = false, acMaxCool = false)
+                VehicleAction.AC_AUTO_ON -> s.copy(acOn = true, acAutoMode = true)
+                VehicleAction.AC_DEFROST -> s.copy(acOn = true, acFrontDefrost = true)
+                VehicleAction.AC_DEFROST_REAR -> s.copy(acRearDefrost = true)
+                VehicleAction.AC_RECIRC_TOGGLE -> s.copy(
+                    acCycleMode = if (s.acCycleMode == AcCycleMode.INTERNAL) AcCycleMode.EXTERNAL else AcCycleMode.INTERNAL
+                )
+                VehicleAction.AC_DUAL_TOGGLE -> if (s.acDualZone) {
+                    s.copy(acDualZone = false, acPassengerTempC = s.acTargetTempC)
+                } else {
+                    s.copy(acDualZone = true)
+                }
+                VehicleAction.AC_PURIFIER_TOGGLE -> s.copy(acAirPurifier = !s.acAirPurifier)
                 VehicleAction.SEAT_VENT_DRIVER -> s.copy(seatVentLevel = (s.seatVentLevel + 1) % 3, seatHeatLevel = 0)
                 VehicleAction.SEAT_HEAT_DRIVER -> s.copy(seatHeatLevel = (s.seatHeatLevel + 1) % 3, seatVentLevel = 0)
+                VehicleAction.SEAT_VENT_PASSENGER -> s.copy(seatPassVentLevel = (s.seatPassVentLevel + 1) % 3, seatPassHeatLevel = 0)
+                VehicleAction.SEAT_HEAT_PASSENGER -> s.copy(seatPassHeatLevel = (s.seatPassHeatLevel + 1) % 3, seatPassVentLevel = 0)
+                VehicleAction.SEAT_ALL_OFF -> s.copy(
+                    seatVentLevel = 0,
+                    seatHeatLevel = 0,
+                    seatPassVentLevel = 0,
+                    seatPassHeatLevel = 0
+                )
                 VehicleAction.DRIVE_MODE_ECO -> {
                     prefs.driveMode = "Eco"
                     prefs.ecoModeEnabled = true
@@ -361,12 +576,32 @@ class BydVehicleController(
                     s.copy(steeringFeel = "Sport")
                 }
                 VehicleAction.BRAKE_COMFORT -> {
-                    prefs.brakeFeel = "Comfort"
-                    s.copy(brakeFeel = "Comfort")
+                    prefs.brakeFeel = "Normal"
+                    s.copy(brakeFeel = "Normal")
                 }
                 VehicleAction.BRAKE_SPORT -> {
                     prefs.brakeFeel = "Sport"
                     s.copy(brakeFeel = "Sport")
+                }
+                VehicleAction.LKA_OFF -> {
+                    prefs.laneAssistMode = "Off"
+                    s.copy(laneAssistMode = "Off")
+                }
+                VehicleAction.LANE_ASSIST_WARNING -> {
+                    prefs.laneAssistMode = "Avisos"
+                    s.copy(laneAssistMode = "Avisos")
+                }
+                VehicleAction.LANE_ASSIST_KEEP -> {
+                    prefs.laneAssistMode = "Manutencao"
+                    s.copy(laneAssistMode = "Manutencao")
+                }
+                VehicleAction.LANE_ASSIST_NORMAL -> {
+                    prefs.laneAssistFeel = "Normal"
+                    s.copy(laneAssistFeel = "Normal")
+                }
+                VehicleAction.LANE_ASSIST_SPORT -> {
+                    prefs.laneAssistFeel = "Sport"
+                    s.copy(laneAssistFeel = "Sport")
                 }
                 VehicleAction.EV_MODE -> {
                     prefs.evHevMode = "EV"
@@ -432,9 +667,20 @@ class BydVehicleController(
             if (profile.brakeFeel.equals("Sport", true)) VehicleAction.BRAKE_SPORT
             else VehicleAction.BRAKE_COMFORT
         )
-        actions.add(if (profile.seatMemorySlot == 2) VehicleAction.SEAT_MEMORY_2 else VehicleAction.SEAT_MEMORY_1)
+        actions.add(
+            when {
+                profile.laneKeepOff -> VehicleAction.LKA_OFF
+                profile.laneAssistMode.equals("Avisos", true) -> VehicleAction.LANE_ASSIST_WARNING
+                profile.laneAssistMode.equals("Manutencao", true) -> VehicleAction.LANE_ASSIST_KEEP
+                else -> VehicleAction.LKA_OFF
+            }
+        )
+        actions.add(
+            if (profile.laneAssistFeel.equals("Sport", true)) VehicleAction.LANE_ASSIST_SPORT
+            else VehicleAction.LANE_ASSIST_NORMAL
+        )
 
-        val lines = mutableListOf("Perfil '${profile.name}' (M${profile.seatMemorySlot}):")
+        val lines = mutableListOf("Perfil '${profile.name}':")
         var ok = true
         for (a in actions) {
             val r = executeAction(a)
@@ -497,6 +743,10 @@ class BydVehicleController(
 
         sb.appendLine("=== Auditoria dos Botões do Cockpit ===")
         sb.appendLine(autoservice.auditButtonMappings())
+        sb.appendLine()
+
+        sb.appendLine("=== Matriz de Capacidades (Song Plus DM-i 2024) ===")
+        sb.appendLine(SongPlus2024Capabilities.formatReport())
         sb.appendLine()
 
         sb.appendLine("=== BYDAuto SDK Reflection (Feature IDs por Grupo) ===")

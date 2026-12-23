@@ -1,0 +1,768 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="14dp">
+
+        <!-- Last Command Feedback -->
+        <TextView
+            android:id="@+id/tvControlFeedback"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_seg_container"
+            android:padding="10dp"
+            android:text="Toque em qualquer comando para enviar ao carro."
+            android:textColor="@color/accent_cyan"
+            android:textSize="12sp" />
+
+        <!-- Climate Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_luxury_card"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:id="@+id/tvCtrlClimateSummary"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Clima · A/C Desligado"
+                android:textColor="@color/text_primary"
+                android:textSize="14.5sp"
+                android:textStyle="bold" />
+
+            <!-- Steppers Row -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Motorista"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnDrvTempMinus"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="42dp"
+                    android:layout_height="38dp"
+                    android:text="-" />
+
+                <TextView
+                    android:id="@+id/tvDrvTempVal"
+                    android:layout_width="56dp"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="22°C"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnDrvTempPlus"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="42dp"
+                    android:layout_height="38dp"
+                    android:text="+" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Passageiro"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPassTempMinus"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="42dp"
+                    android:layout_height="38dp"
+                    android:text="-" />
+
+                <TextView
+                    android:id="@+id/tvPassTempVal"
+                    android:layout_width="56dp"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="22°C"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPassTempPlus"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="42dp"
+                    android:layout_height="38dp"
+                    android:text="+" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Ventilador"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnFanMinus"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="42dp"
+                    android:layout_height="38dp"
+                    android:text="-" />
+
+                <TextView
+                    android:id="@+id/tvFanVal"
+                    android:layout_width="56dp"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="2"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnFanPlus"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="42dp"
+                    android:layout_height="38dp"
+                    android:text="+" />
+            </LinearLayout>
+
+            <!-- Climate Buttons Grid -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAcOn"
+                    style="@style/Widget.SongPlusMobile.Button.Primary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="A/C ON" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAcOff"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="A/C OFF" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAcMaxCool"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="MAX 17°" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAcAuto"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="AUTO" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAcEco"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Eco" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAcSync"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="SYNC" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAcRecirc"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Recirc." />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAcDefrostFront"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Desemb. D" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAcDefrostRear"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Desemb. T" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAcPurifier"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Purificador PM2.5" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAcAnion"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Ionizador" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Seats Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_luxury_card"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:id="@+id/tvCtrlSeatsSummary"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Bancos · Ventilação / Aquecimento"
+                android:textColor="@color/text_primary"
+                android:textSize="14.5sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSeatDrvVent"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Mot. Vent" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSeatDrvHeat"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Mot. Aquec" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSeatPassVent"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Pas. Vent" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSeatPassHeat"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Pas. Aquec" />
+            </LinearLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnSeatsAllOff"
+                style="@style/Widget.SongPlusMobile.Button.Secondary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Desligar todos os bancos" />
+        </LinearLayout>
+
+        <!-- Driving & Energy Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_luxury_card"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Condução, Energia &amp; Assistência"
+                android:textColor="@color/text_primary"
+                android:textSize="14.5sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnModeEco"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:text="Eco" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnModeNormal"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:text="Normal" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnModeSport"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:text="Sport" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnModeSnow"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Neve" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnEvMode"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="EV" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnHevMode"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="HEV" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRegenHigh"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Regen +" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRegenStd"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Regen -" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSocOff"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:text="SoC Auto" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSoc30"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:text="30%" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSoc50"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:text="50%" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSoc70"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="70%" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnBrakeNormal"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Freio Normal" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnBrakeSport"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Freio Sport" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSteerComfort"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Dir. Conf." />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSteerSport"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Dir. Sport" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnLaneOff"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Faixa Off" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnLaneWarn"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Avisos" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnLaneKeep"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Manutenção" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Body Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_luxury_card"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Carroceria, Vidros &amp; Teto Solar"
+                android:textColor="@color/text_primary"
+                android:textSize="14.5sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnDoorsLock"
+                    style="@style/Widget.SongPlusMobile.Button.Primary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Travar" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnDoorsUnlock"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Destravar" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnTrunkToggle"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Porta-Malas" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnWinClose"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Fechar Vidros" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnWinVent"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Fresta 15%" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnWinOpen"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Abrir Vidros" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnWinFl"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:text="DE" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnWinFr"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:text="DD" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnWinRl"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:text="TE" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnWinRr"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="TD" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSunroofOpen"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Abrir Teto" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSunroofTilt"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Bascular" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSunroofClose"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Fechar Teto" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSunshadeOpen"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Abrir Cortina" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSunshadeClose"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Fechar Cortina" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnLightsHorn"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Farol/Buzina" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

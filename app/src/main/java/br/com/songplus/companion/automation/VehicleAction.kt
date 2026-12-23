@@ -28,13 +28,20 @@ enum class VehicleAction(
     LIGHTS_FLASH_HORN("LIGHTS_FLASH_HORN", "Piscar faróis e buzina", requiresPark = true),
 
     // --- Clima & Bancos ---
+    AC_ON("AC_ON", "Ligar A/C", requiresPark = false),
     AC_MAX_COOL("AC_MAX_COOL", "A/C Máximo (Max Cool)", requiresPark = false),
     AC_OFF("AC_OFF", "Desligar A/C", requiresPark = false),
-    AC_DEFROST("AC_DEFROST", "Desembaçador", requiresPark = false),
+    AC_AUTO_ON("AC_AUTO_ON", "A/C Modo AUTO", requiresPark = false),
+    AC_DEFROST("AC_DEFROST", "Desembaçador Dianteiro", requiresPark = false),
+    AC_DEFROST_REAR("AC_DEFROST_REAR", "Desembaçador Traseiro", requiresPark = false),
+    AC_RECIRC_TOGGLE("AC_RECIRC_TOGGLE", "Alternar Recirculação", requiresPark = false),
+    AC_DUAL_TOGGLE("AC_DUAL_TOGGLE", "Alternar Zona Dupla (SYNC/DUAL)", requiresPark = false),
+    AC_PURIFIER_TOGGLE("AC_PURIFIER_TOGGLE", "Alternar Purificador PM2.5", requiresPark = false),
     SEAT_VENT_DRIVER("SEAT_VENT_DRIVER", "Ventilação banco motorista", requiresPark = false),
     SEAT_HEAT_DRIVER("SEAT_HEAT_DRIVER", "Aquecimento banco motorista", requiresPark = false),
-    SEAT_MEMORY_1("SEAT_MEMORY_1", "Memória banco 1", requiresPark = true),
-    SEAT_MEMORY_2("SEAT_MEMORY_2", "Memória banco 2", requiresPark = true),
+    SEAT_VENT_PASSENGER("SEAT_VENT_PASSENGER", "Ventilação banco passageiro", requiresPark = false),
+    SEAT_HEAT_PASSENGER("SEAT_HEAT_PASSENGER", "Aquecimento banco passageiro", requiresPark = false),
+    SEAT_ALL_OFF("SEAT_ALL_OFF", "Desligar todos os bancos", requiresPark = false),
 
     // --- Condução & Energia DM-i ---
     DRIVE_MODE_ECO("DRIVE_MODE_ECO", "Modo Eco", requiresPark = false),
@@ -45,8 +52,8 @@ enum class VehicleAction(
     REGEN_STANDARD("REGEN_STANDARD", "Freio Regenerativo Padrão", requiresPark = false),
     STEERING_COMFORT("STEERING_COMFORT", "Direção Conforto", requiresPark = false),
     STEERING_SPORT("STEERING_SPORT", "Direção Desportivo", requiresPark = false),
-    BRAKE_COMFORT("BRAKE_COMFORT", "Freio Conforto", requiresPark = false),
-    BRAKE_SPORT("BRAKE_SPORT", "Freio Desportivo", requiresPark = false),
+    BRAKE_COMFORT("BRAKE_COMFORT", "Freio Normal", requiresPark = false),
+    BRAKE_SPORT("BRAKE_SPORT", "Freio Sport", requiresPark = false),
     EV_MODE("EV_MODE", "Modo EV (Elétrico)", requiresPark = false),
     HEV_MODE("HEV_MODE", "Modo HEV (Híbrido)", requiresPark = false),
     SOC_TARGET_OFF("SOC_TARGET_OFF", "Meta SOC Desligada (Auto)", requiresPark = false),
@@ -56,14 +63,23 @@ enum class VehicleAction(
 
     // --- ADAS & Alertas ---
     LKA_OFF("LKA_OFF", "Desligar Assist. de Faixa (LKA)", requiresPark = true),
-    SPEED_LIMIT_OFF("SPEED_LIMIT_OFF", "Desligar Alerta de Velocidade", requiresPark = true),
-    FATIGUE_ALERT_OFF("FATIGUE_ALERT_OFF", "Desligar Alerta de Fadiga", requiresPark = true),
-    CHILD_PRESENCE_OFF("CHILD_PRESENCE_OFF", "Desligar Alerta Presença Infantil", requiresPark = true);
+    LANE_ASSIST_WARNING("LANE_ASSIST_WARNING", "Faixa: Avisos (LDW)", requiresPark = false),
+    LANE_ASSIST_KEEP("LANE_ASSIST_KEEP", "Faixa: Manutenção (LKA)", requiresPark = false),
+    LANE_ASSIST_NORMAL("LANE_ASSIST_NORMAL", "Faixa: Normal", requiresPark = false),
+    LANE_ASSIST_SPORT("LANE_ASSIST_SPORT", "Faixa: Sport", requiresPark = false),
+    SPEED_LIMIT_OFF("SPEED_LIMIT_OFF", "Desligar Alerta de Velocidade", requiresPark = true);
 
     companion object {
         fun fromKey(key: String?): VehicleAction? {
             if (key.isNullOrBlank()) return null
-            return entries.firstOrNull { it.key.equals(key, ignoreCase = true) || it.name.equals(key, ignoreCase = true) }
+            val normalized = key.trim().uppercase()
+            return when (normalized) {
+                "BRAKE_NORMAL" -> BRAKE_COMFORT
+                "LANE_ASSIST_OFF" -> LKA_OFF
+                else -> entries.firstOrNull {
+                    it.key.equals(normalized, ignoreCase = true) || it.name.equals(normalized, ignoreCase = true)
+                }
+            }
         }
     }
 }

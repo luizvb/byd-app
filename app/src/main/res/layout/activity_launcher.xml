@@ -96,8 +96,21 @@
                 android:background="@drawable/bg_seg_container"
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="5dp"
-                android:text="M1 ▾"
+                android:text="P1 ▾"
                 android:textColor="#CBD5E1"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnOpenRouteMap"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_seg_container"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp"
+                android:text="Mapa"
+                android:textColor="#38BDF8"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
@@ -1003,228 +1016,478 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
-                    android:layout_marginBottom="9dp"
-                    android:layout_weight="1"
+                    android:layout_marginBottom="6dp"
+                    android:layout_weight="0.92"
                     android:background="@drawable/bg_seg_container"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:padding="5dp">
+                    android:orientation="vertical"
+                    android:paddingHorizontal="5dp"
+                    android:paddingVertical="4dp">
 
                     <TextView
-                        android:id="@+id/btnSegRegenStd"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_seg_inactive"
-                        android:gravity="center"
-                        android:text="Padrão"
-                        android:textColor="#CBD5E1"
-                        android:textSize="13sp"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginBottom="2dp"
+                        android:letterSpacing="0.06"
+                        android:text="REGENERAÇÃO"
+                        android:textColor="#94A3B8"
+                        android:textSize="9sp"
                         android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/btnSegRegenHigh"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
                         android:layout_weight="1"
-                        android:background="@drawable/bg_seg_active"
-                        android:gravity="center"
-                        android:text="Alto"
-                        android:textColor="#0B0F17"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/btnSegRegenStd"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_inactive"
+                            android:gravity="center"
+                            android:text="Padrão"
+                            android:textColor="#CBD5E1"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnSegRegenHigh"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_active"
+                            android:gravity="center"
+                            android:text="Alto"
+                            android:textColor="#0B0F17"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <!-- 2. Steering Feel: Conforto | Desportivo -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
-                    android:layout_marginBottom="9dp"
-                    android:layout_weight="1"
+                    android:layout_marginBottom="6dp"
+                    android:layout_weight="0.92"
                     android:background="@drawable/bg_seg_container"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:padding="5dp">
+                    android:orientation="vertical"
+                    android:paddingHorizontal="5dp"
+                    android:paddingVertical="4dp">
 
                     <TextView
-                        android:id="@+id/btnSegSteerComfort"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_seg_active"
-                        android:gravity="center"
-                        android:text="Conforto"
-                        android:textColor="#0B0F17"
-                        android:textSize="13sp"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginBottom="2dp"
+                        android:letterSpacing="0.06"
+                        android:text="DIREÇÃO"
+                        android:textColor="#94A3B8"
+                        android:textSize="9sp"
                         android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/btnSegSteerSport"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
                         android:layout_weight="1"
-                        android:background="@drawable/bg_seg_inactive"
-                        android:gravity="center"
-                        android:text="Desportivo"
-                        android:textColor="#CBD5E1"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/btnSegSteerComfort"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_active"
+                            android:gravity="center"
+                            android:text="Conforto"
+                            android:textColor="#0B0F17"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnSegSteerSport"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_inactive"
+                            android:gravity="center"
+                            android:text="Desportivo"
+                            android:textColor="#CBD5E1"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
 
-                <!-- 3. Powertrain Mode: EV | HEV -->
+                <!-- 3. Brake System: Normal | Sport -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
-                    android:layout_marginBottom="9dp"
-                    android:layout_weight="1"
+                    android:layout_marginBottom="6dp"
+                    android:layout_weight="0.92"
                     android:background="@drawable/bg_seg_container"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:padding="5dp">
+                    android:orientation="vertical"
+                    android:paddingHorizontal="5dp"
+                    android:paddingVertical="4dp">
 
                     <TextView
-                        android:id="@+id/btnSegEv"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_seg_inactive"
-                        android:gravity="center"
-                        android:text="EV"
-                        android:textColor="#CBD5E1"
-                        android:textSize="13sp"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginBottom="2dp"
+                        android:letterSpacing="0.06"
+                        android:text="SISTEMA DE FREIO"
+                        android:textColor="#94A3B8"
+                        android:textSize="9sp"
                         android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/btnSegHev"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
                         android:layout_weight="1"
-                        android:background="@drawable/bg_seg_active"
-                        android:gravity="center"
-                        android:text="HEV"
-                        android:textColor="#0B0F17"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/btnSegBrakeNormal"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_active"
+                            android:gravity="center"
+                            android:text="Normal"
+                            android:textColor="#0B0F17"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnSegBrakeSport"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_inactive"
+                            android:gravity="center"
+                            android:text="Sport"
+                            android:textColor="#CBD5E1"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
 
-                <!-- 4. Drive Mode: Eco | Normal | Sport | Neve -->
+                <!-- 4. Lane Assist System: Off | Avisos | Manut.  +  Normal | Sport -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
-                    android:layout_marginBottom="9dp"
-                    android:layout_weight="1"
+                    android:layout_marginBottom="6dp"
+                    android:layout_weight="1.38"
                     android:background="@drawable/bg_seg_container"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:padding="5dp">
+                    android:orientation="vertical"
+                    android:paddingHorizontal="5dp"
+                    android:paddingVertical="4dp">
 
                     <TextView
-                        android:id="@+id/btnSegEco"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_seg_active"
-                        android:gravity="center"
-                        android:text="Eco"
-                        android:textColor="#0B0F17"
-                        android:textSize="12sp"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginBottom="2dp"
+                        android:letterSpacing="0.06"
+                        android:text="FAIXA &amp; ASSISTÊNCIA"
+                        android:textColor="#94A3B8"
+                        android:textSize="9sp"
                         android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/btnSegNormal"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_marginBottom="4dp"
                         android:layout_weight="1"
-                        android:background="@drawable/bg_seg_inactive"
-                        android:gravity="center"
-                        android:text="Normal"
-                        android:textColor="#CBD5E1"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
 
-                    <TextView
-                        android:id="@+id/btnSegSport"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_seg_inactive"
-                        android:gravity="center"
-                        android:text="Sport"
-                        android:textColor="#CBD5E1"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
+                        <TextView
+                            android:id="@+id/btnSegLaneOff"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="0.85"
+                            android:background="@drawable/bg_seg_active"
+                            android:gravity="center"
+                            android:text="Off"
+                            android:textColor="#0B0F17"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/btnSegSnow"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
+                        <TextView
+                            android:id="@+id/btnSegLaneWarn"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_inactive"
+                            android:gravity="center"
+                            android:text="Avisos"
+                            android:textColor="#CBD5E1"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnSegLaneKeep"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1.15"
+                            android:background="@drawable/bg_seg_inactive"
+                            android:gravity="center"
+                            android:text="Manut."
+                            android:textColor="#CBD5E1"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
                         android:layout_weight="1"
-                        android:background="@drawable/bg_seg_inactive"
-                        android:gravity="center"
-                        android:text="Neve"
-                        android:textColor="#CBD5E1"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/btnSegLaneNormal"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_active"
+                            android:gravity="center"
+                            android:text="Normal"
+                            android:textColor="#0B0F17"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnSegLaneSport"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_inactive"
+                            android:gravity="center"
+                            android:text="Sport"
+                            android:textColor="#CBD5E1"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
 
-                <!-- 5. DM-i SOC Target (Save Battery): Off | 30% | 50% | 70% -->
+                <!-- 5. Powertrain Mode: EV | HEV -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
-                    android:layout_marginBottom="9dp"
-                    android:layout_weight="1"
+                    android:layout_marginBottom="6dp"
+                    android:layout_weight="0.92"
                     android:background="@drawable/bg_seg_container"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:padding="5dp">
+                    android:orientation="vertical"
+                    android:paddingHorizontal="5dp"
+                    android:paddingVertical="4dp">
 
                     <TextView
-                        android:id="@+id/btnSegSocOff"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1.15"
-                        android:background="@drawable/bg_seg_active"
-                        android:gravity="center"
-                        android:text="Desligado"
-                        android:textColor="#0B0F17"
-                        android:textSize="11sp"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginBottom="2dp"
+                        android:letterSpacing="0.06"
+                        android:text="ENERGIA"
+                        android:textColor="#94A3B8"
+                        android:textSize="9sp"
                         android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/btnSegSoc30"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
                         android:layout_weight="1"
-                        android:background="@drawable/bg_seg_inactive"
-                        android:gravity="center"
-                        android:text="30%"
-                        android:textColor="#CBD5E1"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/btnSegEv"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_inactive"
+                            android:gravity="center"
+                            android:text="EV"
+                            android:textColor="#CBD5E1"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnSegHev"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_active"
+                            android:gravity="center"
+                            android:text="HEV"
+                            android:textColor="#0B0F17"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- 6. Drive Mode: Eco | Normal | Sport | Neve -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_marginBottom="6dp"
+                    android:layout_weight="0.92"
+                    android:background="@drawable/bg_seg_container"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="5dp"
+                    android:paddingVertical="4dp">
 
                     <TextView
-                        android:id="@+id/btnSegSoc50"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_seg_inactive"
-                        android:gravity="center"
-                        android:text="50%"
-                        android:textColor="#CBD5E1"
-                        android:textSize="12sp"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginBottom="2dp"
+                        android:letterSpacing="0.06"
+                        android:text="SISTEMA DE MODO"
+                        android:textColor="#94A3B8"
+                        android:textSize="9sp"
                         android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/btnSegSoc70"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
                         android:layout_weight="1"
-                        android:background="@drawable/bg_seg_inactive"
-                        android:gravity="center"
-                        android:text="70%"
-                        android:textColor="#CBD5E1"
-                        android:textSize="12sp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/btnSegEco"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_active"
+                            android:gravity="center"
+                            android:text="Eco"
+                            android:textColor="#0B0F17"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnSegNormal"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_inactive"
+                            android:gravity="center"
+                            android:text="Normal"
+                            android:textColor="#CBD5E1"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnSegSport"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_inactive"
+                            android:gravity="center"
+                            android:text="Sport"
+                            android:textColor="#CBD5E1"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnSegSnow"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_inactive"
+                            android:gravity="center"
+                            android:text="Neve"
+                            android:textColor="#CBD5E1"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- 7. DM-i SOC Target (Save Battery): Off | 30% | 50% | 70% -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_marginBottom="6dp"
+                    android:layout_weight="0.92"
+                    android:background="@drawable/bg_seg_container"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="5dp"
+                    android:paddingVertical="4dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginBottom="2dp"
+                        android:letterSpacing="0.06"
+                        android:text="META SOC"
+                        android:textColor="#94A3B8"
+                        android:textSize="9sp"
                         android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/btnSegSocOff"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1.15"
+                            android:background="@drawable/bg_seg_active"
+                            android:gravity="center"
+                            android:text="Desligado"
+                            android:textColor="#0B0F17"
+                            android:textSize="10.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnSegSoc30"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_inactive"
+                            android:gravity="center"
+                            android:text="30%"
+                            android:textColor="#CBD5E1"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnSegSoc50"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_inactive"
+                            android:gravity="center"
+                            android:text="50%"
+                            android:textColor="#CBD5E1"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnSegSoc70"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_seg_inactive"
+                            android:gravity="center"
+                            android:text="70%"
+                            android:textColor="#CBD5E1"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <!-- 6. Bottom Utility Strip: Autonomia km/L Center + Trip Timer / Apps -->

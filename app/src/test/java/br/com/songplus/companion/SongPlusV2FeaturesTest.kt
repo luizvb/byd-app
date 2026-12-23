@@ -2,6 +2,7 @@ package br.com.songplus.companion
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import br.com.songplus.companion.adb.AdbConnectionState
 import br.com.songplus.companion.adb.LocalAdbClient
 import br.com.songplus.companion.adb.ShellResult
 import br.com.songplus.companion.automation.BydVehicleController
@@ -455,6 +456,41 @@ class SongPlusV2FeaturesTest {
         assertEquals(false, live.isCharging)
         assertEquals(76, store.current.socPercent)
         assertEquals(88, store.current.evRangeKm)
+        assertTrue(store.current.telemetryLive)
+
+        // When telemetry subsequently returns nothing (e.g. ADB dropped), telemetryLive flips false
+        val offlineAdb = FakeAdbClient(context) {
+            ShellResult(-1, "", "ADB desativado")
+        }
+        val offlineController = BydVehicleController(offlineAdb, prefs, store)
+        offlineController.refreshLiveTelemetry()
+        assertFalse(store.current.telemetryLive)
+    }
+
+    @Test
+    fun localAdbClient_tracksRealtimeConnectionStateAndFastFailsWhenPortClosed() = runTest {
+        val client = LocalAdbClient(context)
+        val unusedPort = ServerSocket(0).use { it.localPort }
+
+        assertTrue(client.connectionState.value is AdbConnectionState.Disconnected)
+
+        // Mark disconnected updates state immediately
+        client.markDisconnected("127.0.0.1", unusedPort, "ADB desativado")
+        val disc = client.connectionState.value as AdbConnectionState.Disconnected
+        assertEquals("127.0.0.1", disc.host)
+        assertEquals(unusedPort, disc.port)
+        assertEquals("ADB desativado", disc.reason)
+
+        // Shell fast-fails on closed port without staying stuck in Connecting
+        val res = client.shell("echo ok", "127.0.0.1", unusedPort)
+        assertFalse(res.isSuccess)
+        assertTrue(client.connectionState.value is AdbConnectionState.Disconnected)
+        assertFalse(client.isConnected())
+
+        // checkHealth returns false when disconnected
+        assertFalse(client.checkHealth("127.0.0.1", unusedPort))
+        client.close()
+        assertTrue(client.connectionState.value is AdbConnectionState.Disconnected)
     }
 
     private suspend fun httpGet(url: String): String = withContext(Dispatchers.IO) {

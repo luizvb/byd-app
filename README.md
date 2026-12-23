@@ -1,13 +1,15 @@
 # Song Plus Companion v2.2.1 (DiLink 3.0 · `13.1.32.2608`)
 
-Aplicativo Android (Kotlin) **100% local, open-source e sem nuvem obrigatória**, desenvolvido para o **BYD Song Plus DM-i 2024 (Branco)** rodando **DiLink 3.0 / firmware `13.1.32.2608`** (Android 10 / API 29, `1920×1080`, `240 dpi`, single-OS).
+Aplicativo Android (Kotlin) **100% local, open-source e sem nuvem obrigatória**, desenvolvido para o **BYD Song Plus DM-i 2024 (Brasil · Branco)** rodando **DiLink 3.0 / firmware `13.1.32.2608`** (Android 10 / API 29, `1920×1080`, `240 dpi`, single-OS).
+
+> **Matriz canônica de capacidades:** veja [`CAPABILITIES_SONG_PLUS_2024.md`](CAPABILITIES_SONG_PLUS_2024.md) e [`SongPlus2024Capabilities.kt`](app/src/main/java/br/com/songplus/companion/automation/SongPlus2024Capabilities.kt) para a lista estrita de funcionalidades suportadas e removidas nesta versão do veículo.
 
 ## Principais Recursos (`v2.2.1`)
 
 ### 1. Cockpit Luxury DM-i de 3 Colunas + Grade Customizável
 - **Palco Ambient Obsidian:** exibe o **BYD Song Plus DM-i 2024 Branco** integrado sobre fundo escuro translúcido, com leitura ao vivo de **SoC %**, **autonomia EV/Total**, **potência instantânea (kW)**, **TPMS nas 4 rodas (`bar ⇄ PSI`)**, **bateria 12V**, **marcha (`P`/`D`)** e **temperatura externa** (polling automático a cada 8 segundos).
 - **Central de Controle Máximo de Autonomia & Consumo (`km/L`):** alternância direta `km/L ⇄ L/100km`, gráfico sparkline de consumo, registro manual de abastecimentos na bomba para cálculo real de `km/L`, calibração de tanque (**60 L**) / bateria Blade (**18.3 kWh**) / tarifas de energia e gasolina, além de controle rápido de **Modo de Condução (`Eco`/`Normal`/`Sport`/`Neve`)**, **Modo Híbrido (`EV`/`HEV`)** e **Meta de SoC (0–70%)**.
-- **Atalhos Diretos de Carroceria & Conforto:** controle dos **4 vidros** (fresta 15%, abrir/fechar todos com espaçamento de 400 ms e toggle individual `FL`/`FR`/`RL`/`RR`), **Teto Solar Panorâmico**, **Cortina do Teto**, **Porta-Malas**, **Travas**, **Clima (`A/C`, `Max Cool`, `Desembaçador`, `Hot Day Start`)**, **Bancos (Ventilação/Aquecimento)** e **Farol/Buzina**.
+- **Atalhos Diretos de Carroceria & Conforto:** controle dos **4 vidros** (fresta 15%, abrir/fechar todos com espaçamento de 400 ms e toggle individual `FL`/`FR`/`RL`/`RR`), **Teto Solar Panorâmico**, **Cortina do Teto**, **Porta-Malas**, **Travas**, **Clima (`A/C`, `AUTO`, `Max Cool`, `SYNC/DUAL`, `Ventilador 0–7`, `Recirculação`, `Desembaçador Diant./Tras.`, `PM2.5`, `Hot Day Start`)**, **Bancos Dianteiros (Ventilação/Aquecimento)** e **Farol/Buzina**.
 - **Grade Customizável + Dock Editável:** alternância entre o Cockpit Luxury e o painel editável de widgets (`Estacionado`, `Dirigindo`, `Carregando` — arrastar, redimensionar `1x`/`2x`, renomear, adicionar/remover entre 13 categorias) e barra inferior (Dock) customizável.
 
 ### 2. Ponte Real BYD DiLink 3.0 (`autoservice` CANFD)
@@ -27,9 +29,9 @@ Aplicativo Android (Kotlin) **100% local, open-source e sem nuvem obrigatória**
 - O manifesto **não declara `android.intent.category.HOME`** (bloqueado pelo instalador BYD com *"Fail in installation of desktop apps"*). Em vez disso, o [`SongPlusAccessibilityService`](app/src/main/java/br/com/songplus/companion/service/SongPlusAccessibilityService.kt) intercepta o retorno à tela inicial configurada pelo usuário para abrir o cockpit automaticamente.
 
 ### 6. Ecossistema Completo de Automação e Conectividade
-- **Perfis de Motorista (`M1`, `M2`+):** modos de condução, regeneração, sensação de direção/freio, ADAS, Split e EQ.
+- **Perfis de Motorista (Software):** modos de condução, regeneração, sensação de direção/freio, ADAS, Split e EQ *(sem memória física de banco, inexistente no Song Plus 2024 Brasil)*.
 - **Janelas Flutuantes (Overlays):** botão rápido arrastável e mini-painel de telemetria sobre Waze/YouTube/CarPlay.
-- **Viagens, Recargas & SOH:** histórico de custos AC/DC, economia vs. gasolina e estimativa de SOH da bateria Blade de 18.3 kWh.
+- **Viagens, Recargas & SOH:** histórico de custos de recarga **AC (até 6,6 kW)**, economia vs. gasolina e estimativa de SOH da bateria Blade de 18.3 kWh.
 - **Dashcam & Sentinela:** gravação em ring-buffer local com proteção de clipes, detecção de movimento e corte em bateria baixa (≤ 20%).
 - **Carro Conectado 100% Local:** Web Dashboard (`:8787`), MQTT 3.1.1 com Auto-Discovery para Home Assistant, alertas Telegram, trava/destrava por proximidade Bluetooth, backup LAN/NAS, backup/restauração JSON, comandos de voz PT-BR e verificador de atualizações OTA via GitHub Releases.
 

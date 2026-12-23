@@ -55,10 +55,10 @@ class SongPlusLogicTest {
     @Test
     fun appPrefs_clampsRangesAndPersistsWidgetStates() {
         prefs.splitRatioPercent = 95
-        assertEquals(80, prefs.splitRatioPercent)
+        assertEquals(85, prefs.splitRatioPercent)
 
-        prefs.splitRatioPercent = 10
-        assertEquals(30, prefs.splitRatioPercent)
+        prefs.splitRatioPercent = 5
+        assertEquals(15, prefs.splitRatioPercent)
 
         prefs.bassBoostStrength = 1500
         assertEquals(1000, prefs.bassBoostStrength)
@@ -69,11 +69,9 @@ class SongPlusLogicTest {
         prefs.driveMode = "Sport"
         prefs.laneKeepEnabled = true
         prefs.speedLimitAlertOff = true
-        prefs.fatigueAlertOff = true
         assertEquals("Sport", prefs.driveMode)
         assertTrue(prefs.laneKeepEnabled)
         assertTrue(prefs.speedLimitAlertOff)
-        assertTrue(prefs.fatigueAlertOff)
     }
 
     @Test

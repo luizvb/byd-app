@@ -1,6 +1,11 @@
 package br.com.songplus.companion.connected
 
+import br.com.songplus.companion.camera.DashcamCaptureEngine
 import br.com.songplus.companion.camera.DashcamSentryManager
+import br.com.songplus.companion.data.AutonomyHistoryRepository
+import br.com.songplus.companion.data.RouteGeometry
+import br.com.songplus.companion.data.RouteRepository
+import br.com.songplus.companion.data.TripAndBatteryRepository
 import br.com.songplus.companion.data.VehicleStateStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +31,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 class WebDashboardServer(
     private val stateStore: VehicleStateStore,
     private val dashcamManager: DashcamSentryManager,
+    private val tripRepo: TripAndBatteryRepository? = null,
+    private val routeRepo: RouteRepository? = null,
+    private val autonomyRepo: AutonomyHistoryRepository? = null,
+    private val dashcamEngine: DashcamCaptureEngine? = null,
+    private val apiTokenProvider: () -> String = { "" },
+    private val vehicleNameProvider: () -> String = { "BYD Song Plus DM-i 2024" },
+    private val onCameraControl: (suspend (String, Boolean) -> String)? = null,
+    private val onSaveCameraEvent: (() -> String)? = null,
     private val onAction: suspend (String) -> String
 ) {
     private val running = AtomicBoolean(false)
@@ -73,13 +86,20 @@ class WebDashboardServer(
             val method = parts[0].uppercase()
             val rawTarget = parts[1]
 
-            // Drain headers and optional content length
+            // Drain headers and capture lowercase header map + optional content length
+            val headers = mutableMapOf<String, String>()
             var contentLength = 0
             while (true) {
                 val line = reader.readLine() ?: break
                 if (line.isEmpty()) break
-                if (line.startsWith("Content-Length:", ignoreCase = true)) {
-                    contentLength = line.substringAfter(":").trim().toIntOrNull() ?: 0
+                val colonIdx = line.indexOf(':')
+                if (colonIdx > 0) {
+                    val key = line.substring(0, colonIdx).trim().lowercase()
+                    val value = line.substring(colonIdx + 1).trim()
+                    headers[key] = value
+                    if (key == "content-length") {
+                        contentLength = value.toIntOrNull() ?: 0
+                    }
                 }
             }
             if (contentLength > 0) {
@@ -91,6 +111,54 @@ class WebDashboardServer(
             val query = rawTarget.substringAfter("?", "")
             val params = parseQuery(query)
 
+            // Handle CORS preflight
+            if (method == "OPTIONS") {
+                val out = s.getOutputStream()
+                val hdr = buildString {
+                    append("HTTP/1.1 204 No Content\r\n")
+                    append("Access-Control-Allow-Origin: *\r\n")
+                    append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
+                    append("Access-Control-Allow-Headers: Authorization, X-SongPlus-Token, Content-Type\r\n")
+                    append("Content-Length: 0\r\n")
+                    append("Connection: close\r\n\r\n")
+                }
+                out.write(hdr.toByteArray(Charsets.UTF_8))
+                out.flush()
+                return
+            }
+
+            // Optional API token check on /api/* endpoints
+            val requiredToken = apiTokenProvider().trim()
+            if (path.startsWith("/api/") && requiredToken.isNotEmpty()) {
+                val xToken = headers["x-songplus-token"].orEmpty()
+                val authHeader = headers["authorization"].orEmpty()
+                val queryToken = params["token"].orEmpty()
+                val authorized = xToken == requiredToken ||
+                    authHeader == "Bearer $requiredToken" ||
+                    queryToken == requiredToken
+                if (!authorized) {
+                    val errBody = JSONObject()
+                        .put("ok", false)
+                        .put("error", "Token inválido ou ausente")
+                        .toString()
+                        .toByteArray(Charsets.UTF_8)
+                    val out = s.getOutputStream()
+                    val hdr = buildString {
+                        append("HTTP/1.1 401 Unauthorized\r\n")
+                        append("Content-Type: application/json; charset=utf-8\r\n")
+                        append("Content-Length: ${errBody.size}\r\n")
+                        append("Access-Control-Allow-Origin: *\r\n")
+                        append("Access-Control-Allow-Headers: Authorization, X-SongPlus-Token, Content-Type\r\n")
+                        append("Connection: close\r\n\r\n")
+                    }
+                    out.write(hdr.toByteArray(Charsets.UTF_8))
+                    out.write(errBody)
+                    out.flush()
+                    return
+                }
+            }
+
+            var extraHeaders = ""
             val (status, contentType, body) = when {
                 method == "GET" && (path == "/" || path == "/index.html") -> {
                     Triple("200 OK", "text/html; charset=utf-8", buildMobileHtml())
@@ -98,11 +166,208 @@ class WebDashboardServer(
                 method == "GET" && path == "/api/status" -> {
                     val json = stateStore.toJson().apply {
                         put("clipsCount", dashcamManager.listClips().size)
+                        tripRepo?.let { put("tripCount", it.getTotals().tripCount) }
+                        autonomyRepo?.let { put("autonomySampleCount", it.loadSamples().size) }
+                        put("vehicleName", vehicleNameProvider())
                     }
                     Triple("200 OK", "application/json; charset=utf-8", json.toString())
                 }
+                method == "GET" && path == "/api/sync/bundle" -> {
+                    val includeSnap = !params["includeSnapshot"].equals("false", ignoreCase = true)
+                    val bundle = CarSyncPayloadBuilder.buildSyncBundleJson(
+                        vehicleName = vehicleNameProvider(),
+                        stateStore = stateStore,
+                        dashcamManager = dashcamManager,
+                        dashcamEngine = dashcamEngine,
+                        tripRepo = tripRepo,
+                        routeRepo = routeRepo,
+                        autonomyRepo = autonomyRepo,
+                        includeSnapshot = includeSnap
+                    )
+                    Triple("200 OK", "application/json; charset=utf-8", bundle.toString())
+                }
+                method == "GET" && path == "/api/autonomy/history" -> {
+                    val repo = autonomyRepo
+                    if (repo == null) {
+                        Triple("404 Not Found", "application/json; charset=utf-8", JSONObject().put("error", "Autonomy history unavailable").toString())
+                    } else {
+                        val limit = params["limit"]?.toIntOrNull() ?: AutonomyHistoryRepository.MAX_SAMPLES
+                        val sinceMs = params["sinceMs"]?.toLongOrNull()
+                        Triple("200 OK", "application/json; charset=utf-8", repo.exportJson(limit = limit, sinceMs = sinceMs))
+                    }
+                }
+                method == "GET" && path == "/api/autonomy/export" -> {
+                    val repo = autonomyRepo
+                    if (repo == null) {
+                        Triple("404 Not Found", "application/json; charset=utf-8", JSONObject().put("error", "Autonomy history unavailable").toString())
+                    } else {
+                        val fmt = params["format"].orEmpty().lowercase()
+                        if (fmt == "json") {
+                            extraHeaders = "Content-Disposition: attachment; filename=\"song_plus_autonomia.json\"\r\n"
+                            Triple("200 OK", "application/json; charset=utf-8", repo.exportJson())
+                        } else {
+                            extraHeaders = "Content-Disposition: attachment; filename=\"song_plus_autonomia.csv\"\r\n"
+                            Triple("200 OK", "text/csv; charset=utf-8", repo.exportCsv())
+                        }
+                    }
+                }
+                method == "GET" && path == "/api/cameras" -> {
+                    val info = CarSyncPayloadBuilder.buildCameraOverviewJson(dashcamManager, dashcamEngine, stateStore)
+                    Triple("200 OK", "application/json; charset=utf-8", info.toString())
+                }
+                method == "GET" && path == "/api/cameras/snapshot" -> {
+                    val snap = dashcamEngine?.getLatestSnapshot()
+                    if (snap == null) {
+                        Triple("404 Not Found", "application/json; charset=utf-8", JSONObject().put("error", "Snapshot indisponível").toString())
+                    } else {
+                        val (jpeg, ts, camId) = snap
+                        val out = s.getOutputStream()
+                        val hdr = buildString {
+                            append("HTTP/1.1 200 OK\r\n")
+                            append("Content-Type: image/jpeg\r\n")
+                            append("Content-Length: ${jpeg.size}\r\n")
+                            append("X-Snapshot-Timestamp: $ts\r\n")
+                            if (!camId.isNullOrBlank()) append("X-Camera-Id: $camId\r\n")
+                            append("Cache-Control: no-store\r\n")
+                            append("Access-Control-Allow-Origin: *\r\n")
+                            append("Connection: close\r\n\r\n")
+                        }
+                        out.write(hdr.toByteArray(Charsets.UTF_8))
+                        out.write(jpeg)
+                        out.flush()
+                        return
+                    }
+                }
+                method == "POST" && path == "/api/cameras/control" -> {
+                    val mode = params["mode"].orEmpty().lowercase()
+                    val enabled = params["enabled"].equals("true", ignoreCase = true) || params["enabled"] == "1"
+                    val handler = onCameraControl
+                    if (mode !in setOf("dashcam", "sentry")) {
+                        Triple("400 Bad Request", "application/json; charset=utf-8", JSONObject().put("ok", false).put("error", "Modo inválido").toString())
+                    } else if (handler == null) {
+                        Triple("501 Not Implemented", "application/json; charset=utf-8", JSONObject().put("ok", false).put("error", "Controle de câmera indisponível").toString())
+                    } else {
+                        val msg = handler(mode, enabled)
+                        val resp = JSONObject().put("ok", true).put("mode", mode).put("enabled", enabled).put("message", msg)
+                        Triple("200 OK", "application/json; charset=utf-8", resp.toString())
+                    }
+                }
+                method == "POST" && path == "/api/cameras/save-event" -> {
+                    val handler = onSaveCameraEvent
+                    if (handler == null) {
+                        Triple("501 Not Implemented", "application/json; charset=utf-8", JSONObject().put("ok", false).put("error", "Indisponível").toString())
+                    } else {
+                        val msg = handler()
+                        Triple("200 OK", "application/json; charset=utf-8", JSONObject().put("ok", true).put("message", msg).toString())
+                    }
+                }
                 method == "GET" && path == "/api/clips" -> {
                     Triple("200 OK", "application/json; charset=utf-8", dashcamManager.listClipsJson().toString())
+                }
+                method == "POST" && path == "/api/clips/protect" -> {
+                    val name = params["name"].orEmpty()
+                    val file = dashcamManager.findClipFileByName(name)
+                    if (file == null) {
+                        Triple("404 Not Found", "application/json; charset=utf-8", JSONObject().put("ok", false).put("error", "Clipe não encontrado").toString())
+                    } else {
+                        val promoted = dashcamManager.promoteClipToSentry(file, label = "remote")
+                        if (promoted != null) {
+                            Triple("200 OK", "application/json; charset=utf-8", JSONObject().put("ok", true).put("message", "Protegido: ${promoted.name}").put("name", promoted.name).toString())
+                        } else {
+                            Triple("500 Internal Server Error", "application/json; charset=utf-8", JSONObject().put("ok", false).put("error", "Falha ao proteger clipe").toString())
+                        }
+                    }
+                }
+                method == "POST" && path == "/api/clips/delete" -> {
+                    val name = params["name"].orEmpty()
+                    val file = dashcamManager.findClipFileByName(name)
+                    if (file == null) {
+                        Triple("404 Not Found", "application/json; charset=utf-8", JSONObject().put("ok", false).put("error", "Clipe não encontrado").toString())
+                    } else {
+                        val deleted = dashcamManager.deleteClip(file.absolutePath)
+                        Triple(
+                            if (deleted) "200 OK" else "500 Internal Server Error",
+                            "application/json; charset=utf-8",
+                            JSONObject().put("ok", deleted).put("message", if (deleted) "Clipe excluído" else "Falha ao excluir").toString()
+                        )
+                    }
+                }
+                method == "GET" && path == "/api/clips/download" -> {
+                    val name = params["name"].orEmpty()
+                    val file = dashcamManager.findClipFileByName(name)
+                    if (file == null) {
+                        Triple("404 Not Found", "application/json; charset=utf-8", JSONObject().put("error", "Clip not found").toString())
+                    } else {
+                        val out = s.getOutputStream()
+                        val hdr = buildString {
+                            append("HTTP/1.1 200 OK\r\n")
+                            append("Content-Type: video/mp4\r\n")
+                            append("Content-Length: ${file.length()}\r\n")
+                            append("Content-Disposition: attachment; filename=\"${file.name}\"\r\n")
+                            append("Access-Control-Allow-Origin: *\r\n")
+                            append("Connection: close\r\n\r\n")
+                        }
+                        out.write(hdr.toByteArray(Charsets.UTF_8))
+                        file.inputStream().use { it.copyTo(out) }
+                        out.flush()
+                        return
+                    }
+                }
+                method == "GET" && path == "/api/history" -> {
+                    val repo = tripRepo
+                    if (repo == null) {
+                        Triple("404 Not Found", "application/json; charset=utf-8", JSONObject().put("error", "History unavailable").toString())
+                    } else {
+                        Triple("200 OK", "application/json; charset=utf-8", repo.exportHistoryJson())
+                    }
+                }
+                method == "GET" && path == "/api/history/export" -> {
+                    val repo = tripRepo
+                    if (repo == null) {
+                        Triple("404 Not Found", "application/json; charset=utf-8", JSONObject().put("error", "History unavailable").toString())
+                    } else {
+                        val fmt = params["format"].orEmpty().lowercase()
+                        if (fmt == "json") {
+                            extraHeaders = "Content-Disposition: attachment; filename=\"song_plus_consumo.json\"\r\n"
+                            Triple("200 OK", "application/json; charset=utf-8", repo.exportHistoryJson())
+                        } else {
+                            extraHeaders = "Content-Disposition: attachment; filename=\"song_plus_consumo.csv\"\r\n"
+                            Triple("200 OK", "text/csv; charset=utf-8", repo.exportHistoryCsv())
+                        }
+                    }
+                }
+                method == "GET" && path == "/api/routes" -> {
+                    val repo = routeRepo
+                    if (repo == null) {
+                        Triple("404 Not Found", "application/json; charset=utf-8", JSONObject().put("error", "Routes unavailable").toString())
+                    } else {
+                        val arr = org.json.JSONArray()
+                        repo.listSessions().forEach { arr.put(it.toJson()) }
+                        Triple("200 OK", "application/json; charset=utf-8", arr.toString())
+                    }
+                }
+                method == "GET" && path == "/api/routes/detail" -> {
+                    val repo = routeRepo
+                    val id = params["id"].orEmpty()
+                    val session = repo?.getSession(id)
+                    if (repo == null || session == null) {
+                        Triple("404 Not Found", "application/json; charset=utf-8", JSONObject().put("error", "Route not found").toString())
+                    } else {
+                        val pts = repo.loadPoints(id)
+                        Triple("200 OK", "application/json; charset=utf-8", RouteGeometry.exportToJson(session, pts))
+                    }
+                }
+                method == "GET" && path == "/api/routes/gpx" -> {
+                    val repo = routeRepo
+                    val id = params["id"].orEmpty()
+                    val session = repo?.getSession(id)
+                    if (repo == null || session == null) {
+                        Triple("404 Not Found", "application/json; charset=utf-8", JSONObject().put("error", "Route not found").toString())
+                    } else {
+                        val pts = repo.loadPoints(id)
+                        extraHeaders = "Content-Disposition: attachment; filename=\"rota_${id.take(8)}.gpx\"\r\n"
+                        Triple("200 OK", "application/gpx+xml; charset=utf-8", RouteGeometry.exportToGpx(session, pts))
+                    }
                 }
                 method == "POST" && path == "/api/action" -> {
                     val cmd = params["cmd"].orEmpty()
@@ -120,15 +385,16 @@ class WebDashboardServer(
             }
 
             val bytes = body.toByteArray(Charsets.UTF_8)
-            val headers = buildString {
+            val responseHeaders = buildString {
                 append("HTTP/1.1 $status\r\n")
                 append("Content-Type: $contentType\r\n")
                 append("Content-Length: ${bytes.size}\r\n")
+                if (extraHeaders.isNotEmpty()) append(extraHeaders)
                 append("Access-Control-Allow-Origin: *\r\n")
                 append("Connection: close\r\n\r\n")
             }
             val out = s.getOutputStream()
-            out.write(headers.toByteArray(Charsets.UTF_8))
+            out.write(responseHeaders.toByteArray(Charsets.UTF_8))
             out.write(bytes)
             out.flush()
         }
@@ -180,7 +446,52 @@ class WebDashboardServer(
       <button onclick="act('TRUNK_TOGGLE')">Porta-Malas</button>
       <button onclick="act('AC_MAX_COOL')">A/C Máximo</button>
       <button onclick="act('DRIVE_MODE_ECO')">Modo Eco</button>
+      <button onclick="act('DRIVE_MODE_NORMAL')">Modo Normal</button>
+      <button onclick="act('DRIVE_MODE_SPORT')">Modo Sport</button>
       <button onclick="act('REGEN_HIGH')">Regen Elevado</button>
+      <button onclick="act('BRAKE_COMFORT')">Freio Normal</button>
+      <button onclick="act('BRAKE_SPORT')">Freio Sport</button>
+      <button onclick="window.location='/api/history/export?format=csv'">Exportar CSV</button>
+      <button onclick="window.location='/api/history/export?format=json'">Exportar JSON</button>
+    </div>
+  </div>
+  <div class="card">
+    <p class="sub" style="margin-bottom:8px;color:#38BDF8;font-weight:700">Sistema de Faixa &amp; Assistência</p>
+    <p class="sub" id="drivingStatus" style="margin-bottom:10px">Faixa -- · Freio -- · Modo --</p>
+    <div class="grid">
+      <button onclick="act('LKA_OFF')">Faixa Off</button>
+      <button onclick="act('LANE_ASSIST_WARNING')">Faixa: Avisos</button>
+      <button onclick="act('LANE_ASSIST_KEEP')">Faixa: Manutenção</button>
+      <button onclick="act('LANE_ASSIST_NORMAL')">Assist.: Normal</button>
+      <button onclick="act('LANE_ASSIST_SPORT')">Assist.: Sport</button>
+    </div>
+  </div>
+  <div class="card">
+    <p class="sub" style="margin-bottom:8px;color:#38BDF8;font-weight:700">Clima &amp; Bancos (Granular)</p>
+    <p class="sub" id="climateStatus" style="margin-bottom:10px">A/C --</p>
+    <div class="grid" style="margin-bottom:8px">
+      <button onclick="act('AC_ON')">A/C ON</button>
+      <button onclick="act('AC_OFF')">A/C OFF</button>
+      <button onclick="act('AC_AUTO_ON')">AUTO</button>
+      <button onclick="act('AC_CYCLE_INTERNAL')">Recirc. Interna</button>
+      <button onclick="act('AC_CYCLE_EXTERNAL')">Ar Externo</button>
+      <button onclick="act('AC_DEFROST_ON')">Desemb. Diant.</button>
+      <button onclick="act('AC_DEFROST_REAR_ON')">Desemb. Tras.</button>
+      <button onclick="act('AC_PURIFIER_ON')">Purificador</button>
+    </div>
+    <div class="grid" style="margin-bottom:8px">
+      <button onclick="act('AC_TEMP_DRIVER_18')">Mot. 18°C</button>
+      <button onclick="act('AC_TEMP_DRIVER_22')">Mot. 22°C</button>
+      <button onclick="act('AC_FAN_2')">Vent. 2</button>
+      <button onclick="act('AC_FAN_5')">Vent. 5</button>
+    </div>
+    <div class="grid">
+      <button onclick="act('SEAT_VENT_DRIVER_2')">Vent. Mot. 2</button>
+      <button onclick="act('SEAT_HEAT_DRIVER_2')">Aquec. Mot. 2</button>
+      <button onclick="act('SEAT_VENT_PASSENGER_2')">Vent. Pass. 2</button>
+      <button onclick="act('SEAT_HEAT_PASSENGER_2')">Aquec. Pass. 2</button>
+      <button onclick="act('SEAT_ALL_OFF')">Bancos OFF</button>
+      <button onclick="act('AC_SYNC_ON')">SYNC Zonas</button>
     </div>
   </div>
   <div class="card"><div id="log">Pronto</div></div>
@@ -192,6 +503,13 @@ async function refresh() {
     document.getElementById('status').textContent =
       'Bateria ' + d.socPercent + '% · EV ' + d.evRangeKm + ' km · ' + d.gear + ' · ' + d.outsideTempC + '°C · ' +
       (d.doorsLocked ? 'Travado' : 'Destravado') + ' · Clipes: ' + d.clipsCount;
+    document.getElementById('climateStatus').textContent =
+      (d.acOn ? 'ON' : 'OFF') + ' · Mot ' + d.acTargetTempC + '°C · Pass ' + d.acPassengerTempC + '°C · Vent ' +
+      d.acFanLevel + ' · ' + d.acCycleMode +
+      ' | Mot V' + d.seatVentLevel + '/A' + d.seatHeatLevel + ' Pass V' + d.seatPassVentLevel + '/A' + d.seatPassHeatLevel;
+    document.getElementById('drivingStatus').textContent =
+      'Faixa ' + d.laneAssistMode + ' (' + d.laneAssistFeel + ') · Freio ' +
+      (d.brakeFeel === 'Sport' ? 'Sport' : 'Normal') + ' · Modo ' + d.driveMode;
   } catch (e) { document.getElementById('status').textContent = 'Offline'; }
 }
 async function act(cmd) {

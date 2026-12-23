@@ -15,7 +15,13 @@ class BootReceiver : BroadcastReceiver() {
             action == "com.htc.intent.action.QUICKBOOT_POWERON"
         ) {
             val prefs = AppPrefs(context)
-            if (prefs.autoApplyOnBoot || prefs.autoLaunchSplitOnBoot || prefs.eqEnabled) {
+            if (prefs.autoApplyOnBoot ||
+                prefs.autoLaunchSplitOnBoot ||
+                prefs.eqEnabled ||
+                prefs.officialHomeEnabled ||
+                prefs.customNavBarEnabled ||
+                prefs.homeButtonInterceptEnabled
+            ) {
                 val serviceIntent = Intent(context, CompanionService::class.java).apply {
                     this.action = CompanionService.ACTION_BOOT_AUTOMATION
                 }

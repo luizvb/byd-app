@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_ambient_stage"
+    android:orientation="vertical">
+
+    <!-- Top Fixed Bar -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#B3070B12"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="12dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvTopVehicleName"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="BYD Song Plus DM-i"
+                android:textColor="@color/text_primary"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvConnectionBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_status_demo"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="2dp"
+                    android:text="● Modo Demo"
+                    android:textColor="#FBBF24"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvTopGearMeta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:text="Marcha P · Agora"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/btnTopRefresh"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:background="@drawable/bg_btn_secondary_obsidian"
+            android:contentDescription="Atualizar"
+            android:padding="10dp"
+            android:src="@drawable/ic_refresh"
+            app:tint="@color/accent_cyan" />
+    </LinearLayout>
+
+    <!-- Thin divider -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#1E2D45" />
+
+    <!-- Optional Demo / Offline Banner -->
+    <TextView
+        android:id="@+id/tvTopBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#261F10"
+        android:gravity="center"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="6dp"
+        android:text="Modo Demo · Toque em Opções para conectar ao carro"
+        android:textColor="#FCD34D"
+        android:textSize="11.5sp"
+        android:visibility="visible" />
+
+    <!-- Tab Content Area -->
+    <FrameLayout
+        android:id="@+id/tabContentHost"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <include
+            android:id="@+id/tabHome"
+            layout="@layout/tab_mobile_home" />
+
+        <include
+            android:id="@+id/tabBattery"
+            layout="@layout/tab_mobile_battery"
+            android:visibility="gone" />
+
+        <include
+            android:id="@+id/tabCameras"
+            layout="@layout/tab_mobile_cameras"
+            android:visibility="gone" />
+
+        <include
+            android:id="@+id/tabControls"
+            layout="@layout/tab_mobile_controls"
+            android:visibility="gone" />
+
+        <include
+            android:id="@+id/tabOptions"
+            layout="@layout/tab_mobile_options"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <!-- Bottom Navigation -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#1E2D45" />
+
+    <com.google.android.material.bottomnavigation.BottomNavigationView
+        android:id="@+id/bottomNav"
+        android:layout_width="match_parent"
+        android:layout_height="64dp"
+        android:background="#090E17"
+        app:itemIconSize="22dp"
+        app:itemIconTint="@color/nav_item_color"
+        app:itemTextColor="@color/nav_item_color"
+        app:labelVisibilityMode="labeled"
+        app:menu="@menu/menu_mobile_bottom_nav" />
+</LinearLayout>

@@ -12,8 +12,8 @@ android {
         // DiLink 3.0 (13.1.32.2608) runs Android 10 (API 29)
         minSdk = 29
         targetSdk = 29
-        versionCode = 7
-        versionName = "2.2.1"
+        versionCode = 8
+        versionName = "2.3.0"
     }
 
     buildTypes {
@@ -73,6 +73,9 @@ dependencies {
 
     // Pure-Kotlin ADB client to connect to localhost:5555 on DiLink 3.0 without root
     implementation("dev.mobile:dadb:1.2.9")
+
+    // Offline-capable OpenStreetMap viewer for internal route & consumption mapping (no Play Services)
+    implementation("org.osmdroid:osmdroid-android:6.1.20")
 
     // Automated unit + UI screenshot tests (Robolectric native graphics)
     testImplementation("junit:junit:4.13.2")

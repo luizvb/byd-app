@@ -32,7 +32,21 @@ data class LiveTelemetryReading(
     val battery12vVolts: Float? = null,
     val outsideTempC: Int? = null,
     val acOn: Boolean? = null,
+    val acAutoMode: Boolean? = null,
+    val acCompressorOn: Boolean? = null,
+    val acMaxCool: Boolean? = null,
+    val acDualZone: Boolean? = null,
     val acTargetTempC: Int? = null,
+    val acPassengerTempC: Int? = null,
+    val acFanLevel: Int? = null,
+    val acCycleMode: AcCycleMode? = null,
+    val acFrontDefrost: Boolean? = null,
+    val acRearDefrost: Boolean? = null,
+    val acAirPurifier: Boolean? = null,
+    val seatDriverVentLevel: Int? = null,
+    val seatDriverHeatLevel: Int? = null,
+    val seatPassVentLevel: Int? = null,
+    val seatPassHeatLevel: Int? = null,
     val tpmsPsi: List<Int>? = null,
     val tpmsBar: List<Float>? = null,
     val instantFuelLPer100Km: Float? = null,
@@ -40,6 +54,10 @@ data class LiveTelemetryReading(
     val instantElecKwhPer100Km: Float? = null,
     val driveMode: String? = null,
     val evHevMode: String? = null,
+    val steeringFeel: String? = null,
+    val brakeFeel: String? = null,
+    val laneAssistMode: String? = null,
+    val laneAssistFeel: String? = null,
     val socTargetPercent: Int? = null,
     val sunroofPercent: Int? = null,
     val sunshadePercent: Int? = null,
@@ -47,6 +65,7 @@ data class LiveTelemetryReading(
     val doorsLocked: Boolean? = null,
     val windowLevels: Map<String, Int>? = null,
     val ecoSportSetting: Int? = null,
+    val odometerKm: Float? = null,
     val protocol: String = ""
 )
 
@@ -109,6 +128,15 @@ class BydAutoserviceBridge(
         // Seats (dev 1023): 1=off, 2=level 1, 3=level 2
         const val FID_SEAT_VENT_DRIVER_SET = 1125122064
         const val FID_SEAT_HEAT_DRIVER_SET = 1125122068
+
+        // Seat enum conversion helper: UI level 0..2 <-> BYD SDK 1..3
+        fun seatLevelToSdk(level: Int): Int = level.coerceIn(0, 2) + 1
+        fun sdkToSeatLevel(raw: Int?): Int? = when (raw) {
+            1 -> 0
+            2 -> 1
+            3 -> 2
+            else -> null
+        }
 
         // Drive & Energy (dev 1006) — hardware-verified enum values!
         const val FID_OPERATION_MODE_SET = 734003229  // 1=ECO, 2=SPORT, 3=NORMAL, 4=SNOW
@@ -244,6 +272,31 @@ class BydAutoserviceBridge(
             else -> null
         }
 
+        fun decodeBrakeFeel(raw: Int?): String? = when (raw) {
+            1 -> "Normal"
+            2 -> "Sport"
+            else -> null
+        }
+
+        fun decodeSteeringFeel(raw: Int?): String? = when (raw) {
+            1 -> "Comfort"
+            2 -> "Sport"
+            else -> null
+        }
+
+        fun decodeLaneAssistMode(raw: Int?): String? = when (raw) {
+            0 -> "Off"
+            1 -> "Avisos"
+            2 -> "Manutencao"
+            else -> null
+        }
+
+        fun decodeLaneAssistFeel(raw: Int?): String? = when (raw) {
+            1 -> "Normal"
+            2 -> "Sport"
+            else -> null
+        }
+
         fun matchFeatureId(
             table: Map<String, Int>,
             exactNames: List<String>,
@@ -317,16 +370,17 @@ class BydAutoserviceBridge(
         }
 
         val groups = listOf(
+            "AC (Ar-Condicionado)" to Regex("^(?:.*\\.)?AC_.*(POWER|TEMP|WIND|CYCLE|MODE|DEFROST|MAX|COOL|COMPRESSOR|SEPARATE|DUAL|SYNC|PURIF|PM2|SET)", RegexOption.IGNORE_CASE),
             "ENERGY" to Regex("^(?:.*\\.)?ENERGY_.*(MODE|SOC|OP|FEED|REGEN|SET|HEV|EV)", RegexOption.IGNORE_CASE),
             "STATISTIC (Autonomia & Consumo)" to Regex("^(?:.*\\.)?STATISTIC_.*(RANGE|FUEL|ELEC|CON|SOC|PERC|50|INST|TRIP|TOT|VOLT|12V)", RegexOption.IGNORE_CASE),
             "BODYWORK (Vidros/Teto/12V)" to Regex("^(?:.*\\.)?BODYWORK_.*(WINDOW|ROOF|SHADE|LUGGAGE|TRUNK|VOLT|BAT|LOCK|SET)", RegexOption.IGNORE_CASE),
-            "SETTING (Regen/Dir/Freio/Bancos/Malas)" to Regex("^(?:.*\\.)?SET_.*(ENERGY|FEED|REGEN|STEER|EPS|BRAKE|IPB|SEAT|BACK_DOOR|TRUNK|LOCK|SOC|DRIVE|MODE).*_SET$", RegexOption.IGNORE_CASE),
+            "SETTING (Bancos/Regen/Dir/Freio/Malas)" to Regex("^(?:.*\\.)?SET_.*(SEAT|VENT|HEAT|ENERGY|FEED|REGEN|STEER|EPS|BRAKE|IPB|BACK_DOOR|TRUNK|LOCK|SOC|DRIVE|MODE).*_SET$", RegexOption.IGNORE_CASE),
             "DOOR_LOCK & LIGHT" to Regex("^(?:.*\\.)?(DOOR_LOCK|LIGHT)_.*(LOCK|HORN|FIND|FLASH|BEAM|DRL|DAY|SET)", RegexOption.IGNORE_CASE),
-            "ADAS" to Regex("^(?:.*\\.)?ADAS_.*(LKA|LKS|LDW|SLW|ISLA|SPEED|DMS|FATIGUE|BSD|CPD|CHILD).*_SET$", RegexOption.IGNORE_CASE)
+            "ADAS" to Regex("^(?:.*\\.)?ADAS_.*(LKA|LKS|LDW|ELKA|SENS|STYLE|MODE|SLW|ISLA|SPEED|BSD).*_SET$", RegexOption.IGNORE_CASE)
         )
 
         for ((label, regex) in groups) {
-            val hits = reflectedFids.entries.filter { regex.containsMatchIn(it.key) }.take(22)
+            val hits = reflectedFids.entries.filter { regex.containsMatchIn(it.key) }.take(40)
             sb.appendLine("-- $label (${hits.size}) --")
             hits.forEach { (k, v) ->
                 sb.appendLine("  ${k.substringAfterLast('.')} = $v (0x${Integer.toHexString(v)})")
@@ -404,6 +458,7 @@ class BydAutoserviceBridge(
 
         return when (action) {
             // --- A/C (Exact IDs verified on user's 13.1.32.2608!) ---
+            VehicleAction.AC_ON -> resolveClimateCommand(ClimateCommand.SetAcPower(true))
             VehicleAction.AC_MAX_COOL -> listOf(
                 BydFeatureWrite(acDev, fid(listOf("AC_POWER_STATE_SET"))?.second ?: FID_AC_POWER_STATE_SET, 1, "AC_POWER_STATE_SET", 150),
                 BydFeatureWrite(acDev, fid(listOf("AC_MAX_COOLING_STATE_SET"))?.second ?: FID_AC_MAX_COOLING_STATE_SET, 1, "AC_MAX_COOLING_STATE_SET", 0)
@@ -411,9 +466,17 @@ class BydAutoserviceBridge(
             VehicleAction.AC_OFF -> listOf(
                 BydFeatureWrite(acDev, fid(listOf("AC_POWER_STATE_SET"))?.second ?: FID_AC_POWER_STATE_SET, 0, "AC_POWER_STATE_SET")
             )
+            VehicleAction.AC_AUTO_ON -> resolveClimateCommand(ClimateCommand.SetAutoMode(true))
             VehicleAction.AC_DEFROST -> listOf(
                 BydFeatureWrite(acDev, fid(listOf("AC_DEFROST_FRONT_STATE_SET"))?.second ?: FID_AC_DEFROST_FRONT_STATE_SET, 1, "AC_DEFROST_FRONT_STATE_SET")
             )
+            VehicleAction.AC_DEFROST_REAR -> resolveClimateCommand(ClimateCommand.SetRearDefrost(true))
+            VehicleAction.AC_RECIRC_TOGGLE -> resolveClimateCommand(ClimateCommand.SetCycleMode(AcCycleMode.INTERNAL))
+            VehicleAction.AC_DUAL_TOGGLE -> resolveClimateCommand(ClimateCommand.SetDualZone(true))
+            VehicleAction.AC_PURIFIER_TOGGLE -> resolveClimateCommand(ClimateCommand.SetAirPurifier(true))
+            VehicleAction.SEAT_VENT_PASSENGER -> resolveClimateCommand(ClimateCommand.SetSeatVent(SeatPosition.PASSENGER, 1))
+            VehicleAction.SEAT_HEAT_PASSENGER -> resolveClimateCommand(ClimateCommand.SetSeatHeat(SeatPosition.PASSENGER, 1))
+            VehicleAction.SEAT_ALL_OFF -> resolveClimateCommand(ClimateCommand.TurnOffAllSeats)
 
             // --- Windows (Car-verified FIDs + 400ms spacing + true individual toggle!) ---
             VehicleAction.WINDOWS_OPEN_ALL -> allWindows(WINDOW_CMD_OPEN)
@@ -656,23 +719,329 @@ class BydAutoserviceBridge(
                 fid(listOf("ADAS_LKS_SWITCH_SET", "ADAS_LKA_SWITCH_SET", "ADAS_LDW_SWITCH_SET"), "ADAS_", listOf("LK")),
                 0
             )
+            VehicleAction.LANE_ASSIST_WARNING -> single(
+                adasDev,
+                fid(
+                    listOf("ADAS_LKS_MODE_SET", "ADAS_LKA_MODE_SET", "ADAS_LDW_MODE_SET", "ADAS_LKS_WORK_MODE_SET"),
+                    "ADAS_",
+                    listOf("LK", "MODE")
+                ) ?: fid(listOf("ADAS_LKS_SWITCH_SET", "ADAS_LKA_SWITCH_SET", "ADAS_LDW_SWITCH_SET"), "ADAS_", listOf("LK")),
+                1
+            )
+            VehicleAction.LANE_ASSIST_KEEP -> single(
+                adasDev,
+                fid(
+                    listOf("ADAS_LKS_MODE_SET", "ADAS_LKA_MODE_SET", "ADAS_LDW_MODE_SET", "ADAS_LKS_WORK_MODE_SET"),
+                    "ADAS_",
+                    listOf("LK", "MODE")
+                ) ?: fid(listOf("ADAS_LKS_SWITCH_SET", "ADAS_LKA_SWITCH_SET", "ADAS_LDW_SWITCH_SET"), "ADAS_", listOf("LK")),
+                2
+            )
+            VehicleAction.LANE_ASSIST_NORMAL -> single(
+                adasDev,
+                fid(
+                    listOf("ADAS_LKS_SENSITIVITY_SET", "ADAS_LDW_SENSITIVITY_SET", "ADAS_LKA_SENSITIVITY_SET", "ADAS_LKS_STYLE_SET"),
+                    "ADAS_",
+                    listOf("LK", "SENS")
+                ) ?: fid(emptyList(), "ADAS_", listOf("LDW", "SENS"))
+                    ?: fid(emptyList(), "ADAS_", listOf("LK", "STYLE")),
+                1
+            )
+            VehicleAction.LANE_ASSIST_SPORT -> single(
+                adasDev,
+                fid(
+                    listOf("ADAS_LKS_SENSITIVITY_SET", "ADAS_LDW_SENSITIVITY_SET", "ADAS_LKA_SENSITIVITY_SET", "ADAS_LKS_STYLE_SET"),
+                    "ADAS_",
+                    listOf("LK", "SENS")
+                ) ?: fid(emptyList(), "ADAS_", listOf("LDW", "SENS"))
+                    ?: fid(emptyList(), "ADAS_", listOf("LK", "STYLE")),
+                2
+            )
             VehicleAction.SPEED_LIMIT_OFF -> single(
                 adasDev,
                 fid(listOf("ADAS_SLW_FUNC_SWITCH_STATE_SET", "ADAS_ISLA_SWITCH_SET"), "ADAS_", listOf("SLW")),
                 0
             )
-            VehicleAction.FATIGUE_ALERT_OFF -> single(
-                adasDev,
-                fid(listOf("ADAS_DMS_SWITCH_SET", "SET_DMS_SWITCH_SET"), "", listOf("DMS", "SWITCH")),
-                0
-            )
-            VehicleAction.CHILD_PRESENCE_OFF -> single(
-                adasDev,
-                fid(listOf("ADAS_CPD_SWITCH_SET", "SET_CPD_SWITCH_SET"), "", listOf("CPD")),
-                0
-            )
+        }
+    }
+
+    /**
+     * Resolves a granular [ClimateCommand] into ordered [BydFeatureWrite] binder calls.
+     * Prefers the vehicle's reflected `BYDAutoFeatureIds` constants; uses hardware-verified
+     * DiLink 3.0 `13.1.32.2608` FIDs as guaranteed fallbacks for every confirmed control.
+     */
+    fun resolveClimateCommand(
+        cmd: ClimateCommand,
+        fidTable: Map<String, Int> = reflectedFids,
+        syncMode: Boolean = false
+    ): List<BydFeatureWrite> {
+        val acDev = dev("AC", DEV_AC)
+        val settingDev = dev("SETTING", DEV_SETTING)
+
+        fun lookup(
+            exact: List<String>,
+            prefix: String = "",
+            tokens: List<String> = emptyList(),
+            exclude: List<String> = emptyList()
+        ): Pair<String, Int>? = matchFeatureId(fidTable, exact, prefix, tokens, exclude, mustBeSet = true)
+
+        fun write(
+            device: Int,
+            hit: Pair<String, Int>?,
+            value: Int,
+            fallbackFid: Int? = null,
+            fallbackName: String = "",
+            delayAfterMs: Long = 0L
+        ): List<BydFeatureWrite> = when {
+            hit != null -> listOf(BydFeatureWrite(device, hit.second, value, hit.first.substringAfterLast('.'), delayAfterMs))
+            fallbackFid != null -> listOf(BydFeatureWrite(device, fallbackFid, value, fallbackName, delayAfterMs))
             else -> emptyList()
         }
+
+        fun seatFid(seat: SeatPosition, isVent: Boolean): Pair<String, Int>? = when (seat) {
+            SeatPosition.DRIVER -> if (isVent) {
+                lookup(listOf("SET_DRIVER_SEAT_VENTILATING_STATE_SET"), "SET_", listOf("DRIVER", "SEAT", "VENT"))
+                    ?: ("SET_DRIVER_SEAT_VENTILATING_STATE_SET" to FID_SEAT_VENT_DRIVER_SET)
+            } else {
+                lookup(listOf("SET_DRIVER_SEAT_HEATING_STATE_SET"), "SET_", listOf("DRIVER", "SEAT", "HEAT"))
+                    ?: ("SET_DRIVER_SEAT_HEATING_STATE_SET" to FID_SEAT_HEAT_DRIVER_SET)
+            }
+            SeatPosition.PASSENGER -> if (isVent) {
+                lookup(
+                    listOf(
+                        "SET_PASSENGER_SEAT_VENTILATING_STATE_SET",
+                        "SET_COPILOT_SEAT_VENTILATING_STATE_SET",
+                        "SET_DEPUTY_SEAT_VENTILATING_STATE_SET",
+                        "SET_FR_SEAT_VENTILATING_STATE_SET"
+                    ),
+                    "SET_",
+                    listOf("SEAT", "VENT"),
+                    exclude = listOf("DRIVER", "REAR", "LR", "RR")
+                )
+            } else {
+                lookup(
+                    listOf(
+                        "SET_PASSENGER_SEAT_HEATING_STATE_SET",
+                        "SET_COPILOT_SEAT_HEATING_STATE_SET",
+                        "SET_DEPUTY_SEAT_HEATING_STATE_SET",
+                        "SET_FR_SEAT_HEATING_STATE_SET"
+                    ),
+                    "SET_",
+                    listOf("SEAT", "HEAT"),
+                    exclude = listOf("DRIVER", "REAR", "LR", "RR")
+                )
+            }
+        }
+
+        return when (cmd) {
+            is ClimateCommand.SetAcPower -> write(
+                acDev,
+                lookup(listOf("AC_POWER_STATE_SET")),
+                if (cmd.on) 1 else 0,
+                FID_AC_POWER_STATE_SET,
+                "AC_POWER_STATE_SET"
+            )
+            is ClimateCommand.SetAutoMode -> write(
+                acDev,
+                lookup(listOf("AC_CTRL_MODE_SET")),
+                if (cmd.auto) 0 else 1,
+                FID_AC_CTRL_MODE_SET,
+                "AC_CTRL_MODE_SET"
+            )
+            is ClimateCommand.SetCompressor -> write(
+                acDev,
+                lookup(
+                    listOf("AC_COMPRESSOR_MODE_SET", "AC_COMPRESSOR_STATE_SET"),
+                    "AC_",
+                    listOf("COMPRESSOR")
+                ),
+                if (cmd.on) 1 else 0
+            )
+            is ClimateCommand.SetMaxCool -> if (cmd.on) {
+                listOf(
+                    BydFeatureWrite(acDev, lookup(listOf("AC_POWER_STATE_SET"))?.second ?: FID_AC_POWER_STATE_SET, 1, "AC_POWER_STATE_SET", 150),
+                    BydFeatureWrite(acDev, lookup(listOf("AC_MAX_COOLING_STATE_SET"))?.second ?: FID_AC_MAX_COOLING_STATE_SET, 1, "AC_MAX_COOLING_STATE_SET", 0)
+                )
+            } else {
+                write(
+                    acDev,
+                    lookup(listOf("AC_MAX_COOLING_STATE_SET")),
+                    0,
+                    FID_AC_MAX_COOLING_STATE_SET,
+                    "AC_MAX_COOLING_STATE_SET"
+                )
+            }
+            is ClimateCommand.SetDualZone -> write(
+                acDev,
+                lookup(
+                    listOf("AC_SEPARATE_STATE_SET", "AC_SEPARATE_MODE_SET", "AC_DUAL_ZONE_SET", "AC_TEMP_CTRL_MODE_SET"),
+                    "AC_",
+                    listOf("SEPARATE")
+                ) ?: lookup(emptyList(), "AC_", listOf("DUAL")),
+                if (cmd.dual) 1 else 0
+            )
+            is ClimateCommand.SetDriverTemp -> {
+                val clamped = cmd.tempC.coerceIn(ClimateCommand.MIN_TEMP_C, ClimateCommand.MAX_TEMP_C)
+                val driverWrite = write(
+                    acDev,
+                    lookup(listOf("AC_TEMP_MAIN_SET", "AC_MAIN_TEMP_SET", "AC_DRIVER_TEMP_SET")),
+                    clamped,
+                    FID_AC_TEMP_MAIN_SET,
+                    "AC_TEMP_MAIN_SET"
+                )
+                if (syncMode) {
+                    val passHit = lookup(
+                        listOf("AC_TEMP_DEPUTY_SET", "AC_DEPUTY_TEMP_SET", "AC_PASSENGER_TEMP_SET", "AC_TEMP_CO_PILOT_SET"),
+                        "AC_",
+                        listOf("TEMP", "DEPUTY")
+                    ) ?: lookup(emptyList(), "AC_", listOf("TEMP", "PASSENGER"))
+                    if (passHit != null) {
+                        driverWrite.map { it.copy(delayAfterMs = 100L) } +
+                            BydFeatureWrite(acDev, passHit.second, clamped, passHit.first.substringAfterLast('.'))
+                    } else {
+                        driverWrite
+                    }
+                } else {
+                    driverWrite
+                }
+            }
+            is ClimateCommand.SetPassengerTemp -> {
+                val clamped = cmd.tempC.coerceIn(ClimateCommand.MIN_TEMP_C, ClimateCommand.MAX_TEMP_C)
+                val dualHit = lookup(
+                    listOf("AC_SEPARATE_STATE_SET", "AC_SEPARATE_MODE_SET", "AC_DUAL_ZONE_SET"),
+                    "AC_",
+                    listOf("SEPARATE")
+                )
+                val passWrite = write(
+                    acDev,
+                    lookup(
+                        listOf("AC_TEMP_DEPUTY_SET", "AC_DEPUTY_TEMP_SET", "AC_PASSENGER_TEMP_SET", "AC_TEMP_CO_PILOT_SET"),
+                        "AC_",
+                        listOf("TEMP", "DEPUTY")
+                    ) ?: lookup(emptyList(), "AC_", listOf("TEMP", "PASSENGER")),
+                    clamped
+                )
+                if (dualHit != null && passWrite.isNotEmpty()) {
+                    listOf(BydFeatureWrite(acDev, dualHit.second, 1, dualHit.first.substringAfterLast('.'), 100L)) + passWrite
+                } else {
+                    passWrite
+                }
+            }
+            is ClimateCommand.SetFanLevel -> write(
+                acDev,
+                lookup(listOf("AC_WIND_LEVEL_SET", "AC_FAN_LEVEL_SET")),
+                cmd.level.coerceIn(0, ClimateCommand.MAX_FAN_LEVEL),
+                FID_AC_WIND_LEVEL_SET,
+                "AC_WIND_LEVEL_SET"
+            )
+            is ClimateCommand.SetCycleMode -> write(
+                acDev,
+                lookup(listOf("AC_CYCLE_MODE_SET", "AC_CIRCULATION_MODE_SET"), "AC_", listOf("CYCLE")),
+                cmd.mode.sdkValue
+            )
+            is ClimateCommand.SetFrontDefrost -> write(
+                acDev,
+                lookup(listOf("AC_DEFROST_FRONT_STATE_SET", "AC_DEFROST_STATE_SET")),
+                if (cmd.on) 1 else 0,
+                FID_AC_DEFROST_FRONT_STATE_SET,
+                "AC_DEFROST_FRONT_STATE_SET"
+            )
+            is ClimateCommand.SetRearDefrost -> write(
+                acDev,
+                lookup(listOf("AC_DEFROST_REAR_STATE_SET", "AC_REAR_DEFROST_STATE_SET"), "AC_", listOf("DEFROST", "REAR")),
+                if (cmd.on) 1 else 0
+            )
+            is ClimateCommand.SetAirPurifier -> write(
+                acDev,
+                lookup(
+                    listOf("AC_AIR_PURIFY_STATE_SET", "AC_PURIFIER_STATE_SET", "AC_PM25_FILTER_SET"),
+                    "AC_",
+                    listOf("PURIF")
+                ) ?: lookup(emptyList(), "AC_", listOf("PM25")),
+                if (cmd.on) 1 else 0
+            )
+            is ClimateCommand.SetSeatVent -> {
+                val lvl = cmd.level.coerceIn(0, 2)
+                val out = mutableListOf<BydFeatureWrite>()
+                // Mutual exclusion: turn off heating on the same seat before enabling cooling
+                if (lvl > 0) {
+                    seatFid(cmd.seat, isVent = false)?.let { (n, id) ->
+                        out.add(BydFeatureWrite(settingDev, id, seatLevelToSdk(0), n.substringAfterLast('.'), 100L))
+                    }
+                }
+                seatFid(cmd.seat, isVent = true)?.let { (n, id) ->
+                    out.add(BydFeatureWrite(settingDev, id, seatLevelToSdk(lvl), n.substringAfterLast('.')))
+                }
+                out
+            }
+            is ClimateCommand.SetSeatHeat -> {
+                val lvl = cmd.level.coerceIn(0, 2)
+                val out = mutableListOf<BydFeatureWrite>()
+                // Mutual exclusion: turn off ventilation on the same seat before enabling heating
+                if (lvl > 0) {
+                    seatFid(cmd.seat, isVent = true)?.let { (n, id) ->
+                        out.add(BydFeatureWrite(settingDev, id, seatLevelToSdk(0), n.substringAfterLast('.'), 100L))
+                    }
+                }
+                seatFid(cmd.seat, isVent = false)?.let { (n, id) ->
+                    out.add(BydFeatureWrite(settingDev, id, seatLevelToSdk(lvl), n.substringAfterLast('.')))
+                }
+                out
+            }
+            ClimateCommand.TurnOffAllSeats -> {
+                val out = mutableListOf<BydFeatureWrite>()
+                for (seat in SeatPosition.entries) {
+                    seatFid(seat, isVent = true)?.let { (n, id) ->
+                        out.add(BydFeatureWrite(settingDev, id, seatLevelToSdk(0), n.substringAfterLast('.'), 80L))
+                    }
+                    seatFid(seat, isVent = false)?.let { (n, id) ->
+                        out.add(BydFeatureWrite(settingDev, id, seatLevelToSdk(0), n.substringAfterLast('.'), 80L))
+                    }
+                }
+                out
+            }
+        }
+    }
+
+    /**
+     * Compact catalog of all discovered AC & Seat Feature IDs for calibration on the car.
+     */
+    fun dumpClimateAndSeatCatalog(): String {
+        val sb = StringBuilder()
+        val fixed = listOf(
+            "AC_POWER_STATE_SET (dev $DEV_AC)" to FID_AC_POWER_STATE_SET,
+            "AC_CTRL_MODE_SET (dev $DEV_AC)" to FID_AC_CTRL_MODE_SET,
+            "AC_MAX_COOLING_STATE_SET (dev $DEV_AC)" to FID_AC_MAX_COOLING_STATE_SET,
+            "AC_DEFROST_FRONT_STATE_SET (dev $DEV_AC)" to FID_AC_DEFROST_FRONT_STATE_SET,
+            "AC_TEMP_MAIN_SET (dev $DEV_AC)" to FID_AC_TEMP_MAIN_SET,
+            "AC_WIND_LEVEL_SET (dev $DEV_AC)" to FID_AC_WIND_LEVEL_SET,
+            "SET_DRIVER_SEAT_VENTILATING_STATE_SET (dev $DEV_SETTING)" to FID_SEAT_VENT_DRIVER_SET,
+            "SET_DRIVER_SEAT_HEATING_STATE_SET (dev $DEV_SETTING)" to FID_SEAT_HEAT_DRIVER_SET
+        )
+        sb.appendLine("== Validados em Hardware (13.1.32.2608) ==")
+        fixed.forEach { (k, v) -> sb.appendLine("  ✓ $k = $v") }
+
+        val dynamicChecks: List<Pair<String, ClimateCommand>> = listOf(
+            "Compressor A/C" to ClimateCommand.SetCompressor(true),
+            "Zona Dupla (SYNC/DUAL)" to ClimateCommand.SetDualZone(true),
+            "Temp. Passageiro" to ClimateCommand.SetPassengerTemp(22),
+            "Circulação Interna/Externa" to ClimateCommand.SetCycleMode(AcCycleMode.INTERNAL),
+            "Desembaçador Traseiro" to ClimateCommand.SetRearDefrost(true),
+            "Purificador PM2.5" to ClimateCommand.SetAirPurifier(true),
+            "Ventilação Passageiro" to ClimateCommand.SetSeatVent(SeatPosition.PASSENGER, 1),
+            "Aquecimento Passageiro" to ClimateCommand.SetSeatHeat(SeatPosition.PASSENGER, 1)
+        )
+        sb.appendLine()
+        sb.appendLine("== Descobertos por Reflexão (BYDAutoFeatureIds: ${reflectedFids.size}) ==")
+        dynamicChecks.forEach { (label, cmd) ->
+            val w = resolveClimateCommand(cmd).lastOrNull()
+            if (w != null) {
+                sb.appendLine("  ✓ $label → ${w.fieldName} (${w.featureId})")
+            } else {
+                sb.appendLine("  ○ $label → não encontrado nesta ROM (use override em Config)")
+            }
+        }
+        return sb.toString().trim()
     }
 
     suspend fun getInt(deviceType: Int, featureId: Int): Int? {
@@ -730,7 +1099,10 @@ class BydAutoserviceBridge(
             VehicleAction.EV_MODE,
             VehicleAction.HEV_MODE,
             VehicleAction.REGEN_HIGH,
+            VehicleAction.STEERING_COMFORT,
             VehicleAction.STEERING_SPORT,
+            VehicleAction.BRAKE_COMFORT,
+            VehicleAction.BRAKE_SPORT,
             VehicleAction.SOC_TARGET_50,
             VehicleAction.WINDOWS_VENT,
             VehicleAction.SUNROOF_OPEN,
@@ -742,7 +1114,11 @@ class BydAutoserviceBridge(
             VehicleAction.SEAT_HEAT_DRIVER,
             VehicleAction.LIGHTS_FLASH_HORN,
             VehicleAction.SPEED_LIMIT_OFF,
-            VehicleAction.LKA_OFF
+            VehicleAction.LKA_OFF,
+            VehicleAction.LANE_ASSIST_WARNING,
+            VehicleAction.LANE_ASSIST_KEEP,
+            VehicleAction.LANE_ASSIST_NORMAL,
+            VehicleAction.LANE_ASSIST_SPORT
         )
         val ready = mutableListOf<String>()
         val missing = mutableListOf<String>()
@@ -767,6 +1143,9 @@ class BydAutoserviceBridge(
             }
         }.trim()
     }
+
+    /** Fast single-IPC gear query ("P", "R", "N", "D") for low-overhead D/P transition polling. */
+    suspend fun readGearQuick(): String? = decodeGear(getInt(DEV_GEARBOX, FID_GEAR_AUTO_MODE))
 
     /**
      * Reads complete live DM-i telemetry directly from the car's `autoservice` binder.
@@ -816,10 +1195,60 @@ class BydAutoserviceBridge(
         val powerKw = getInt(DEV_ENGINE, FID_ENGINE_POWER_KW)?.takeIf { it in -200..350 }?.toFloat()
         val remainKwh = getDouble(DEV_POWER, FID_CANFD_REMAIN_KWH)?.takeIf { it in 0.0..200.0 }?.toFloat()
 
-        // Outside Temp & A/C
+        // Outside Temp & Granular A/C
         val outTemp = getInt(acDev, FID_AC_TEMP_OUT)?.takeIf { it in -40..70 }
         val acPower = getInt(acDev, FID_AC_POWER_STATE)?.let { it == 1 }
         val acTarget = getInt(acDev, FID_AC_TEMP_MAIN)?.takeIf { it in 15..34 }
+        val acAutoMode = fid(listOf("AC_CTRL_MODE"), "AC_", listOf("CTRL", "MODE"), mustBeSet = false)
+            ?.second?.let { getInt(acDev, it) }?.let { it == 0 }
+        val acCompressor = fid(listOf("AC_COMPRESSOR_MODE", "AC_COMPRESSOR_STATE"), "AC_", listOf("COMPRESSOR"), mustBeSet = false)
+            ?.second?.let { getInt(acDev, it) }?.let { it == 1 }
+        val acMaxCool = fid(listOf("AC_MAX_COOLING_STATE"), "AC_", listOf("MAX", "COOL"), mustBeSet = false)
+            ?.second?.let { getInt(acDev, it) }?.let { it == 1 }
+        val acDualZone = fid(listOf("AC_SEPARATE_STATE", "AC_SEPARATE_MODE", "AC_DUAL_ZONE"), "AC_", listOf("SEPARATE"), mustBeSet = false)
+            ?.second?.let { getInt(acDev, it) }?.let { it == 1 }
+        val acPassTemp = fid(listOf("AC_TEMP_DEPUTY", "AC_DEPUTY_TEMP", "AC_PASSENGER_TEMP"), "AC_", listOf("TEMP", "DEPUTY"), mustBeSet = false)
+            ?.second?.let { getInt(acDev, it)?.takeIf { t -> t in 15..34 } }
+        val acFanLevel = fid(listOf("AC_WIND_LEVEL", "AC_FAN_LEVEL"), "AC_", listOf("WIND", "LEVEL"), mustBeSet = false)
+            ?.second?.let { getInt(acDev, it)?.takeIf { l -> l in 0..7 } }
+        val acCycleMode = AcCycleMode.fromSdk(
+            fid(listOf("AC_CYCLE_MODE", "AC_CIRCULATION_MODE"), "AC_", listOf("CYCLE"), mustBeSet = false)
+                ?.second?.let { getInt(acDev, it) }
+        )
+        val acFrontDefrost = fid(listOf("AC_DEFROST_FRONT_STATE"), "AC_", listOf("DEFROST", "FRONT"), mustBeSet = false)
+            ?.second?.let { getInt(acDev, it) }?.let { it == 1 }
+        val acRearDefrost = fid(listOf("AC_DEFROST_REAR_STATE"), "AC_", listOf("DEFROST", "REAR"), mustBeSet = false)
+            ?.second?.let { getInt(acDev, it) }?.let { it == 1 }
+        val acPurifier = fid(listOf("AC_AIR_PURIFY_STATE", "AC_PURIFIER_STATE"), "AC_", listOf("PURIF"), mustBeSet = false)
+            ?.second?.let { getInt(acDev, it) }?.let { it == 1 }
+
+        // Seats (0=off, 1=lvl1, 2=lvl2 via SDK 1..3) — Front seats only on Song Plus 2024 Brasil
+        val seatDriverVent = sdkToSeatLevel(
+            fid(listOf("SET_DRIVER_SEAT_VENTILATING_STATE"), "SET_", listOf("DRIVER", "SEAT", "VENT"), mustBeSet = false)
+                ?.second?.let { getInt(settingDev, it) }
+        )
+        val seatDriverHeat = sdkToSeatLevel(
+            fid(listOf("SET_DRIVER_SEAT_HEATING_STATE"), "SET_", listOf("DRIVER", "SEAT", "HEAT"), mustBeSet = false)
+                ?.second?.let { getInt(settingDev, it) }
+        )
+        val seatPassVent = sdkToSeatLevel(
+            fid(
+                listOf("SET_PASSENGER_SEAT_VENTILATING_STATE", "SET_COPILOT_SEAT_VENTILATING_STATE", "SET_DEPUTY_SEAT_VENTILATING_STATE"),
+                "SET_",
+                listOf("SEAT", "VENT"),
+                exclude = listOf("DRIVER", "REAR", "LR", "RR"),
+                mustBeSet = false
+            )?.second?.let { getInt(settingDev, it) }
+        )
+        val seatPassHeat = sdkToSeatLevel(
+            fid(
+                listOf("SET_PASSENGER_SEAT_HEATING_STATE", "SET_COPILOT_SEAT_HEATING_STATE", "SET_DEPUTY_SEAT_HEATING_STATE"),
+                "SET_",
+                listOf("SEAT", "HEAT"),
+                exclude = listOf("DRIVER", "REAR", "LR", "RR"),
+                mustBeSet = false
+            )?.second?.let { getInt(settingDev, it) }
+        )
 
         // 12V Battery Voltage (verified dev 1001, fid 1128267816, tx 7 float!)
         val rawVolt = getDouble(bodyDev, FID_12V_BATTERY_VOLT)
@@ -851,9 +1280,42 @@ class BydAutoserviceBridge(
             }
         }
 
-        // Real Drive Mode, Energy Mode, SOC Target, Body states
+        // Real Drive Mode, Energy Mode, Steering, Brake, Lane Assist, SOC Target, Body states
+        val adasDev = dev("ADAS", DEV_ADAS)
         val liveDriveMode = decodeDriveMode(getInt(energyDev, FID_DRIVE_MODE_READ))
         val liveEvHev = decodeEnergyMode(getInt(energyDev, FID_WORK_MODE_READ))
+        val liveSteering = decodeSteeringFeel(
+            fid(
+                listOf("SET_POWER_ASSIST_STEERING_MODE", "SET_STEERING_ASSIS_MODE", "SET_EPS_MODE"),
+                "SET_",
+                listOf("STEER", "MODE"),
+                mustBeSet = false
+            )?.second?.let { getInt(settingDev, it) }
+        )
+        val liveBrake = decodeBrakeFeel(
+            fid(
+                listOf("SET_BRAKE_ASSIST_MODE", "SET_BRAKE_PEDAL_MODE", "SET_IPB_MODE"),
+                "SET_",
+                listOf("BRAKE", "MODE"),
+                mustBeSet = false
+            )?.second?.let { getInt(settingDev, it) }
+        )
+        val liveLaneMode = decodeLaneAssistMode(
+            fid(
+                listOf("ADAS_LKS_MODE", "ADAS_LKA_MODE", "ADAS_LDW_MODE", "ADAS_LKS_WORK_MODE"),
+                "ADAS_",
+                listOf("LK", "MODE"),
+                mustBeSet = false
+            )?.second?.let { getInt(adasDev, it) }
+        )
+        val liveLaneFeel = decodeLaneAssistFeel(
+            fid(
+                listOf("ADAS_LKS_SENSITIVITY", "ADAS_LDW_SENSITIVITY", "ADAS_LKA_SENSITIVITY", "ADAS_LKS_STYLE"),
+                "ADAS_",
+                listOf("LK", "SENS"),
+                mustBeSet = false
+            )?.second?.let { getInt(adasDev, it) }
+        )
         val liveSocTarget = getInt(settingDev, FID_SOC_TARGET_READ)?.takeIf { it in 0..80 }
         val sunroofPct = getInt(bodyDev, FID_SUNROOF_READ)?.takeIf { it in 0..100 }
         val sunshadePct = getInt(bodyDev, FID_SUNSHADE_READ)?.takeIf { it in 0..100 }
@@ -899,6 +1361,17 @@ class BydAutoserviceBridge(
         val ecoState = adb.shell("settings get global key_eco_sport_state", prefs.adbHost, prefs.adbPort)
             .output.trim().toIntOrNull()
 
+        val odoFid = fid(
+            listOf("STATISTIC_TOTAL_MILEAGE", "INSTRUMENT_TOTAL_MILEAGE", "STATISTIC_ODOMETER"),
+            "",
+            listOf("TOTAL", "MILEAGE"),
+            mustBeSet = false
+        )?.second
+        val odometerKm = odoFid?.let {
+            val devId = if (reflectedFids.entries.any { e -> e.value == it && e.key.contains("INSTRUMENT", true) }) instDev else statDev
+            getNumberSmart(devId, it)?.takeIf { v -> v in 0.0..2_000_000.0 }?.toFloat()
+        }
+
         return LiveTelemetryReading(
             socPercent = socRaw?.toInt(),
             socExactPercent = socRaw?.toFloat(),
@@ -913,7 +1386,21 @@ class BydAutoserviceBridge(
             battery12vVolts = volts12v,
             outsideTempC = outTemp,
             acOn = acPower,
+            acAutoMode = acAutoMode,
+            acCompressorOn = acCompressor,
+            acMaxCool = acMaxCool,
+            acDualZone = acDualZone,
             acTargetTempC = acTarget,
+            acPassengerTempC = acPassTemp,
+            acFanLevel = acFanLevel,
+            acCycleMode = acCycleMode,
+            acFrontDefrost = acFrontDefrost,
+            acRearDefrost = acRearDefrost,
+            acAirPurifier = acPurifier,
+            seatDriverVentLevel = seatDriverVent,
+            seatDriverHeatLevel = seatDriverHeat,
+            seatPassVentLevel = seatPassVent,
+            seatPassHeatLevel = seatPassHeat,
             tpmsPsi = tpmsPsi,
             tpmsBar = tpmsBar,
             instantFuelLPer100Km = instFuel,
@@ -921,6 +1408,10 @@ class BydAutoserviceBridge(
             instantElecKwhPer100Km = instElec,
             driveMode = liveDriveMode,
             evHevMode = liveEvHev,
+            steeringFeel = liveSteering,
+            brakeFeel = liveBrake,
+            laneAssistMode = liveLaneMode,
+            laneAssistFeel = liveLaneFeel,
             socTargetPercent = liveSocTarget,
             sunroofPercent = sunroofPct,
             sunshadePercent = sunshadePct,
@@ -928,6 +1419,7 @@ class BydAutoserviceBridge(
             doorsLocked = doorsLocked,
             windowLevels = winLevels,
             ecoSportSetting = ecoState,
+            odometerKm = odometerKm,
             protocol = proto
         )
     }

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="exports" path="exports/" />
+    <files-path name="backups" path="backups/" />
+    <files-path name="routes" path="routes/" />
+    <files-path name="dashcam_clips" path="dashcam_clips/" />
+    <cache-path name="ota_updates" path="ota_updates/" />
+</paths>

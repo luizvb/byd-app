@@ -38,7 +38,7 @@ enum class WidgetType(
     ),
     ALERTS(
         defaultTitle = "Alertas & ADAS",
-        description = "Fadiga, distração, limite de velocidade e presença infantil",
+        description = "Alerta de limite de velocidade (SLW / TSR)",
         defaultSpan = 2,
         defaultAccentHex = "#F43F5E"
     ),
@@ -78,9 +78,9 @@ enum class WidgetType(
         defaultSpan = 1,
         defaultAccentHex = "#38BDF8"
     ),
-    CLUSTER_CARPLAY(
-        defaultTitle = "Cluster & CarPlay / AA",
-        description = "Detecta display do painel e DiPlay/DiAuto/CarLink",
+    CARPLAY_PROJECTION(
+        defaultTitle = "CarPlay / Android Auto",
+        description = "Detecta e abre DiPlay, DiAuto ou CarLink na central",
         defaultSpan = 1,
         defaultAccentHex = "#818CF8"
     ),
@@ -158,7 +158,8 @@ class WidgetRepository(context: Context) {
             for (i in 0 until arr.length()) {
                 val obj = arr.getJSONObject(i)
                 val typeName = obj.optString("type")
-                val type = runCatching { WidgetType.valueOf(typeName) }.getOrNull() ?: continue
+                val mappedName = if (typeName == "CLUSTER_CARPLAY") "CARPLAY_PROJECTION" else typeName
+                val type = runCatching { WidgetType.valueOf(mappedName) }.getOrNull() ?: continue
                 list.add(
                     WidgetInstance(
                         id = obj.optString("id", UUID.randomUUID().toString()),
@@ -191,7 +192,7 @@ class WidgetRepository(context: Context) {
             WidgetInstance(type = WidgetType.DRIVE_MODES, colSpan = 1),
             WidgetInstance(type = WidgetType.LANE_KEEP, colSpan = 1),
             WidgetInstance(type = WidgetType.TELEMETRY_TRIPS, colSpan = 2),
-            WidgetInstance(type = WidgetType.CLUSTER_CARPLAY, colSpan = 1),
+            WidgetInstance(type = WidgetType.CARPLAY_PROJECTION, colSpan = 1),
             WidgetInstance(type = WidgetType.VOICE_MAINTENANCE, colSpan = 1)
         )
         LayoutContext.CHARGING -> mutableListOf(

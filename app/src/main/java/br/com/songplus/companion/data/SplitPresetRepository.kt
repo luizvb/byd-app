@@ -11,7 +11,10 @@ data class SplitPreset(
     val app1Pkg: String,
     val app2Pkg: String = "",
     val ratioPercent: Int = 70,
-    val isSingleFullscreen: Boolean = false
+    val isSingleFullscreen: Boolean = false,
+    val orientation: String = "HORIZONTAL",
+    val app1Bounds: String = "",
+    val app2Bounds: String = ""
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -20,6 +23,9 @@ data class SplitPreset(
         put("app2Pkg", app2Pkg)
         put("ratioPercent", ratioPercent)
         put("isSingleFullscreen", isSingleFullscreen)
+        put("orientation", orientation)
+        put("app1Bounds", app1Bounds)
+        put("app2Bounds", app2Bounds)
     }
 
     companion object {
@@ -28,8 +34,13 @@ data class SplitPreset(
             name = obj.optString("name", "Split"),
             app1Pkg = obj.optString("app1Pkg", "com.waze"),
             app2Pkg = obj.optString("app2Pkg", "com.google.android.youtube"),
-            ratioPercent = obj.optInt("ratioPercent", 70).coerceIn(30, 100),
-            isSingleFullscreen = obj.optBoolean("isSingleFullscreen", false)
+            ratioPercent = obj.optInt("ratioPercent", 70).coerceIn(15, 100),
+            isSingleFullscreen = obj.optBoolean("isSingleFullscreen", false),
+            orientation = obj.optString("orientation", "HORIZONTAL").let {
+                if (it.equals("VERTICAL", ignoreCase = true)) "VERTICAL" else "HORIZONTAL"
+            },
+            app1Bounds = obj.optString("app1Bounds", ""),
+            app2Bounds = obj.optString("app2Bounds", "")
         )
     }
 }

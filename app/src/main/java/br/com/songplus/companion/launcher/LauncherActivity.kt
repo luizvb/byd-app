@@ -23,6 +23,7 @@ import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.RecyclerView
 import br.com.songplus.companion.BuildConfig
 import br.com.songplus.companion.R
+import br.com.songplus.companion.automation.ClimateCommand
 import br.com.songplus.companion.automation.VehicleAction
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.DockActionType
@@ -44,7 +45,10 @@ import br.com.songplus.companion.extras.VoiceCommandResult
 import br.com.songplus.companion.extras.VoiceCommandRouter
 import br.com.songplus.companion.service.CompanionService
 import br.com.songplus.companion.split.FreeformSplitManager
+import br.com.songplus.companion.ui.ClimateAndSeatsDialog
 import br.com.songplus.companion.ui.MainActivity
+import br.com.songplus.companion.ui.RouteMapActivity
+import br.com.songplus.companion.ui.TripDialogs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -77,23 +81,38 @@ class LauncherActivity : AppCompatActivity() {
 
     private var companionService: CompanionService? = null
     private var bound = false
+    private var isResumed = false
+    private var serviceForegroundNotified = false
     private var telemetryPollJob: Job? = null
+    private var stateObserverJob: Job? = null
+    private var tripStartObserverJob: Job? = null
+    private var tripSummaryObserverJob: Job? = null
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val binder = service as? CompanionService.LocalBinder ?: return
-            companionService = binder.getService()
+            val svc = binder.getService()
+            companionService = svc
             bound = true
+            if (isResumed && !serviceForegroundNotified) {
+                svc.onActivityForeground()
+                serviceForegroundNotified = true
+            }
             observeState()
             refreshProfilePill()
             adapter.notifyDataSetChanged()
-            startLiveTelemetryPolling()
+            startClockRefresh()
+            maybeShowPendingTripSummary()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            stateObserverJob?.cancel()
+            tripStartObserverJob?.cancel()
+            tripSummaryObserverJob?.cancel()
+            telemetryPollJob?.cancel()
+            serviceForegroundNotified = false
             companionService = null
             bound = false
-            telemetryPollJob?.cancel()
         }
     }
 
@@ -129,8 +148,23 @@ class LauncherActivity : AppCompatActivity() {
         updateGreetingAndDate()
     }
 
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent?.getBooleanExtra(CompanionService.EXTRA_OPEN_TRIP_SUMMARY, false) == true) {
+            maybeShowPendingTripSummary()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        isResumed = true
+        companionService?.let { svc ->
+            if (!serviceForegroundNotified) {
+                svc.onActivityForeground()
+                serviceForegroundNotified = true
+            }
+        }
         activeStateStore().update {
             it.copy(
                 driveMode = prefs.driveMode,
@@ -138,6 +172,8 @@ class LauncherActivity : AppCompatActivity() {
                 evHevMode = prefs.evHevMode,
                 steeringFeel = prefs.steeringFeel,
                 brakeFeel = prefs.brakeFeel,
+                laneAssistMode = prefs.laneAssistMode,
+                laneAssistFeel = prefs.laneAssistFeel,
                 socTargetPercent = prefs.socTargetPercent,
                 sentryArmed = prefs.sentryEnabled,
                 dashcamRecording = prefs.dashcamEnabled
@@ -150,16 +186,31 @@ class LauncherActivity : AppCompatActivity() {
         if (::adapter.isInitialized) {
             adapter.notifyDataSetChanged()
         }
-        if (bound) startLiveTelemetryPolling()
+        if (bound) {
+            startClockRefresh()
+            maybeShowPendingTripSummary()
+        }
     }
 
     override fun onPause() {
+        isResumed = false
+        if (serviceForegroundNotified) {
+            companionService?.onActivityBackground()
+            serviceForegroundNotified = false
+        }
         telemetryPollJob?.cancel()
         super.onPause()
     }
 
     override fun onDestroy() {
         telemetryPollJob?.cancel()
+        stateObserverJob?.cancel()
+        tripStartObserverJob?.cancel()
+        tripSummaryObserverJob?.cancel()
+        if (serviceForegroundNotified) {
+            companionService?.onActivityBackground()
+            serviceForegroundNotified = false
+        }
         if (bound) {
             unbindService(connection)
             bound = false
@@ -167,13 +218,12 @@ class LauncherActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun startLiveTelemetryPolling() {
+    private fun startClockRefresh() {
         telemetryPollJob?.cancel()
         telemetryPollJob = lifecycleScope.launch {
             while (isActive) {
-                companionService?.vehicleController?.refreshLiveTelemetry()
                 updateGreetingAndDate()
-                delay(8_000L)
+                delay(30_000L)
             }
         }
     }
@@ -181,13 +231,54 @@ class LauncherActivity : AppCompatActivity() {
     private fun activeStateStore(): VehicleStateStore = companionService?.stateStore ?: localStateStore
 
     private fun observeState() {
-        val store = companionService?.stateStore ?: return
-        lifecycleScope.launch {
-            store.state.collectLatest { snapshot ->
+        val svc = companionService ?: return
+        stateObserverJob?.cancel()
+        tripStartObserverJob?.cancel()
+        tripSummaryObserverJob?.cancel()
+
+        stateObserverJob = lifecycleScope.launch {
+            svc.stateStore.state.collectLatest { snapshot ->
                 renderHeroSnapshot(snapshot)
-                companionService?.overlayManager?.updateTelemetry(snapshot)
+                svc.overlayManager.updateTelemetry(snapshot)
             }
         }
+        tripStartObserverJob = lifecycleScope.launch {
+            svc.tripTracker.tripStartedEvents.collect {
+                if (isResumed) {
+                    toast("Viagem iniciada automaticamente · Modo D")
+                }
+            }
+        }
+        tripSummaryObserverJob = lifecycleScope.launch {
+            svc.tripTracker.pendingSummary.collect { record ->
+                if (record != null && isResumed) {
+                    maybeShowPendingTripSummary()
+                }
+            }
+        }
+    }
+
+    private fun maybeShowPendingTripSummary() {
+        val svc = companionService ?: return
+        if (!isResumed || isFinishing || isDestroyed) return
+        val record = svc.tripTracker.consumePendingSummary() ?: return
+        TripDialogs.showTripSummaryDialog(
+            activity = this,
+            record = record,
+            prefs = prefs,
+            tripRepo = tripRepo,
+            onOpenHistory = { openConsumptionHistory() },
+            onDataChanged = { renderHeroSnapshot(activeStateStore().current) }
+        )
+    }
+
+    private fun openConsumptionHistory() {
+        TripDialogs.showConsumptionHistoryDialog(
+            activity = this,
+            prefs = prefs,
+            tripRepo = tripRepo,
+            onDataChanged = { renderHeroSnapshot(activeStateStore().current) }
+        )
     }
 
     private fun updateGreetingAndDate() {
@@ -280,7 +371,12 @@ class LauncherActivity : AppCompatActivity() {
             binding.tvTpmsValues.text = s.tpmsPsi.joinToString(" · ")
             binding.tvTpmsUnit.text = "PSI · toque para bar"
         }
-        binding.btnQuickSplit.text = "Split ${prefs.splitRatioPercent}/${100 - prefs.splitRatioPercent}"
+        binding.btnQuickSplit.text = when {
+            prefs.splitFreeformManualEnabled -> "Split Livre"
+            prefs.splitOrientation == FreeformSplitManager.ORIENTATION_VERTICAL ->
+                "Split ↕ ${prefs.splitRatioPercent}/${100 - prefs.splitRatioPercent}"
+            else -> "Split ${prefs.splitRatioPercent}/${100 - prefs.splitRatioPercent}"
+        }
 
         // --- CENTER COLUMN: 12V Battery, Body Shortcuts, Ambient Weather/EQ ---
         binding.tvBattery12vVal.text = "${"%.1f".format(ptBr, s.battery12vVolts)} V"
@@ -315,19 +411,14 @@ class LauncherActivity : AppCompatActivity() {
             if (!s.doorsLocked) R.drawable.bg_shortcut_tile_active else R.drawable.bg_luxury_card
         )
 
-        binding.tvTileClimateState.text = if (s.acOn) "${s.acTargetTempC}°C ON" else "A/C OFF"
+        binding.tvTileClimateState.text = s.climateShortLabel()
         binding.tileClimate.setBackgroundResource(
             if (s.acOn) R.drawable.bg_shortcut_tile_active else R.drawable.bg_luxury_card
         )
 
-        val seatTxt = when {
-            s.seatVentLevel > 0 -> "Vent ${s.seatVentLevel}"
-            s.seatHeatLevel > 0 -> "Aq. ${s.seatHeatLevel}"
-            else -> "Bancos"
-        }
-        binding.tvTileSeatsState.text = seatTxt
+        binding.tvTileSeatsState.text = s.seatShortLabel()
         binding.tileSeats.setBackgroundResource(
-            if (s.seatVentLevel > 0 || s.seatHeatLevel > 0) R.drawable.bg_shortcut_tile_active else R.drawable.bg_luxury_card
+            if (s.hasAnySeatActive()) R.drawable.bg_shortcut_tile_active else R.drawable.bg_luxury_card
         )
 
         binding.tvTileLightsState.text = if (s.lightsFlashing) "Piscando" else "Farol"
@@ -353,6 +444,19 @@ class LauncherActivity : AppCompatActivity() {
         styleSeg(binding.btnSegSteerComfort, !s.steeringFeel.equals("Sport", ignoreCase = true))
         styleSeg(binding.btnSegSteerSport, s.steeringFeel.equals("Sport", ignoreCase = true))
 
+        styleSeg(binding.btnSegBrakeNormal, !s.brakeFeel.equals("Sport", ignoreCase = true))
+        styleSeg(binding.btnSegBrakeSport, s.brakeFeel.equals("Sport", ignoreCase = true))
+
+        styleSeg(binding.btnSegLaneOff, s.laneAssistMode.equals("Off", ignoreCase = true))
+        styleSeg(binding.btnSegLaneWarn, s.laneAssistMode.equals("Avisos", ignoreCase = true))
+        styleSeg(
+            binding.btnSegLaneKeep,
+            s.laneAssistMode.equals("Manutencao", ignoreCase = true) ||
+                s.laneAssistMode.equals("Manutenção", ignoreCase = true)
+        )
+        styleSeg(binding.btnSegLaneNormal, !s.laneAssistFeel.equals("Sport", ignoreCase = true))
+        styleSeg(binding.btnSegLaneSport, s.laneAssistFeel.equals("Sport", ignoreCase = true))
+
         styleSeg(binding.btnSegEv, s.evHevMode.equals("EV", ignoreCase = true))
         styleSeg(binding.btnSegHev, !s.evHevMode.equals("EV", ignoreCase = true))
 
@@ -367,7 +471,23 @@ class LauncherActivity : AppCompatActivity() {
         styleSeg(binding.btnSegSoc70, s.socTargetPercent == 70)
 
         val elapsedMin = ((System.currentTimeMillis() - s.tripStartedAtMs) / 60_000L).coerceAtLeast(0L)
-        binding.tvOnRoadTime.text = if (elapsedMin < 1L) "Na estrada agora" else "Na estrada há $elapsedMin min"
+        binding.tvOnRoadTime.text = when {
+            s.tripActive && elapsedMin < 1L -> "● Em viagem · D · ${"%.1f".format(ptBr, s.tripDistanceKm)} km"
+            s.tripActive -> "● Em viagem · $elapsedMin min · ${"%.1f".format(ptBr, s.tripDistanceKm)} km"
+            elapsedMin < 1L -> "Na estrada agora"
+            else -> "Na estrada há $elapsedMin min"
+        }
+
+        if (s.routeRecording) {
+            val slopeTxt = s.routeSlopePercent?.let { " ${if (it >= 0f) "+" else ""}${"%.0f".format(ptBr, it)}%" }.orEmpty()
+            binding.btnOpenRouteMap.text = "● Rota$slopeTxt"
+            binding.btnOpenRouteMap.setBackgroundResource(R.drawable.bg_seg_warm_active)
+            binding.btnOpenRouteMap.setTextColor(Color.parseColor("#0B0F17"))
+        } else {
+            binding.btnOpenRouteMap.text = "Mapa"
+            binding.btnOpenRouteMap.setBackgroundResource(R.drawable.bg_seg_container)
+            binding.btnOpenRouteMap.setTextColor(Color.parseColor("#38BDF8"))
+        }
     }
 
     private fun styleSeg(view: TextView, active: Boolean) {
@@ -382,8 +502,10 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun refreshProfilePill() {
+        val all = profileRepo.loadAll()
         val active = profileRepo.getActive(prefs)
-        binding.btnProfilePill.text = "M${active.seatMemorySlot} ▾"
+        val idx = all.indexOfFirst { it.id == active.id }.coerceAtLeast(0)
+        binding.btnProfilePill.text = "P${idx + 1} ▾"
     }
 
     private fun setBoardVisible(showWidgets: Boolean) {
@@ -402,6 +524,9 @@ class LauncherActivity : AppCompatActivity() {
     private fun setupTopBar() {
         binding.btnGreetingArea.setOnClickListener { showRenameDriverDialog() }
         binding.btnProfilePill.setOnClickListener { showProfileSelectorDialog() }
+        binding.btnOpenRouteMap.setOnClickListener {
+            startActivity(Intent(this, RouteMapActivity::class.java))
+        }
         binding.btnToggleBoard.setOnClickListener { setBoardVisible(!showingWidgetsBoard) }
         binding.btnBackToCockpit.setOnClickListener { setBoardVisible(false) }
 
@@ -484,7 +609,7 @@ class LauncherActivity : AppCompatActivity() {
         binding.btnQuickRevanced.setOnClickListener {
             launchPackage(FreeformSplitManager.resolveBestYouTubePackage(this))
         }
-        binding.btnQuickSplit.setOnClickListener { launchSplitPreset(null) }
+        binding.btnQuickSplit.setOnClickListener { openSplitComposer() }
         binding.btnQuickSplit.setOnLongClickListener {
             showSplitPresetsDialog()
             true
@@ -495,7 +620,7 @@ class LauncherActivity : AppCompatActivity() {
             val svc = companionService
             if (svc != null) {
                 lifecycleScope.launch {
-                    val r = svc.vehicleController.refreshLiveTelemetry()
+                    val r = svc.refreshLiveTelemetryNow()
                     toast("Live: SoC ${r.socPercent ?: "--"}% · EV ${r.evRangeKm ?: "--"}km · Comb ${r.fuelRangeKm ?: "--"}km · ${r.gear ?: "--"}")
                 }
             }
@@ -533,6 +658,15 @@ class LauncherActivity : AppCompatActivity() {
         binding.btnSegSteerComfort.setOnClickListener { runVehicleAction(VehicleAction.STEERING_COMFORT) }
         binding.btnSegSteerSport.setOnClickListener { runVehicleAction(VehicleAction.STEERING_SPORT) }
 
+        binding.btnSegBrakeNormal.setOnClickListener { runVehicleAction(VehicleAction.BRAKE_COMFORT) }
+        binding.btnSegBrakeSport.setOnClickListener { runVehicleAction(VehicleAction.BRAKE_SPORT) }
+
+        binding.btnSegLaneOff.setOnClickListener { runVehicleAction(VehicleAction.LKA_OFF) }
+        binding.btnSegLaneWarn.setOnClickListener { runVehicleAction(VehicleAction.LANE_ASSIST_WARNING) }
+        binding.btnSegLaneKeep.setOnClickListener { runVehicleAction(VehicleAction.LANE_ASSIST_KEEP) }
+        binding.btnSegLaneNormal.setOnClickListener { runVehicleAction(VehicleAction.LANE_ASSIST_NORMAL) }
+        binding.btnSegLaneSport.setOnClickListener { runVehicleAction(VehicleAction.LANE_ASSIST_SPORT) }
+
         binding.btnSegEv.setOnClickListener { runVehicleAction(VehicleAction.EV_MODE) }
         binding.btnSegHev.setOnClickListener { runVehicleAction(VehicleAction.HEV_MODE) }
 
@@ -547,15 +681,43 @@ class LauncherActivity : AppCompatActivity() {
         binding.btnSegSoc70.setOnClickListener { runVehicleAction(VehicleAction.SOC_TARGET_70) }
 
         binding.btnTripTimerCard.setOnClickListener {
-            activeStateStore().update {
-                it.copy(
-                    tripDistanceKm = 0f,
-                    tripFuelLiters = 0f,
-                    tripElectricKwh = 0f,
-                    tripStartedAtMs = System.currentTimeMillis()
-                )
+            val svc = companionService
+            val hasActive = svc?.tripTracker?.activeTrip?.value != null
+            val options = if (hasActive) {
+                arrayOf("Ver Histórico & Exportar (CSV/JSON)", "Encerrar viagem atual e ver resumo", "Zerar contador de viagem")
+            } else {
+                arrayOf("Ver Histórico & Exportar (CSV/JSON)", "Exportar CSV agora", "Zerar contador de viagem")
             }
-            toast("Contador de viagem atual zerado!")
+            AlertDialog.Builder(this)
+                .setTitle("Viagens & Histórico de Consumo")
+                .setItems(options) { _, which ->
+                    when (which) {
+                        0 -> openConsumptionHistory()
+                        1 -> if (hasActive) {
+                            svc?.tripTracker?.endActiveTripManually()
+                            maybeShowPendingTripSummary()
+                        } else {
+                            TripDialogs.exportConsumptionFile(this, tripRepo, br.com.songplus.companion.ui.ConsumptionExportFormat.CSV).fold(
+                                onSuccess = { toast("CSV exportado: ${it.displayLocation}") },
+                                onFailure = { toast("Erro ao exportar: ${it.message}") }
+                            )
+                        }
+                        2 -> {
+                            svc?.tripTracker?.resetActiveTrip() ?: activeStateStore().update {
+                                it.copy(
+                                    tripActive = false,
+                                    tripDistanceKm = 0f,
+                                    tripFuelLiters = 0f,
+                                    tripElectricKwh = 0f,
+                                    tripStartedAtMs = System.currentTimeMillis()
+                                )
+                            }
+                            toast("Contador de viagem atual zerado!")
+                        }
+                    }
+                }
+                .setNegativeButton("Fechar", null)
+                .show()
         }
     }
 
@@ -597,6 +759,8 @@ class LauncherActivity : AppCompatActivity() {
         }
 
         val actions = arrayOf(
+            "Mapa de Rotas, Consumo & Inclinação",
+            "Histórico de Consumo & Exportar (CSV/JSON)",
             "Registrar Abastecimento / Viagem (calcular km/L real)",
             "Calibrar Gasolina (R$/L), kWh (R$) e Tanque (L)",
             "Alternar Unidade (${if (prefs.showKmPerLiter) "mudar para L/100km" else "mudar para km/L"})",
@@ -622,20 +786,22 @@ class LauncherActivity : AppCompatActivity() {
                     .setTitle("Gerenciar Autonomia & km/L")
                     .setItems(actions) { _, which ->
                         when (which) {
-                            0 -> showLogFuelTripDialog()
-                            1 -> showCalibrateEnergyParamsDialog()
-                            2 -> {
+                            0 -> startActivity(Intent(this, RouteMapActivity::class.java))
+                            1 -> openConsumptionHistory()
+                            2 -> showLogFuelTripDialog()
+                            3 -> showCalibrateEnergyParamsDialog()
+                            4 -> {
                                 prefs.showKmPerLiter = !prefs.showKmPerLiter
                                 renderHeroSnapshot(activeStateStore().current)
                                 toast(if (prefs.showKmPerLiter) "Exibindo em km/L" else "Exibindo em L/100km")
                             }
-                            3 -> lifecycleScope.launch {
-                                val r = companionService?.vehicleController?.refreshLiveTelemetry()
+                            5 -> lifecycleScope.launch {
+                                val r = companionService?.refreshLiveTelemetryNow()
                                 toast("Atualizado: EV ${r?.evRangeKm ?: "--"}km · Comb ${r?.fuelRangeKm ?: "--"}km · SoC ${r?.socPercent ?: "--"}%")
                             }
-                            4 -> {
-                                activeStateStore().update {
-                                    it.copy(tripDistanceKm = 0f, tripFuelLiters = 0f, tripElectricKwh = 0f, tripStartedAtMs = System.currentTimeMillis())
+                            6 -> {
+                                companionService?.tripTracker?.resetActiveTrip() ?: activeStateStore().update {
+                                    it.copy(tripActive = false, tripDistanceKm = 0f, tripFuelLiters = 0f, tripElectricKwh = 0f, tripStartedAtMs = System.currentTimeMillis())
                                 }
                                 toast("Viagem atual zerada!")
                             }
@@ -644,6 +810,7 @@ class LauncherActivity : AppCompatActivity() {
                     .setNegativeButton("Fechar", null)
                     .show()
             }
+            .setNeutralButton("Histórico") { _, _ -> openConsumptionHistory() }
             .setNegativeButton("Fechar", null)
             .show()
     }
@@ -824,49 +991,58 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun showClimateDialog() {
-        val labels = arrayOf(
-            "A/C Máximo (Max Cool 17°C)",
-            "Hot Day Start (A/C Max + Fresta)",
-            "Desembaçador Dianteiro",
-            "Desligar A/C"
-        )
-        AlertDialog.Builder(this)
-            .setTitle("Clima & Conforto")
-            .setItems(labels) { _, which ->
-                when (which) {
-                    0 -> runVehicleAction(VehicleAction.AC_MAX_COOL)
-                    1 -> runHotDayStart()
-                    2 -> runVehicleAction(VehicleAction.AC_DEFROST)
-                    3 -> runVehicleAction(VehicleAction.AC_OFF)
-                }
-            }
-            .setNegativeButton("Fechar", null)
-            .show()
+        openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC)
     }
 
     private fun showSeatsDialog() {
-        val labels = arrayOf(
-            "Ventilação Motorista (Ciclo 0-1-2)",
-            "Aquecimento Motorista (Ciclo 0-1-2)",
-            "Memória Banco 1",
-            "Memória Banco 2"
-        )
-        val actions = arrayOf(
-            VehicleAction.SEAT_VENT_DRIVER,
-            VehicleAction.SEAT_HEAT_DRIVER,
-            VehicleAction.SEAT_MEMORY_1,
-            VehicleAction.SEAT_MEMORY_2
-        )
-        AlertDialog.Builder(this)
-            .setTitle("Bancos & Memória")
-            .setItems(labels) { _, which -> runVehicleAction(actions[which]) }
-            .setNegativeButton("Fechar", null)
-            .show()
+        openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.SEATS)
+    }
+
+    private fun openClimateAndSeatsPanel(initialTab: ClimateAndSeatsDialog.Tab) {
+        ClimateAndSeatsDialog(
+            context = this,
+            scope = lifecycleScope,
+            stateStore = activeStateStore(),
+            onClimateCommand = { cmd ->
+                val svc = companionService
+                if (svc == null) {
+                    "Serviço inicializando..."
+                } else {
+                    val report = svc.vehicleController.executeClimateCommand(cmd)
+                    renderHeroSnapshot(svc.stateStore.current)
+                    report.summary
+                }
+            },
+            onHotDayStart = {
+                val svc = companionService
+                if (svc == null) {
+                    "Serviço inicializando..."
+                } else {
+                    val report = svc.vehicleController.runHotDayStart(svc.stateStore.current.outsideTempC)
+                    renderHeroSnapshot(svc.stateStore.current)
+                    report.summary
+                }
+            },
+            onSyncLive = {
+                val svc = companionService
+                if (svc == null) {
+                    "Serviço inicializando..."
+                } else {
+                    val r = svc.vehicleController.refreshLiveTelemetry()
+                    renderHeroSnapshot(svc.stateStore.current)
+                    "Live · A/C ${if (r.acOn == true) "ON" else if (r.acOn == false) "OFF" else "--"} · ${r.acTargetTempC ?: "--"}°C · Vent ${r.acFanLevel ?: "--"} · Mot V${r.seatDriverVentLevel ?: "-"}/A${r.seatDriverHeatLevel ?: "-"}"
+                }
+            },
+            onDumpFids = {
+                companionService?.vehicleController?.autoservice?.dumpClimateAndSeatCatalog()
+                    ?: "Serviço ainda inicializando. Tente novamente em instantes."
+            }
+        ).show(initialTab)
     }
 
     private fun showProfileSelectorDialog() {
         val profiles = profileRepo.loadAll()
-        val labels = profiles.map { "M${it.seatMemorySlot} · ${it.name} (${it.driveMode}, ${if (it.highRegen) "Regen Alto" else "Regen Padrão"})" }.toTypedArray()
+        val labels = profiles.map { "${it.name} (${it.driveMode}, ${if (it.highRegen) "Regen Alto" else "Regen Padrão"})" }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Selecionar Perfil de Motorista")
             .setItems(labels) { _, which ->
@@ -888,14 +1064,70 @@ class LauncherActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun openSplitComposer() {
+        br.com.songplus.companion.ui.SplitDialogs.showSplitComposerDialog(
+            context = this,
+            prefs = prefs,
+            splitPresetRepo = splitPresetRepo
+        ) { pkg1, pkg2, ratio, orientation ->
+            prefs.app1Package = pkg1
+            prefs.app2Package = pkg2
+            prefs.splitRatioPercent = ratio
+            prefs.splitOrientation = orientation
+            renderHeroSnapshot(activeStateStore().current)
+            val svc = companionService ?: return@showSplitComposerDialog
+            lifecycleScope.launch {
+                val res = svc.splitManager.launchCustomSplit(
+                    app1Pkg = pkg1,
+                    app2Pkg = pkg2,
+                    ratioPercent = ratio,
+                    orientation = orientation,
+                    customApp1Bounds = if (prefs.splitFreeformManualEnabled) prefs.splitApp1CustomBounds else null,
+                    customApp2Bounds = if (prefs.splitFreeformManualEnabled) prefs.splitApp2CustomBounds else null
+                )
+                toast(res.message)
+            }
+        }
+    }
+
     private fun showSplitPresetsDialog() {
         val presets = splitPresetRepo.loadAll()
-        val labels = presets.map {
-            if (it.isSingleFullscreen) "${it.name} (Tela Cheia)" else "${it.name} (${it.ratioPercent}/${100 - it.ratioPercent})"
-        }.toTypedArray()
+        val items = mutableListOf<String>()
+        presets.forEach {
+            val desc = when {
+                it.isSingleFullscreen -> "Tela Cheia"
+                it.app1Bounds.isNotBlank() && it.app2Bounds.isNotBlank() -> "Livre"
+                it.orientation == FreeformSplitManager.ORIENTATION_VERTICAL -> "↕ ${it.ratioPercent}/${100 - it.ratioPercent}"
+                else -> "↔ ${it.ratioPercent}/${100 - it.ratioPercent}"
+            }
+            items.add("${it.name} ($desc)")
+        }
+        items.add("➕ Novo split (escolher quaisquer 2 apps)")
+        items.add("📐 Dimensões livres (px)")
+        items.add("✋ Alça de redimensionamento ao vivo: ${if (prefs.splitResizeHandleEnabled) "ON" else "OFF"}")
+
         AlertDialog.Builder(this)
-            .setTitle("Presets de Tela Dividida")
-            .setItems(labels) { _, which -> launchSplitPreset(presets[which]) }
+            .setTitle("Tela Dividida Livre")
+            .setItems(items.toTypedArray()) { _, which ->
+                when {
+                    which < presets.size -> launchSplitPreset(presets[which])
+                    which == presets.size -> openSplitComposer()
+                    which == presets.size + 1 -> {
+                        br.com.songplus.companion.ui.SplitDialogs.showCustomDimensionsDialog(
+                            context = this,
+                            prefs = prefs
+                        ) {
+                            renderHeroSnapshot(activeStateStore().current)
+                            toast("Dimensões salvas! Toque em Split para abrir.")
+                        }
+                    }
+                    else -> {
+                        prefs.splitResizeHandleEnabled = !prefs.splitResizeHandleEnabled
+                        companionService?.syncSplitResizeOverlay()
+                        toast("Alça ao vivo: ${if (prefs.splitResizeHandleEnabled) "ATIVADA" else "DESATIVADA"}")
+                    }
+                }
+            }
             .setNegativeButton("Cancelar", null)
             .show()
     }
@@ -915,7 +1147,8 @@ class LauncherActivity : AppCompatActivity() {
     private fun showOverlaysDialog() {
         val items = arrayOf(
             "Quick Button Flutuante: ${if (prefs.floatingQuickButtonEnabled) "ON" else "OFF"}",
-            "Mini-Janela Telemetria: ${if (prefs.floatingTelemetryEnabled) "ON" else "OFF"}"
+            "Mini-Janela Telemetria: ${if (prefs.floatingTelemetryEnabled) "ON" else "OFF"}",
+            "Alça de Redimensionamento do Split: ${if (prefs.splitResizeHandleEnabled) "ON" else "OFF"}"
         )
         AlertDialog.Builder(this)
             .setTitle("Janelas Flutuantes (Overlays)")
@@ -923,6 +1156,7 @@ class LauncherActivity : AppCompatActivity() {
                 when (which) {
                     0 -> prefs.floatingQuickButtonEnabled = !prefs.floatingQuickButtonEnabled
                     1 -> prefs.floatingTelemetryEnabled = !prefs.floatingTelemetryEnabled
+                    2 -> prefs.splitResizeHandleEnabled = !prefs.splitResizeHandleEnabled
                 }
                 companionService?.syncOverlays()
                 toast("Overlays atualizados (requer permissão 'Sobrepor a outros apps').")
@@ -981,6 +1215,7 @@ class LauncherActivity : AppCompatActivity() {
                 }
 
                 override fun onHotDayStartNow() = runHotDayStart()
+                override fun onOpenClimatePanel() = openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.ALL)
 
                 override fun onToggleSentry(enabled: Boolean) {
                     activeStateStore().update { it.copy(sentryArmed = enabled) }
@@ -998,12 +1233,14 @@ class LauncherActivity : AppCompatActivity() {
                     }
                 }
 
-                override fun onTestCluster() {
+                override fun onDetectCarPlay() {
                     val svc = companionService ?: return
-                    lifecycleScope.launch {
-                        val info = svc.clusterManager.detectClusterViaAdb()
-                        toast(info.summary)
-                    }
+                    val apps = svc.carProjectionHelper.detectApps()
+                    val found = apps.filter { it.installed }.map { it.name }
+                    toast(
+                        if (found.isEmpty()) "Nenhum receptor CarPlay/AA instalado."
+                        else "Instalados: ${found.joinToString(", ")}"
+                    )
                 }
 
                 override fun onStartVoice() = startVoiceCommand()
@@ -1015,18 +1252,7 @@ class LauncherActivity : AppCompatActivity() {
                 }
 
                 override fun onCheckOta() {
-                    lifecycleScope.launch {
-                        val url = "https://api.github.com/repos/${prefs.otaRepoSlug}/releases/latest"
-                        val res = OtaUpdateChecker.checkLatest(url, BuildConfig.VERSION_NAME)
-                        toast(
-                            res.fold(
-                                onSuccess = {
-                                    if (it.hasUpdate) "Nova versão ${it.latestVersion} disponível!" else "Já está na versão mais recente (${it.currentVersion})."
-                                },
-                                onFailure = { "OTA offline: ${it.message}" }
-                            )
-                        )
-                    }
+                    br.com.songplus.companion.ui.OtaUpdateDialog.checkAndShow(this@LauncherActivity, prefs)
                 }
 
                 override fun getSnapshot(): VehicleSnapshot = activeStateStore().current
@@ -1097,7 +1323,7 @@ class LauncherActivity : AppCompatActivity() {
     private fun handleDockClick(item: DockItem) {
         when (item.actionType) {
             DockActionType.LAUNCH_APP -> launchPackage(item.target)
-            DockActionType.OPEN_SPLIT_PRESETS -> showSplitPresetsDialog()
+            DockActionType.OPEN_SPLIT_PRESETS -> openSplitComposer()
             DockActionType.APPLY_PROFILE -> showProfileSelectorDialog()
             DockActionType.ALL_APPS -> showAllAppsDialog()
             DockActionType.VOICE -> startVoiceCommand()
@@ -1143,6 +1369,17 @@ class LauncherActivity : AppCompatActivity() {
                     is VoiceCommandResult.Action -> {
                         toast(result.spokenConfirmation)
                         runVehicleAction(result.action)
+                    }
+                    is VoiceCommandResult.Climate -> {
+                        toast(result.spokenConfirmation)
+                        val svc = companionService
+                        if (svc != null) {
+                            lifecycleScope.launch {
+                                val report = svc.vehicleController.executeClimateCommand(result.command)
+                                renderHeroSnapshot(svc.stateStore.current)
+                                toast(report.summary)
+                            }
+                        }
                     }
                     is VoiceCommandResult.Split -> {
                         toast(result.spokenConfirmation)

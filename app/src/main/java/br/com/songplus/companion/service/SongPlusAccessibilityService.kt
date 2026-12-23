@@ -3,25 +3,24 @@ package br.com.songplus.companion.service
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.launcher.LauncherActivity
 
 /**
- * BYD DiLink 3.0 safe Home-button launcher interceptor.
- *
- * BYD's PackageInstaller rejects APKs that declare `android.intent.category.HOME`
- * ("Fail in installation of desktop apps"). Instead, just like Yoldas and GPack on DiLink 3.0,
- * this AccessibilityService detects when pressing the physical/dock Home button brings the
- * stock BYD launcher (`com.byd.wallpaperhome`) to the foreground and immediately opens
- * [LauncherActivity], while honoring a temporary pause window when the user explicitly
- * taps "BYD Original" to visit the factory desktop.
+ * BYD DiLink 3.0 Home-button safety net AND host for the replacement Android bottom navigation bar
+ * (`TYPE_ACCESSIBILITY_OVERLAY` renders reliably above the system navigation bar on Android 10
+ * and executes Back / Home / Recents / Notifications with zero ADB round-trip latency).
  */
 class SongPlusAccessibilityService : AccessibilityService() {
 
     private lateinit var prefs: AppPrefs
     private var lastRedirectMs: Long = 0L
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     companion object {
         const val SERVICE_COMPONENT =
@@ -33,6 +32,26 @@ class SongPlusAccessibilityService : AccessibilityService() {
             "com.byd.home",
             "com.android.launcher3"
         )
+
+        @Volatile
+        var activeInstance: SongPlusAccessibilityService? = null
+
+        @Volatile
+        var currentForegroundPackage: String = ""
+
+        @Volatile
+        var onConnectionChanged: ((Boolean) -> Unit)? = null
+
+        @Volatile
+        var onForegroundPackageChanged: ((String) -> Unit)? = null
+
+        fun isServiceRunning(): Boolean = activeInstance != null
+
+        fun performSystemGlobalAction(action: Int): Boolean =
+            activeInstance?.performGlobalAction(action) ?: false
+
+        fun getOverlayWindowManager(): WindowManager? =
+            activeInstance?.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
 
         fun isEnabledInSettings(context: Context): Boolean {
             val enabled = runCatching {
@@ -69,14 +88,37 @@ class SongPlusAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         prefs = AppPrefs(this)
+        activeInstance = this
+        mainHandler.post { onConnectionChanged?.invoke(true) }
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (activeInstance === this) {
+            activeInstance = null
+            mainHandler.post { onConnectionChanged?.invoke(false) }
+        }
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        if (activeInstance === this) {
+            activeInstance = null
+            mainHandler.post { onConnectionChanged?.invoke(false) }
+        }
+        super.onDestroy()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         if (!::prefs.isInitialized) prefs = AppPrefs(this)
-        if (!prefs.homeButtonInterceptEnabled) return
 
         val pkg = event.packageName?.toString()?.trim().orEmpty()
+        if (pkg.isNotEmpty()) {
+            currentForegroundPackage = pkg
+            mainHandler.post { onForegroundPackageChanged?.invoke(pkg) }
+        }
+
+        if (!prefs.homeButtonInterceptEnabled && !prefs.officialHomeEnabled) return
         if (pkg !in STOCK_HOME_PACKAGES) return
 
         val now = System.currentTimeMillis()

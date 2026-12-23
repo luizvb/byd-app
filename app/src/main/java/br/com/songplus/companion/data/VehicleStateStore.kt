@@ -1,5 +1,6 @@
 package br.com.songplus.companion.data
 
+import br.com.songplus.companion.automation.AcCycleMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,6 +50,7 @@ data class VehicleSnapshot(
     val tripFuelLiters: Float = 0.0f,
     val tripElectricKwh: Float = 0.0f,
     val tripStartedAtMs: Long = System.currentTimeMillis(),
+    val tripActive: Boolean = false,
     val consumptionHistory: List<Float> = listOf(18.5f, 19.2f, 20.4f, 19.8f, 18.9f, 20.1f, 21.0f, 19.2f),
     val chargingPowerKw: Float = 0.0f,
     val chargeEtaMin: Int = 0,
@@ -63,19 +65,38 @@ data class VehicleSnapshot(
     val sunshadeOpen: Boolean = false,
     val trunkOpen: Boolean = false,
     val acOn: Boolean = true,
+    val acAutoMode: Boolean = true,
+    val acCompressorOn: Boolean = true,
+    val acMaxCool: Boolean = false,
+    val acDualZone: Boolean = false,
     val acTargetTempC: Int = 22,
-    val seatVentLevel: Int = 0,
-    val seatHeatLevel: Int = 0,
+    val acPassengerTempC: Int = 22,
+    val acFanLevel: Int = 2, // 0..7
+    val acCycleMode: AcCycleMode = AcCycleMode.INTERNAL,
+    val acFrontDefrost: Boolean = false,
+    val acRearDefrost: Boolean = false,
+    val acAirPurifier: Boolean = false,
+    val seatVentLevel: Int = 0, // Driver 0..2
+    val seatHeatLevel: Int = 0, // Driver 0..2
+    val seatPassVentLevel: Int = 0, // Passenger 0..2
+    val seatPassHeatLevel: Int = 0, // Passenger 0..2
     val lightsFlashing: Boolean = false,
     val driveMode: String = "Eco",
     val highRegen: Boolean = true,
     val evHevMode: String = "HEV",
     val steeringFeel: String = "Comfort",
     val brakeFeel: String = "Comfort",
+    val laneAssistMode: String = "Off", // "Off", "Avisos", "Manutencao"
+    val laneAssistFeel: String = "Normal", // "Normal", "Sport"
     val socTargetPercent: Int = 0, // 0 = Desligado, 30, 50, 70
     val sentryArmed: Boolean = false,
     val dashcamRecording: Boolean = false,
     val telemetryLive: Boolean = false,
+    val routeRecording: Boolean = false,
+    val routePointsCount: Int = 0,
+    val routeDistanceKm: Float = 0f,
+    val routeSlopePercent: Float? = null,
+    val routeAltitudeM: Double? = null,
     val lastActionStatus: String = "Pronto · Song Plus DM-i 2024"
 ) {
     /** Instant fuel economy in km/L (converted from L/100km). */
@@ -148,6 +169,7 @@ data class VehicleSnapshot(
         put("tripDistanceKm", tripDistanceKm.toDouble())
         put("tripFuelLiters", tripFuelLiters.toDouble())
         put("tripElectricKwh", tripElectricKwh.toDouble())
+        put("tripActive", tripActive)
         put("chargingPowerKw", chargingPowerKw.toDouble())
         put("chargeEtaMin", chargeEtaMin)
         put("outsideTempC", outsideTempC)
@@ -158,22 +180,62 @@ data class VehicleSnapshot(
         put("sunshadeOpen", sunshadeOpen)
         put("trunkOpen", trunkOpen)
         put("acOn", acOn)
+        put("acAutoMode", acAutoMode)
+        put("acCompressorOn", acCompressorOn)
+        put("acMaxCool", acMaxCool)
+        put("acDualZone", acDualZone)
         put("acTargetTempC", acTargetTempC)
+        put("acPassengerTempC", acPassengerTempC)
+        put("acFanLevel", acFanLevel)
+        put("acCycleMode", acCycleMode.name)
+        put("acFrontDefrost", acFrontDefrost)
+        put("acRearDefrost", acRearDefrost)
+        put("acAirPurifier", acAirPurifier)
         put("seatVentLevel", seatVentLevel)
         put("seatHeatLevel", seatHeatLevel)
+        put("seatPassVentLevel", seatPassVentLevel)
+        put("seatPassHeatLevel", seatPassHeatLevel)
         put("lightsFlashing", lightsFlashing)
         put("driveMode", driveMode)
         put("highRegen", highRegen)
         put("evHevMode", evHevMode)
         put("steeringFeel", steeringFeel)
         put("brakeFeel", brakeFeel)
+        put("laneAssistMode", laneAssistMode)
+        put("laneAssistFeel", laneAssistFeel)
         put("socTargetPercent", socTargetPercent)
         put("sentryArmed", sentryArmed)
         put("dashcamRecording", dashcamRecording)
         put("telemetryLive", telemetryLive)
+        put("routeRecording", routeRecording)
+        put("routePointsCount", routePointsCount)
+        put("routeDistanceKm", routeDistanceKm.toDouble())
+        routeSlopePercent?.let { put("routeSlopePercent", it.toDouble()) }
+        routeAltitudeM?.let { put("routeAltitudeM", it) }
         put("lastActionStatus", lastActionStatus)
         put("windowLevels", JSONObject(windowLevels))
         put("tpmsPsi", JSONArray(tpmsPsi))
+    }
+
+    fun hasAnySeatActive(): Boolean =
+        seatVentLevel > 0 || seatHeatLevel > 0 ||
+            seatPassVentLevel > 0 || seatPassHeatLevel > 0
+
+    fun seatShortLabel(): String = when {
+        seatVentLevel > 0 && seatPassVentLevel > 0 -> "V$seatVentLevel·V$seatPassVentLevel"
+        seatHeatLevel > 0 && seatPassHeatLevel > 0 -> "A$seatHeatLevel·A$seatPassHeatLevel"
+        seatVentLevel > 0 -> "Vent $seatVentLevel"
+        seatHeatLevel > 0 -> "Aq. $seatHeatLevel"
+        seatPassVentLevel > 0 -> "P:V$seatPassVentLevel"
+        seatPassHeatLevel > 0 -> "P:A$seatPassHeatLevel"
+        else -> "Bancos"
+    }
+
+    fun climateShortLabel(): String = when {
+        !acOn -> "A/C OFF"
+        acMaxCool -> "MAX 17°"
+        acDualZone -> "${acTargetTempC}°|${acPassengerTempC}°"
+        else -> "${acTargetTempC}°C · V$acFanLevel"
     }
 
     fun bodyStatusLine(): String {
