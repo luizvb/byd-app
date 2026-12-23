@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Song Plus Companion</string>
+    <string name="accessibility_service_description">Abre automaticamente o cockpit do Song Plus Companion ao tocar no botão Casa (Home) da central BYD DiLink 3.0, sem substituir o APK de fábrica.</string>
+</resources>

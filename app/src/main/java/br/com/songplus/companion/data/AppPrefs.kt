@@ -1,0 +1,423 @@
+package br.com.songplus.companion.data
+
+import android.content.Context
+import org.json.JSONObject
+
+class AppPrefs(context: Context) {
+
+    private val prefs = context.getSharedPreferences("song_plus_companion_prefs", Context.MODE_PRIVATE)
+
+    // --- ADB ---
+    var adbHost: String
+        get() = prefs.getString("adb_host", "127.0.0.1") ?: "127.0.0.1"
+        set(value) = prefs.edit().putString("adb_host", value.trim()).apply()
+
+    var adbPort: Int
+        get() = prefs.getInt("adb_port", 5555)
+        set(value) = prefs.edit().putInt("adb_port", value).apply()
+
+    // --- Vehicle automation ---
+    var autoApplyOnBoot: Boolean
+        get() = prefs.getBoolean("auto_apply_on_boot", false)
+        set(value) = prefs.edit().putBoolean("auto_apply_on_boot", value).apply()
+
+    var applyOnlyInPark: Boolean
+        get() = prefs.getBoolean("apply_only_in_park", true)
+        set(value) = prefs.edit().putBoolean("apply_only_in_park", value).apply()
+
+    var ecoModeEnabled: Boolean
+        get() = prefs.getBoolean("eco_mode_enabled", true)
+        set(value) = prefs.edit().putBoolean("eco_mode_enabled", value).apply()
+
+    var highRegenEnabled: Boolean
+        get() = prefs.getBoolean("high_regen_enabled", true)
+        set(value) = prefs.edit().putBoolean("high_regen_enabled", value).apply()
+
+    /** "Eco", "Normal", or "Sport" */
+    var driveMode: String
+        get() = prefs.getString("drive_mode", "Eco") ?: "Eco"
+        set(value) = prefs.edit().putString("drive_mode", value).apply()
+
+    /** "Comfort" or "Sport" */
+    var steeringFeel: String
+        get() = prefs.getString("steering_feel", "Comfort") ?: "Comfort"
+        set(value) = prefs.edit().putString("steering_feel", value).apply()
+
+    /** "Comfort" or "Sport" */
+    var brakeFeel: String
+        get() = prefs.getString("brake_feel", "Comfort") ?: "Comfort"
+        set(value) = prefs.edit().putString("brake_feel", value).apply()
+
+    /** "EV" or "HEV" */
+    var evHevMode: String
+        get() = prefs.getString("ev_hev_mode", "EV") ?: "EV"
+        set(value) = prefs.edit().putString("ev_hev_mode", value).apply()
+
+    // --- Profiles & contextual layouts ---
+    var activeProfileId: String
+        get() = prefs.getString("active_profile_id", "driver_1") ?: "driver_1"
+        set(value) = prefs.edit().putString("active_profile_id", value).apply()
+
+    /** "PARKED", "DRIVING", or "CHARGING" */
+    var activeLayoutContext: String
+        get() = prefs.getString("active_layout_context", "PARKED") ?: "PARKED"
+        set(value) = prefs.edit().putString("active_layout_context", value).apply()
+
+    var autoSwitchContext: Boolean
+        get() = prefs.getBoolean("auto_switch_context", true)
+        set(value) = prefs.edit().putBoolean("auto_switch_context", value).apply()
+
+    // --- Home button launcher interception (BYD DiLink safe without category.HOME) ---
+    var homeButtonInterceptEnabled: Boolean
+        get() = prefs.getBoolean("home_button_intercept_enabled", false)
+        set(value) = prefs.edit().putBoolean("home_button_intercept_enabled", value).apply()
+
+    var pauseHomeInterceptUntilMs: Long
+        get() = prefs.getLong("pause_home_intercept_until_ms", 0L)
+        set(value) = prefs.edit().putLong("pause_home_intercept_until_ms", value).apply()
+
+    // --- Launcher widgets: Lane, Sensors & Alerts ---
+    var laneKeepEnabled: Boolean
+        get() = prefs.getBoolean("lane_keep_enabled", false)
+        set(value) = prefs.edit().putBoolean("lane_keep_enabled", value).apply()
+
+    var blindSpotEnabled: Boolean
+        get() = prefs.getBoolean("blind_spot_enabled", true)
+        set(value) = prefs.edit().putBoolean("blind_spot_enabled", value).apply()
+
+    var parkingSensorsEnabled: Boolean
+        get() = prefs.getBoolean("parking_sensors_enabled", true)
+        set(value) = prefs.edit().putBoolean("parking_sensors_enabled", value).apply()
+
+    var speedLimitAlertOff: Boolean
+        get() = prefs.getBoolean("speed_limit_alert_off", false)
+        set(value) = prefs.edit().putBoolean("speed_limit_alert_off", value).apply()
+
+    var fatigueAlertOff: Boolean
+        get() = prefs.getBoolean("fatigue_alert_off", false)
+        set(value) = prefs.edit().putBoolean("fatigue_alert_off", value).apply()
+
+    var childPresenceAlertOff: Boolean
+        get() = prefs.getBoolean("child_presence_alert_off", false)
+        set(value) = prefs.edit().putBoolean("child_presence_alert_off", value).apply()
+
+    // --- Comfort, climate & Wi-Fi ---
+    var keepWifiOn: Boolean
+        get() = prefs.getBoolean("keep_wifi_on", true)
+        set(value) = prefs.edit().putBoolean("keep_wifi_on", value).apply()
+
+    var hotDayStartEnabled: Boolean
+        get() = prefs.getBoolean("hot_day_start_enabled", false)
+        set(value) = prefs.edit().putBoolean("hot_day_start_enabled", value).apply()
+
+    var hotDayTempThresholdC: Int
+        get() = prefs.getInt("hot_day_temp_threshold_c", 28).coerceIn(18, 42)
+        set(value) = prefs.edit().putInt("hot_day_temp_threshold_c", value.coerceIn(18, 42)).apply()
+
+    var seatAutoTempEnabled: Boolean
+        get() = prefs.getBoolean("seat_auto_temp_enabled", false)
+        set(value) = prefs.edit().putBoolean("seat_auto_temp_enabled", value).apply()
+
+    /** "Off", "Always", or "WhenCool" */
+    var sunshadeAutoMode: String
+        get() = prefs.getString("sunshade_auto_mode", "Off") ?: "Off"
+        set(value) = prefs.edit().putString("sunshade_auto_mode", value).apply()
+
+    // --- Floating overlays ---
+    var floatingQuickButtonEnabled: Boolean
+        get() = prefs.getBoolean("floating_quick_button_enabled", false)
+        set(value) = prefs.edit().putBoolean("floating_quick_button_enabled", value).apply()
+
+    var floatingTelemetryEnabled: Boolean
+        get() = prefs.getBoolean("floating_telemetry_enabled", false)
+        set(value) = prefs.edit().putBoolean("floating_telemetry_enabled", value).apply()
+
+    // --- Trips, charging cost & battery SOH (Song Plus DM-i 2024 = 18.3 kWh Blade) ---
+    var batteryNominalKwh: Float
+        get() = prefs.getFloat("battery_nominal_kwh", 18.3f).coerceIn(5f, 150f)
+        set(value) = prefs.edit().putFloat("battery_nominal_kwh", value.coerceIn(5f, 150f)).apply()
+
+    var fuelTankCapacityLiters: Float
+        get() = prefs.getFloat("fuel_tank_capacity_liters", 60.0f).coerceIn(20f, 120f)
+        set(value) = prefs.edit().putFloat("fuel_tank_capacity_liters", value.coerceIn(20f, 120f)).apply()
+
+    var driverDisplayName: String
+        get() = prefs.getString("driver_display_name", "Motorista") ?: "Motorista"
+        set(value) = prefs.edit().putString("driver_display_name", value.trim().ifBlank { "Motorista" }).apply()
+
+    var socTargetPercent: Int
+        get() = prefs.getInt("soc_target_percent", 0)
+        set(value) = prefs.edit().putInt("soc_target_percent", value).apply()
+
+    var showKmPerLiter: Boolean
+        get() = prefs.getBoolean("show_km_per_liter", true)
+        set(value) = prefs.edit().putBoolean("show_km_per_liter", value).apply()
+
+    var showTpmsBar: Boolean
+        get() = prefs.getBoolean("show_tpms_bar", true)
+        set(value) = prefs.edit().putBoolean("show_tpms_bar", value).apply()
+
+    var acTariffBrl: Float
+        get() = prefs.getFloat("ac_tariff_brl", 0.85f).coerceIn(0f, 10f)
+        set(value) = prefs.edit().putFloat("ac_tariff_brl", value.coerceIn(0f, 10f)).apply()
+
+    var dcTariffBrl: Float
+        get() = prefs.getFloat("dc_tariff_brl", 2.20f).coerceIn(0f, 10f)
+        set(value) = prefs.edit().putFloat("dc_tariff_brl", value.coerceIn(0f, 10f)).apply()
+
+    var gasPriceBrl: Float
+        get() = prefs.getFloat("gas_price_brl", 6.10f).coerceIn(0f, 20f)
+        set(value) = prefs.edit().putFloat("gas_price_brl", value.coerceIn(0f, 20f)).apply()
+
+    var gasBaselineKmPerL: Float
+        get() = prefs.getFloat("gas_baseline_km_per_l", 11.5f).coerceIn(3f, 35f)
+        set(value) = prefs.edit().putFloat("gas_baseline_km_per_l", value.coerceIn(3f, 35f)).apply()
+
+    // --- Dashcam & Sentry Mode ---
+    var dashcamEnabled: Boolean
+        get() = prefs.getBoolean("dashcam_enabled", false)
+        set(value) = prefs.edit().putBoolean("dashcam_enabled", value).apply()
+
+    var sentryEnabled: Boolean
+        get() = prefs.getBoolean("sentry_enabled", false)
+        set(value) = prefs.edit().putBoolean("sentry_enabled", value).apply()
+
+    var dashcamSegmentMinutes: Int
+        get() = prefs.getInt("dashcam_segment_minutes", 3).coerceIn(1, 15)
+        set(value) = prefs.edit().putInt("dashcam_segment_minutes", value.coerceIn(1, 15)).apply()
+
+    var dashcamMaxStorageMb: Int
+        get() = prefs.getInt("dashcam_max_storage_mb", 2048).coerceIn(128, 32768)
+        set(value) = prefs.edit().putInt("dashcam_max_storage_mb", value.coerceIn(128, 32768)).apply()
+
+    var sentryMinBatteryPercent: Int
+        get() = prefs.getInt("sentry_min_battery_percent", 20).coerceIn(5, 50)
+        set(value) = prefs.edit().putInt("sentry_min_battery_percent", value.coerceIn(5, 50)).apply()
+
+    var sentryMotionThresholdPercent: Float
+        get() = prefs.getFloat("sentry_motion_threshold_percent", 3.5f).coerceIn(0.5f, 50f)
+        set(value) = prefs.edit().putFloat("sentry_motion_threshold_percent", value.coerceIn(0.5f, 50f)).apply()
+
+    // --- Connected car: Web Dashboard, Telegram, MQTT/HA, Proximity, LAN Backup, OTA ---
+    var webServerEnabled: Boolean
+        get() = prefs.getBoolean("web_server_enabled", false)
+        set(value) = prefs.edit().putBoolean("web_server_enabled", value).apply()
+
+    var webServerPort: Int
+        get() = prefs.getInt("web_server_port", 8787).coerceIn(1024, 65535)
+        set(value) = prefs.edit().putInt("web_server_port", value.coerceIn(1024, 65535)).apply()
+
+    var webTunnelUrl: String
+        get() = prefs.getString("web_tunnel_url", "") ?: ""
+        set(value) = prefs.edit().putString("web_tunnel_url", value.trim()).apply()
+
+    var telegramBotToken: String
+        get() = prefs.getString("telegram_bot_token", "") ?: ""
+        set(value) = prefs.edit().putString("telegram_bot_token", value.trim()).apply()
+
+    var telegramChatId: String
+        get() = prefs.getString("telegram_chat_id", "") ?: ""
+        set(value) = prefs.edit().putString("telegram_chat_id", value.trim()).apply()
+
+    var telegramAlertsEnabled: Boolean
+        get() = prefs.getBoolean("telegram_alerts_enabled", false)
+        set(value) = prefs.edit().putBoolean("telegram_alerts_enabled", value).apply()
+
+    var mqttEnabled: Boolean
+        get() = prefs.getBoolean("mqtt_enabled", false)
+        set(value) = prefs.edit().putBoolean("mqtt_enabled", value).apply()
+
+    var mqttHost: String
+        get() = prefs.getString("mqtt_host", "") ?: ""
+        set(value) = prefs.edit().putString("mqtt_host", value.trim()).apply()
+
+    var mqttPort: Int
+        get() = prefs.getInt("mqtt_port", 1883).coerceIn(1, 65535)
+        set(value) = prefs.edit().putInt("mqtt_port", value.coerceIn(1, 65535)).apply()
+
+    var mqttUser: String
+        get() = prefs.getString("mqtt_user", "") ?: ""
+        set(value) = prefs.edit().putString("mqtt_user", value.trim()).apply()
+
+    var mqttPassword: String
+        get() = prefs.getString("mqtt_password", "") ?: ""
+        set(value) = prefs.edit().putString("mqtt_password", value).apply()
+
+    var mqttTopicPrefix: String
+        get() = prefs.getString("mqtt_topic_prefix", "songplus") ?: "songplus"
+        set(value) = prefs.edit().putString("mqtt_topic_prefix", value.trim().ifBlank { "songplus" }).apply()
+
+    var proximityEnabled: Boolean
+        get() = prefs.getBoolean("proximity_enabled", false)
+        set(value) = prefs.edit().putBoolean("proximity_enabled", value).apply()
+
+    /** Comma-separated Bluetooth MAC addresses */
+    var proximityTrustedMacs: String
+        get() = prefs.getString("proximity_trusted_macs", "") ?: ""
+        set(value) = prefs.edit().putString("proximity_trusted_macs", value.trim()).apply()
+
+    var proximityUnlockRssi: Int
+        get() = prefs.getInt("proximity_unlock_rssi", -68)
+        set(value) = prefs.edit().putInt("proximity_unlock_rssi", value).apply()
+
+    var proximityLockRssi: Int
+        get() = prefs.getInt("proximity_lock_rssi", -85)
+        set(value) = prefs.edit().putInt("proximity_lock_rssi", value).apply()
+
+    var homeWifiSsid: String
+        get() = prefs.getString("home_wifi_ssid", "") ?: ""
+        set(value) = prefs.edit().putString("home_wifi_ssid", value.trim()).apply()
+
+    var lanBackupUrl: String
+        get() = prefs.getString("lan_backup_url", "") ?: ""
+        set(value) = prefs.edit().putString("lan_backup_url", value.trim()).apply()
+
+    var otaRepoSlug: String
+        get() = prefs.getString("ota_repo_slug", "song-plus-companion/song-plus-companion") ?: "song-plus-companion/song-plus-companion"
+        set(value) = prefs.edit().putString("ota_repo_slug", value.trim()).apply()
+
+    // --- Editable shell commands (legacy + full JSON map for all VehicleActions) ---
+    var parkCheckCmd: String
+        get() = prefs.getString("park_check_cmd", "") ?: ""
+        set(value) = prefs.edit().putString("park_check_cmd", value.trim()).apply()
+
+    var ecoModeCmd: String
+        get() = prefs.getString("eco_mode_cmd", "") ?: ""
+        set(value) = prefs.edit().putString("eco_mode_cmd", value.trim()).apply()
+
+    var highRegenCmd: String
+        get() = prefs.getString("high_regen_cmd", "") ?: ""
+        set(value) = prefs.edit().putString("high_regen_cmd", value.trim()).apply()
+
+    fun getCommand(key: String): String {
+        val map = getAllCommands()
+        val found = map[key].orEmpty()
+        if (found.isNotBlank()) return found
+        return when (key) {
+            "PARK_CHECK" -> parkCheckCmd
+            "DRIVE_MODE_ECO" -> ecoModeCmd
+            "REGEN_HIGH" -> highRegenCmd
+            else -> ""
+        }
+    }
+
+    fun setCommand(key: String, cmd: String) {
+        val trimmed = cmd.trim()
+        val map = getAllCommands().toMutableMap()
+        if (trimmed.isBlank()) {
+            map.remove(key)
+        } else {
+            map[key] = trimmed
+        }
+        putAllCommands(map)
+        when (key) {
+            "PARK_CHECK" -> parkCheckCmd = trimmed
+            "DRIVE_MODE_ECO" -> ecoModeCmd = trimmed
+            "REGEN_HIGH" -> highRegenCmd = trimmed
+        }
+    }
+
+    fun getAllCommands(): Map<String, String> {
+        val raw = prefs.getString("custom_commands_json", null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val result = mutableMapOf<String, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optString(k, "").trim()
+                if (v.isNotBlank()) result[k] = v
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    fun putAllCommands(map: Map<String, String>) {
+        val obj = JSONObject()
+        map.forEach { (k, v) ->
+            if (v.isNotBlank()) obj.put(k, v.trim())
+        }
+        prefs.edit().putString("custom_commands_json", obj.toString()).apply()
+    }
+
+    // --- Split-screen freeform ---
+    var app1Package: String
+        get() = prefs.getString("split_app1_pkg", "com.waze") ?: "com.waze"
+        set(value) = prefs.edit().putString("split_app1_pkg", value.trim()).apply()
+
+    var app2Package: String
+        get() = prefs.getString("split_app2_pkg", "com.google.android.youtube") ?: "com.google.android.youtube"
+        set(value) = prefs.edit().putString("split_app2_pkg", value.trim()).apply()
+
+    /** Percentage of horizontal screen width allocated to App 1 (range: 30..80). */
+    var splitRatioPercent: Int
+        get() = prefs.getInt("split_ratio_percent", 65).coerceIn(30, 80)
+        set(value) = prefs.edit().putInt("split_ratio_percent", value.coerceIn(30, 80)).apply()
+
+    var autoLaunchSplitOnBoot: Boolean
+        get() = prefs.getBoolean("auto_launch_split_on_boot", false)
+        set(value) = prefs.edit().putBoolean("auto_launch_split_on_boot", value).apply()
+
+    var splitDividerGapPx: Int
+        get() = prefs.getInt("split_divider_gap_px", 8).coerceIn(0, 32)
+        set(value) = prefs.edit().putInt("split_divider_gap_px", value.coerceIn(0, 32)).apply()
+
+    // --- Audio: Bass Booster & Equalizer ---
+    var eqEnabled: Boolean
+        get() = prefs.getBoolean("eq_enabled", false)
+        set(value) = prefs.edit().putBoolean("eq_enabled", value).apply()
+
+    /** BassBoost strength: 0..1000 */
+    var bassBoostStrength: Int
+        get() = prefs.getInt("bass_boost_strength", 400).coerceIn(0, 1000)
+        set(value) = prefs.edit().putInt("bass_boost_strength", value.coerceIn(0, 1000)).apply()
+
+    /** LoudnessEnhancer gain in millibels: 0..1000 */
+    var loudnessGainMb: Int
+        get() = prefs.getInt("loudness_gain_mb", 0).coerceIn(0, 1000)
+        set(value) = prefs.edit().putInt("loudness_gain_mb", value.coerceIn(0, 1000)).apply()
+
+    var eqPreset: String
+        get() = prefs.getString("eq_preset", "Bass") ?: "Bass"
+        set(value) = prefs.edit().putString("eq_preset", value).apply()
+
+    fun getBandLevel(band: Int, defaultMb: Short = 0): Short {
+        return prefs.getInt("eq_band_$band", defaultMb.toInt()).toShort()
+    }
+
+    fun setBandLevel(band: Int, levelMb: Short) {
+        prefs.edit().putInt("eq_band_$band", levelMb.toInt()).apply()
+    }
+
+    // --- Backup helpers ---
+    fun exportRawMap(): JSONObject {
+        val obj = JSONObject()
+        prefs.all.forEach { (k, v) ->
+            when (v) {
+                is Boolean, is Int, is Long, is Float, is Double, is String -> {
+                    obj.put(k, JSONObject().put("t", v::class.simpleName).put("v", v))
+                }
+            }
+        }
+        return obj
+    }
+
+    fun importRawMap(obj: JSONObject) {
+        val editor = prefs.edit().clear()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val entry = obj.optJSONObject(k) ?: continue
+            val t = entry.optString("t")
+            when (t) {
+                "Boolean" -> editor.putBoolean(k, entry.optBoolean("v"))
+                "Int" -> editor.putInt(k, entry.optInt("v"))
+                "Long" -> editor.putLong(k, entry.optLong("v"))
+                "Float" -> editor.putFloat(k, entry.optDouble("v").toFloat())
+                "Double" -> editor.putFloat(k, entry.optDouble("v").toFloat())
+                "String" -> editor.putString(k, entry.optString("v"))
+            }
+        }
+        editor.apply()
+    }
+}

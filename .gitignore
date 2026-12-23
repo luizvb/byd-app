@@ -1,0 +1,32 @@
+# Gradle / Android build outputs
+.gradle/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+.navigation/
+
+# Local environment / IDE files
+local.properties
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# Compiled binaries, APKs & signing keys
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.jks
+*.keystore
+
+# OS / temporary files
+.DS_Store
+Thumbs.db
+*.log
+*.hprof
+*.tmp
