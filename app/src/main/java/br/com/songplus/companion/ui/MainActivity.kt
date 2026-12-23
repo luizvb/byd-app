@@ -74,8 +74,10 @@ class MainActivity : AppCompatActivity() {
         splitPresetRepo = SplitPresetRepository(this)
         tripRepo = TripAndBatteryRepository(this, prefs)
 
-        binding.tvHeaderTitle.text = "BYD Song Plus DM-i 2024 · Companion v${BuildConfig.VERSION_NAME}"
+        binding.tvHeaderTitle.text = "Configurações · v${BuildConfig.VERSION_NAME}"
         binding.tvExtrasLog.text = "Versão atual: ${BuildConfig.VERSION_NAME} · Song Plus DM-i DiLink 3.0"
+
+        setupConfigTabs()
 
         val svcIntent = Intent(this, CompanionService::class.java).apply {
             action = CompanionService.ACTION_START
@@ -99,11 +101,13 @@ class MainActivity : AppCompatActivity() {
         setupDiagnosticsControls()
 
         syncUiFromPrefs()
+        refreshPresetPillHighlights()
     }
 
     override fun onResume() {
         super.onResume()
         syncUiFromPrefs()
+        refreshPresetPillHighlights()
         companionService?.audioManager?.let {
             binding.tvAudioStatus.text = it.lastStatusMessage
             rebuildEqBandSliders()
@@ -407,6 +411,7 @@ class MainActivity : AppCompatActivity() {
                 updateRatioLabel(ratio)
                 if (!isSyncingUi) {
                     prefs.splitRatioPercent = ratio
+                    refreshPresetPillHighlights()
                 }
             }
 
@@ -418,6 +423,7 @@ class MainActivity : AppCompatActivity() {
             prefs.splitRatioPercent = ratio
             binding.seekSplitRatio.progress = (ratio - 30).coerceIn(0, 50)
             updateRatioLabel(ratio)
+            refreshPresetPillHighlights()
         }
 
         binding.btnPreset50.setOnClickListener { setPreset(50) }
@@ -668,6 +674,7 @@ class MainActivity : AppCompatActivity() {
                 prefs.eqPreset = name
             }
             syncUiFromPrefs()
+            refreshPresetPillHighlights()
             rebuildEqBandSliders()
             toast("Preset aplicado: $name")
         }
@@ -716,6 +723,8 @@ class MainActivity : AppCompatActivity() {
             val seek = SeekBar(this).apply {
                 max = range
                 progress = (band.currentMb - band.minMb).coerceIn(0, range)
+                progressTintList = android.content.res.ColorStateList.valueOf(0xFFECEFF4.toInt())
+                thumbTintList = android.content.res.ColorStateList.valueOf(0xFFFFFFFF.toInt())
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                         val levelMb = (band.minMb + progress).toShort()
@@ -723,6 +732,7 @@ class MainActivity : AppCompatActivity() {
                         if (fromUser) {
                             prefs.setBandLevel(band.index.toInt(), levelMb)
                             prefs.eqPreset = "Custom"
+                            refreshPresetPillHighlights()
                             companionService?.audioManager?.setBandLevel(band.index, levelMb)
                         }
                     }
@@ -772,8 +782,68 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun setupConfigTabs() {
+        val tabs = listOf(
+            binding.tabConfigGeneral to binding.tabPanelGeneral,
+            binding.tabConfigDriving to binding.tabPanelDriving,
+            binding.tabConfigAudio to binding.tabPanelAudio,
+            binding.tabConfigAdvanced to binding.tabPanelAdvanced
+        )
+
+        fun selectTab(activeIndex: Int) {
+            tabs.forEachIndexed { idx, (tab, panel) ->
+                val active = idx == activeIndex
+                tab.setBackgroundResource(
+                    if (active) br.com.songplus.companion.R.drawable.bg_seg_active
+                    else br.com.songplus.companion.R.drawable.bg_seg_inactive
+                )
+                tab.setTextColor(if (active) 0xFF0B0F17.toInt() else 0xFFCBD5E1.toInt())
+                panel.visibility = if (active) android.view.View.VISIBLE else android.view.View.GONE
+            }
+            binding.configScrollView.post { binding.configScrollView.scrollTo(0, 0) }
+        }
+
+        tabs.forEachIndexed { idx, (tab, _) ->
+            tab.setOnClickListener { selectTab(idx) }
+        }
+        selectTab(0)
+    }
+
+    private fun refreshPresetPillHighlights() {
+        val splitRatio = prefs.splitRatioPercent
+        listOf(
+            binding.btnPreset50 to 50,
+            binding.btnPreset60 to 60,
+            binding.btnPreset65 to 65,
+            binding.btnPreset70 to 70,
+            binding.btnPreset80 to 80
+        ).forEach { (btn, ratio) ->
+            val active = ratio == splitRatio
+            btn.setBackgroundResource(
+                if (active) br.com.songplus.companion.R.drawable.bg_btn_primary_obsidian
+                else br.com.songplus.companion.R.drawable.bg_btn_secondary_obsidian
+            )
+            btn.setTextColor(if (active) 0xFF0B0F17.toInt() else 0xFFE2E8F0.toInt())
+        }
+
+        val eqPreset = prefs.eqPreset
+        listOf(
+            binding.btnEqFlat to "Flat",
+            binding.btnEqBass to "Bass",
+            binding.btnEqVocal to "Vocal",
+            binding.btnEqRock to "Rock"
+        ).forEach { (btn, name) ->
+            val active = name.equals(eqPreset, ignoreCase = true)
+            btn.setBackgroundResource(
+                if (active) br.com.songplus.companion.R.drawable.bg_btn_primary_obsidian
+                else br.com.songplus.companion.R.drawable.bg_btn_secondary_obsidian
+            )
+            btn.setTextColor(if (active) 0xFF0B0F17.toInt() else 0xFFE2E8F0.toInt())
+        }
+    }
+
     private fun toast(msg: String) {
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        AppToast.show(this, msg)
     }
 }
 

@@ -1,900 +1,1156 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_cockpit_gradient"
-    android:fillViewport="true">
+    android:background="@drawable/bg_ambient_stage"
+    android:orientation="vertical"
+    android:paddingHorizontal="20dp"
+    android:paddingTop="14dp"
+    android:paddingBottom="10dp">
 
+    <!-- Top Header Bar (matches Homepage Cockpit) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="18dp">
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="12dp">
 
-        <!-- Header -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvHeaderTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Configurações"
+                android:textColor="@color/text_primary"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Ajuste o carro, tela dividida, áudio e recursos extras com simplicidade"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnOpenLauncher"
+            style="@style/Widget.SongPlus.Button.Primary"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="← Voltar ao Cockpit" />
+    </LinearLayout>
+
+    <!-- 4-Tab Segmented Navigation (mirrors Homepage toggles) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="46dp"
+        android:layout_marginBottom="12dp"
+        android:background="@drawable/bg_seg_container"
+        android:orientation="horizontal"
+        android:padding="4dp">
+
+        <TextView
+            android:id="@+id/tabConfigGeneral"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/bg_seg_active"
+            android:gravity="center"
+            android:text="Geral"
+            android:textColor="#0B0F17"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tabConfigDriving"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/bg_seg_inactive"
+            android:gravity="center"
+            android:text="Condução &amp; Split"
+            android:textColor="#CBD5E1"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tabConfigAudio"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/bg_seg_inactive"
+            android:gravity="center"
+            android:text="Áudio &amp; EQ"
+            android:textColor="#CBD5E1"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tabConfigAdvanced"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/bg_seg_inactive"
+            android:gravity="center"
+            android:text="Avançado"
+            android:textColor="#CBD5E1"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Scrollable Tab Content -->
+    <ScrollView
+        android:id="@+id/configScrollView"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:fillViewport="true"
+        android:paddingBottom="8dp"
+        android:scrollbars="none">
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingBottom="12dp">
+            android:orientation="vertical">
 
+            <!-- ========================================================= -->
+            <!-- TAB 1: GERAL (Conexão, Perfis, Clima & Wi-Fi)              -->
+            <!-- ========================================================= -->
             <LinearLayout
-                android:layout_width="0dp"
+                android:id="@+id/tabPanelGeneral"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
                 android:orientation="vertical">
 
-                <TextView
-                    android:id="@+id/tvHeaderTitle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="BYD Song Plus DM-i 2024 · Companion"
-                    android:textColor="@color/text_primary"
-                    android:textSize="22sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="DiLink 3.0 · 13.1.32.2608 · Cockpit, Carroceria, Sentinela, Conectado &amp; EQ"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12.5sp" />
-            </LinearLayout>
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnOpenLauncher"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Abrir Cockpit (Launcher)" />
-        </LinearLayout>
-
-        <!-- Row 1: ADB + Profiles -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <!-- Card: ADB Local & Home Launcher -->
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="8dp"
-                android:layout_marginBottom="12dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_widget_card"
-                android:orientation="vertical"
-                android:padding="14dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Conexão ADB, Comandos &amp; Botão Casa (Home)"
-                    android:textColor="@color/accent_cyan"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvAdbStatus"
+                <!-- Row 1: Connection + Profiles -->
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="Status: desconectado (127.0.0.1:5555)"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12.5sp" />
+                    android:baselineAligned="false"
+                    android:orientation="horizontal">
+
+                    <!-- Card: Conexão com o Carro -->
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginEnd="7dp"
+                        android:layout_marginBottom="12dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_luxury_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Conexão com o carro"
+                            android:textColor="@color/text_primary"
+                            android:textSize="15.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Permite ler dados reais e acionar funções do BYD."
+                            android:textColor="@color/text_muted"
+                            android:textSize="11.5sp" />
+
+                        <TextView
+                            android:id="@+id/tvAdbStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:background="@drawable/bg_input_obsidian"
+                            android:paddingHorizontal="12dp"
+                            android:paddingVertical="8dp"
+                            android:text="Status: desconectado (127.0.0.1:5555)"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="horizontal">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnConnectAdb"
+                                style="@style/Widget.SongPlus.Button.Primary"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Conectar agora" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnEnableHomeAdb"
+                                style="@style/Widget.SongPlus.Button.Secondary"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:text="Ativar botão Casa" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnEditCommands"
+                                style="@style/Widget.SongPlus.Button.Secondary"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:text="Calibrar" />
+                        </LinearLayout>
+
+                        <com.google.android.material.switchmaterial.SwitchMaterial
+                            android:id="@+id/switchHomeInterceptor"
+                            style="@style/Widget.SongPlus.Switch"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:text="Abrir este painel ao tocar no botão Casa" />
+                    </LinearLayout>
+
+                    <!-- Card: Perfil de Motorista & Overlays -->
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginStart="7dp"
+                        android:layout_marginBottom="12dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_luxury_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Perfil e atalhos na tela"
+                            android:textColor="@color/text_primary"
+                            android:textSize="15.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Alterne preferências entre motoristas e botões flutuantes."
+                            android:textColor="@color/text_muted"
+                            android:textSize="11.5sp" />
+
+                        <TextView
+                            android:id="@+id/tvActiveProfileInfo"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:background="@drawable/bg_input_obsidian"
+                            android:paddingHorizontal="12dp"
+                            android:paddingVertical="8dp"
+                            android:text="Ativo: Motorista 1 (Eco · Regen Alto · Banco M1)"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="horizontal">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnSwitchProfile"
+                                style="@style/Widget.SongPlus.Button.Secondary"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Trocar perfil" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnManageOverlays"
+                                style="@style/Widget.SongPlus.Button.Secondary"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:text="Botão flutuante" />
+                        </LinearLayout>
+
+                        <com.google.android.material.switchmaterial.SwitchMaterial
+                            android:id="@+id/switchAutoContext"
+                            style="@style/Widget.SongPlus.Switch"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:text="Mudar widgets conforme P / D / Carregando" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Card: Clima, Bancos & Wi-Fi -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_luxury_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Conforto, clima e Wi-Fi"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="Atalhos automáticos para dias quentes e CarPlay/Android Auto sem fio."
+                        android:textColor="@color/text_muted"
+                        android:textSize="11.5sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="14dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <com.google.android.material.switchmaterial.SwitchMaterial
+                                android:id="@+id/switchHotDayStart"
+                                style="@style/Widget.SongPlus.Switch"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Dia quente: ligar A/C Max e abrir fresta em P" />
+
+                            <com.google.android.material.switchmaterial.SwitchMaterial
+                                android:id="@+id/switchSeatAuto"
+                                style="@style/Widget.SongPlus.Switch"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Ajustar ventilação / aquecimento dos bancos" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="14dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <com.google.android.material.switchmaterial.SwitchMaterial
+                                android:id="@+id/switchKeepWifiOn"
+                                style="@style/Widget.SongPlus.Switch"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Manter Wi-Fi sempre ligado (CarPlay / AA)" />
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:orientation="horizontal">
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnRunHotDay"
+                                    style="@style/Widget.SongPlus.Button.Secondary"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Testar resfriamento" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnWifiOnNow"
+                                    style="@style/Widget.SongPlus.Button.Secondary"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="8dp"
+                                    android:text="Ativar Wi-Fi agora" />
+                            </LinearLayout>
+                        </LinearLayout>
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- ========================================================= -->
+            <!-- TAB 2: CONDUÇÃO & SPLIT                                    -->
+            <!-- ========================================================= -->
+            <LinearLayout
+                android:id="@+id/tabPanelDriving"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <!-- Card: Automação de Condução -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_luxury_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Preferências de condução"
+                                android:textColor="@color/text_primary"
+                                android:textSize="15.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="Escolha o comportamento padrão aplicado automaticamente ao carro."
+                                android:textColor="@color/text_muted"
+                                android:textSize="11.5sp" />
+                        </LinearLayout>
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnApplyAutomation"
+                            style="@style/Widget.SongPlus.Button.Primary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Aplicar agora" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="14dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <com.google.android.material.switchmaterial.SwitchMaterial
+                                android:id="@+id/switchEco"
+                                style="@style/Widget.SongPlus.Switch"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Ativar modo Eco" />
+
+                            <com.google.android.material.switchmaterial.SwitchMaterial
+                                android:id="@+id/switchHighRegen"
+                                style="@style/Widget.SongPlus.Switch"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Freio regenerativo alto (High)" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="14dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <com.google.android.material.switchmaterial.SwitchMaterial
+                                android:id="@+id/switchOnlyPark"
+                                style="@style/Widget.SongPlus.Switch"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Somente quando estiver em P (Park)" />
+
+                            <com.google.android.material.switchmaterial.SwitchMaterial
+                                android:id="@+id/switchAutoBoot"
+                                style="@style/Widget.SongPlus.Switch"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Aplicar automaticamente ao ligar o carro" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvAutomationLog"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11.5sp" />
+                </LinearLayout>
+
+                <!-- Card: Tela Dividida Livre -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_luxury_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Tela dividida (2 apps lado a lado)"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="Escolha os aplicativos e a proporção ideal para a tela."
+                        android:textColor="@color/text_muted"
+                        android:textSize="11.5sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <EditText
+                            android:id="@+id/etApp1"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_input_obsidian"
+                            android:hint="App principal (ex: com.waze)"
+                            android:paddingHorizontal="12dp"
+                            android:singleLine="true"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_muted"
+                            android:textSize="12.5sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnPickApp1"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:text="Escolher" />
+
+                        <EditText
+                            android:id="@+id/etApp2"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_marginStart="14dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_input_obsidian"
+                            android:hint="App secundário (ex: YouTube)"
+                            android:paddingHorizontal="12dp"
+                            android:singleLine="true"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_muted"
+                            android:textSize="12.5sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnPickApp2"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:text="Escolher" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvSplitRatio"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:text="Proporção: 65% App 1 / 35% App 2"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <SeekBar
+                        android:id="@+id/seekSplitRatio"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:max="50"
+                        android:progress="35"
+                        android:progressTint="#ECEFF4"
+                        android:thumbTint="#FFFFFF" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnPreset50"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="50/50" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnPreset60"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:text="60/40" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnPreset65"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:text="65/35" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnPreset70"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:text="70/30" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnPreset80"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:text="80/20" />
+
+                        <View
+                            android:layout_width="0dp"
+                            android:layout_height="1dp"
+                            android:layout_weight="1" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnSaveSplitPreset"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Salvar atalho" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnLaunchSplit"
+                            style="@style/Widget.SongPlus.Button.Primary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="Abrir split agora" />
+                    </LinearLayout>
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switchAutoSplitBoot"
+                        style="@style/Widget.SongPlus.Switch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Abrir minha tela dividida favorita ao ligar o carro" />
+
+                    <TextView
+                        android:id="@+id/tvSplitLog"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11.5sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- ========================================================= -->
+            <!-- TAB 3: ÁUDIO & EQ                                          -->
+            <!-- ========================================================= -->
+            <LinearLayout
+                android:id="@+id/tabPanelAudio"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:orientation="horizontal">
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_luxury_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnConnectAdb"
+                    <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Conectar ADB" />
+                        android:text="Bass Booster &amp; Equalizador"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15.5sp"
+                        android:textStyle="bold" />
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnEditCommands"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:text="Calibrar Ações" />
+                        android:layout_marginTop="2dp"
+                        android:text="Melhora graves e definição de voz no YouTube, Spotify e rádio."
+                        android:textColor="@color/text_muted"
+                        android:textSize="11.5sp" />
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnEnableHomeAdb"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switchEqEnabled"
+                        style="@style/Widget.SongPlus.Switch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Ativar equalizador e reforço de graves" />
+
+                    <TextView
+                        android:id="@+id/tvAudioStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11.5sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnEqFlat"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Flat" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnEqBass"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:text="Bass" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnEqVocal"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:text="Vocal" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnEqRock"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:text="Rock" />
+
+                        <View
+                            android:layout_width="0dp"
+                            android:layout_height="1dp"
+                            android:layout_weight="1" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnScanAudioSessions"
+                            style="@style/Widget.SongPlus.Button.Primary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Detectar YouTube / Spotify" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvBassLevel"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:text="Ativar Casa (1 toque)" />
+                        android:layout_marginTop="14dp"
+                        android:text="Bass Boost: 40%"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
+
+                    <SeekBar
+                        android:id="@+id/seekBassBoost"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:max="1000"
+                        android:progress="400"
+                        android:progressTint="#ECEFF4"
+                        android:thumbTint="#FFFFFF" />
+
+                    <TextView
+                        android:id="@+id/tvLoudnessLevel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="Ganho de Volume (Loudness): 0 dB"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
+
+                    <SeekBar
+                        android:id="@+id/seekLoudness"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:max="1000"
+                        android:progress="0"
+                        android:progressTint="#ECEFF4"
+                        android:thumbTint="#FFFFFF" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:text="Ajuste fino por frequência"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:id="@+id/eqBandsContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="vertical" />
                 </LinearLayout>
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switchHomeInterceptor"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:text="Abrir Song Plus ao clicar no botão Casa (Home)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="12.5sp" />
             </LinearLayout>
 
-            <!-- Card: Driver Profiles & Context -->
+            <!-- ========================================================= -->
+            <!-- TAB 4: AVANÇADO                                            -->
+            <!-- ========================================================= -->
             <LinearLayout
-                android:layout_width="0dp"
+                android:id="@+id/tabPanelAdvanced"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_marginBottom="12dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_widget_card"
                 android:orientation="vertical"
-                android:padding="14dp">
+                android:visibility="gone">
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Perfis de Motorista &amp; Overlays"
-                    android:textColor="@color/accent_cyan"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvActiveProfileInfo"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="Ativo: Motorista 1 (Eco · Regen Alto · Banco M1)"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12.5sp" />
-
+                <!-- Row: Trips/SOH + Dashcam/Sentry -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:baselineAligned="false"
                     android:orientation="horizontal">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnSwitchProfile"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Trocar Perfil" />
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginEnd="7dp"
+                        android:layout_marginBottom="12dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_luxury_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnManageOverlays"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:text="Quick / Mini-Janela" />
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Viagens, recargas e bateria"
+                            android:textColor="@color/text_primary"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvTripsSummary"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="Song Plus DM-i · Bateria nominal 18.3 kWh"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="horizontal">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnLogSampleTrip"
+                                style="@style/Widget.SongPlus.Button.Secondary"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Registrar viagem" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnLogCharge"
+                                style="@style/Widget.SongPlus.Button.Secondary"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:text="Registrar recarga" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginStart="7dp"
+                        android:layout_marginBottom="12dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_luxury_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Câmeras e Modo Sentinela"
+                            android:textColor="@color/text_primary"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <com.google.android.material.switchmaterial.SwitchMaterial
+                            android:id="@+id/switchDashcam"
+                            style="@style/Widget.SongPlus.Switch"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="Gravação contínua (Dashcam local)" />
+
+                        <com.google.android.material.switchmaterial.SwitchMaterial
+                            android:id="@+id/switchSentry"
+                            style="@style/Widget.SongPlus.Switch"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Sentinela (desliga se bateria ≤ 20%)" />
+
+                        <TextView
+                            android:id="@+id/tvCameraStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Toque abaixo para verificar câmeras disponíveis."
+                            android:textColor="@color/text_muted"
+                            android:textSize="11.5sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnProbeCameras"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:text="Testar câmeras" />
+                    </LinearLayout>
                 </LinearLayout>
 
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switchAutoContext"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Layouts contextuais automáticos (P / D / Carga)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="12.5sp" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- Row 2: Driving Automation + Climate/Comfort -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <!-- Card: Automation -->
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="8dp"
-                android:layout_marginBottom="12dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_widget_card"
-                android:orientation="vertical"
-                android:padding="14dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Automação de Condução"
-                    android:textColor="@color/accent_emerald"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switchEco"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Modo Eco"
-                    android:textColor="@color/text_primary" />
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switchHighRegen"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Freio Regenerativo Elevado (High)"
-                    android:textColor="@color/text_primary" />
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switchOnlyPark"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Aplicar somente em P (Park)"
-                    android:textColor="@color/text_primary" />
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switchAutoBoot"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Aplicar perfil automaticamente ao ligar"
-                    android:textColor="@color/text_primary" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnApplyAutomation"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:text="Aplicar Agora" />
-
-                <TextView
-                    android:id="@+id/tvAutomationLog"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="11.5sp" />
-            </LinearLayout>
-
-            <!-- Card: Climate & Comfort -->
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_marginBottom="12dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_widget_card"
-                android:orientation="vertical"
-                android:padding="14dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Clima, Bancos &amp; Wi-Fi"
-                    android:textColor="@color/accent_cyan"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switchHotDayStart"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Hot Day Start (A/C Max + fresta em P)"
-                    android:textColor="@color/text_primary" />
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switchSeatAuto"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Ventilação / aquecimento automático dos bancos"
-                    android:textColor="@color/text_primary" />
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switchKeepWifiOn"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Manter Wi-Fi ligado (CarPlay / AA sem fio)"
-                    android:textColor="@color/text_primary" />
-
+                <!-- Row: Connected Car + Extras -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:baselineAligned="false"
                     android:orientation="horizontal">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnRunHotDay"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Testar Hot Day" />
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginEnd="7dp"
+                        android:layout_marginBottom="12dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_luxury_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnWifiOnNow"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:text="Forçar Wi-Fi ON" />
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Acesso remoto e integrações"
+                            android:textColor="@color/text_primary"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <com.google.android.material.switchmaterial.SwitchMaterial
+                            android:id="@+id/switchWebServer"
+                            style="@style/Widget.SongPlus.Switch"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="Painel web local (:8787)" />
+
+                        <com.google.android.material.switchmaterial.SwitchMaterial
+                            android:id="@+id/switchMqtt"
+                            style="@style/Widget.SongPlus.Switch"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Home Assistant (MQTT)" />
+
+                        <com.google.android.material.switchmaterial.SwitchMaterial
+                            android:id="@+id/switchTelegram"
+                            style="@style/Widget.SongPlus.Switch"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Alertas no Telegram" />
+
+                        <com.google.android.material.switchmaterial.SwitchMaterial
+                            android:id="@+id/switchProximity"
+                            style="@style/Widget.SongPlus.Switch"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Travar/destravar por Bluetooth" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnConfigureConnected"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:text="Credenciais e NAS" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginStart="7dp"
+                        android:layout_marginBottom="12dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_luxury_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Painel, backup e atualizações"
+                            android:textColor="@color/text_primary"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvExtrasLog"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="Versão atual: 2.2.1 · Song Plus DM-i DiLink 3.0"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="horizontal">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnDetectCluster"
+                                style="@style/Widget.SongPlus.Button.Secondary"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Cluster" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnDetectCarPlay"
+                                style="@style/Widget.SongPlus.Button.Secondary"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:text="CarPlay / AA" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:orientation="horizontal">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnBackupExport"
+                                style="@style/Widget.SongPlus.Button.Secondary"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Salvar backup" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnBackupRestore"
+                                style="@style/Widget.SongPlus.Button.Secondary"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:text="Restaurar" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnCheckOta"
+                                style="@style/Widget.SongPlus.Button.Secondary"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:text="Buscar update" />
+                        </LinearLayout>
+                    </LinearLayout>
                 </LinearLayout>
-            </LinearLayout>
-        </LinearLayout>
 
-        <!-- Card: Custom Split Screen + Presets -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="12dp"
-            android:background="@drawable/bg_widget_card"
-            android:orientation="vertical"
-            android:padding="14dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Tela Dividida Livre &amp; Múltiplos Presets"
-                android:textColor="@color/accent_cyan"
-                android:textSize="15sp"
-                android:textStyle="bold" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <EditText
-                    android:id="@+id/etApp1"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:hint="App 1 (ex: com.waze)"
-                    android:singleLine="true"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_muted"
-                    android:textSize="13sp" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnPickApp1"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:minWidth="0dp"
-                    android:text="Escolher" />
-
-                <EditText
-                    android:id="@+id/etApp2"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
-                    android:layout_weight="1"
-                    android:hint="App 2 (ex: app.revanced.android.youtube)"
-                    android:singleLine="true"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_muted"
-                    android:textSize="13sp" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnPickApp2"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:minWidth="0dp"
-                    android:text="Escolher" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/tvSplitRatio"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="Proporção: 65% App 1 / 35% App 2"
-                android:textColor="@color/text_primary"
-                android:textSize="13sp" />
-
-            <SeekBar
-                android:id="@+id/seekSplitRatio"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:max="50"
-                android:progress="35" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:orientation="horizontal">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnPreset50"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:minWidth="0dp"
-                    android:text="50/50" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnPreset60"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:minWidth="0dp"
-                    android:text="60/40" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnPreset65"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:minWidth="0dp"
-                    android:text="65/35" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnPreset70"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:minWidth="0dp"
-                    android:text="70/30" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnPreset80"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:minWidth="0dp"
-                    android:text="80/20" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnSaveSplitPreset"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
-                    android:text="Salvar Preset" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnLaunchSplit"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:text="Abrir Split Agora" />
-            </LinearLayout>
-
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/switchAutoSplitBoot"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Abrir preset preferido automaticamente ao ligar"
-                android:textColor="@color/text_primary" />
-
-            <TextView
-                android:id="@+id/tvSplitLog"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textColor="@color/text_secondary"
-                android:textSize="11.5sp" />
-        </LinearLayout>
-
-        <!-- Row 3: Trips/SOH + Dashcam/Sentry -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="8dp"
-                android:layout_marginBottom="12dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_widget_card"
-                android:orientation="vertical"
-                android:padding="14dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Viagens, Recargas &amp; Saúde da Bateria (SOH)"
-                    android:textColor="@color/accent_emerald"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvTripsSummary"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="Song Plus DM-i · Bateria nominal 18.3 kWh"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-
+                <!-- Card: Diagnóstico -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:orientation="horizontal">
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_luxury_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnLogSampleTrip"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Registrar Viagem" />
+                        android:text="Diagnóstico técnico (somente leitura)"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnLogCharge"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:text="Registrar Recarga" />
-                </LinearLayout>
-            </LinearLayout>
+                        android:layout_marginTop="2dp"
+                        android:text="Coleta informações do DiLink 3.0 para suporte e calibração."
+                        android:textColor="@color/text_muted"
+                        android:textSize="11.5sp" />
 
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_marginBottom="12dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_widget_card"
-                android:orientation="vertical"
-                android:padding="14dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Dashcam &amp; Modo Sentinela"
-                    android:textColor="@color/accent_rose"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switchDashcam"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Dashcam em loop (ring-buffer local)"
-                    android:textColor="@color/text_primary" />
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switchSentry"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Modo Sentinela (corte automático ≤ 20%)"
-                    android:textColor="@color/text_primary" />
-
-                <TextView
-                    android:id="@+id/tvCameraStatus"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Câmeras: toque para sondar hardware local"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="11.5sp" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnProbeCameras"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:text="Sondar Câmeras" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- Row 4: Connected Car (Web/MQTT/Telegram/Proximity/LAN) + Cluster/CarPlay/Backup/OTA -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="8dp"
-                android:layout_marginBottom="12dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_widget_card"
-                android:orientation="vertical"
-                android:padding="14dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Carro Conectado (Web / MQTT / Telegram / BT)"
-                    android:textColor="@color/accent_cyan"
-                    android:textSize="14.5sp"
-                    android:textStyle="bold" />
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switchWebServer"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Web App Local (Zrok/Cloudflare ready)"
-                    android:textColor="@color/text_primary" />
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switchMqtt"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="MQTT 3.1.1 + Home Assistant Discovery"
-                    android:textColor="@color/text_primary" />
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switchTelegram"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Alertas Telegram (Sentinela / Carga)"
-                    android:textColor="@color/text_primary" />
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switchProximity"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Trava/Destrava por Proximidade Bluetooth"
-                    android:textColor="@color/text_primary" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnConfigureConnected"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="Configurar Credenciais / NAS" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_marginBottom="12dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_widget_card"
-                android:orientation="vertical"
-                android:padding="14dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Cluster, CarPlay, Voz, Backup &amp; OTA"
-                    android:textColor="@color/accent_violet"
-                    android:textSize="14.5sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvExtrasLog"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="Versão atual: 2.0.0 · Song Plus DM-i DiLink 3.0"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:orientation="horizontal">
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnDetectCluster"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                        android:layout_width="wrap_content"
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Cluster" />
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnDetectCarPlay"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                        android:layout_width="wrap_content"
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnRunDiagnostics"
+                            style="@style/Widget.SongPlus.Button.Primary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Rodar diagnóstico" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnCopyDiagnostics"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="Copiar resultado" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvDiagnosticsOutput"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:text="CarPlay/AA" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:orientation="horizontal">
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnBackupExport"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Backup JSON" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnBackupRestore"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:text="Restaurar" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnCheckOta"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:text="OTA" />
+                        android:layout_marginTop="10dp"
+                        android:fontFamily="monospace"
+                        android:textColor="@color/text_secondary"
+                        android:textIsSelectable="true"
+                        android:textSize="11sp" />
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>
-
-        <!-- Card: Bass Booster & Equalizer -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="12dp"
-            android:background="@drawable/bg_widget_card"
-            android:orientation="vertical"
-            android:padding="14dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Bass Booster &amp; Equalizador (Global)"
-                android:textColor="@color/accent_violet"
-                android:textSize="15sp"
-                android:textStyle="bold" />
-
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/switchEqEnabled"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Ativar Bass Booster &amp; Equalizador (DSP 10 bandas + Sessões)"
-                android:textColor="@color/text_primary" />
-
-            <TextView
-                android:id="@+id/tvAudioStatus"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textColor="@color/text_secondary"
-                android:textSize="11.5sp" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:orientation="horizontal">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnEqFlat"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:minWidth="0dp"
-                    android:text="Flat" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnEqBass"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:minWidth="0dp"
-                    android:text="Bass" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnEqVocal"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:minWidth="0dp"
-                    android:text="Vocal" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnEqRock"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:minWidth="0dp"
-                    android:text="Rock" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnScanAudioSessions"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
-                    android:text="Detectar YouTube/Spotify" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/tvBassLevel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="Bass Boost: 40%"
-                android:textColor="@color/text_primary"
-                android:textSize="12.5sp" />
-
-            <SeekBar
-                android:id="@+id/seekBassBoost"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:max="1000"
-                android:progress="400" />
-
-            <TextView
-                android:id="@+id/tvLoudnessLevel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:text="Ganho de Volume (Loudness): 0 dB"
-                android:textColor="@color/text_primary"
-                android:textSize="12.5sp" />
-
-            <SeekBar
-                android:id="@+id/seekLoudness"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:max="1000"
-                android:progress="0" />
-
-            <LinearLayout
-                android:id="@+id/eqBandsContainer"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:orientation="vertical" />
-        </LinearLayout>
-
-        <!-- Card: Diagnostics -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:background="@drawable/bg_widget_card"
-            android:orientation="vertical"
-            android:padding="14dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Diagnóstico DiLink (13.1.32.2608 · Somente Leitura)"
-                android:textColor="@color/accent_cyan"
-                android:textSize="15sp"
-                android:textStyle="bold" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="horizontal">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnRunDiagnostics"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Rodar Diagnóstico" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnCopyDiagnostics"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:text="Copiar Saída" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/tvDiagnosticsOutput"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:fontFamily="monospace"
-                android:textColor="@color/text_primary"
-                android:textIsSelectable="true"
-                android:textSize="11sp" />
-        </LinearLayout>
-
-    </LinearLayout>
-</ScrollView>
+    </ScrollView>
+</LinearLayout>

@@ -2,7 +2,10 @@ package br.com.songplus.companion.launcher
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Typeface
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -10,14 +13,15 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
+import br.com.songplus.companion.R
 import br.com.songplus.companion.automation.VehicleAction
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.SplitPreset
 import br.com.songplus.companion.data.TripTotals
 import br.com.songplus.companion.data.VehicleSnapshot
 import br.com.songplus.companion.databinding.ItemLauncherWidgetBinding
-import com.google.android.material.button.MaterialButton
 import com.google.android.material.switchmaterial.SwitchMaterial
 import java.util.Collections
 
@@ -79,8 +83,8 @@ class LauncherWidgetAdapter(
         val widget = items[position]
         val b = holder.binding
 
-        val accent = runCatching { Color.parseColor(widget.accentHex) }.getOrDefault(0xFF00D4FF.toInt())
-        b.accentBar.setBackgroundColor(accent)
+        val accent = runCatching { Color.parseColor(widget.accentHex) }.getOrDefault(0xFF38BDF8.toInt())
+        b.accentBar.backgroundTintList = ColorStateList.valueOf(accent)
         b.tvWidgetTitle.text = widget.title
 
         val vis = if (editMode) View.VISIBLE else View.GONE
@@ -159,21 +163,31 @@ class LauncherWidgetAdapter(
     }
 
     private fun bindDriveModes(container: LinearLayout) {
-        val status = infoText("Modo: ${prefs.driveMode} · Dir: ${prefs.steeringFeel} · Freio: ${prefs.brakeFeel}", 0xFFF8FAFC.toInt())
+        val status = infoText("Modo: ${prefs.driveMode} · Dir: ${prefs.steeringFeel} · Freio: ${prefs.brakeFeel}", 0xFF94A3B8.toInt())
         container.addView(status)
 
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 4, 0, 2)
+            setPadding(0, dp(6), 0, dp(4))
+        }
+        val modeButtons = mutableListOf<Pair<String, TextView>>()
+        fun updateModeStyles(activeMode: String) {
+            modeButtons.forEach { (m, btn) ->
+                val active = m.equals(activeMode, ignoreCase = true)
+                btn.setBackgroundResource(if (active) R.drawable.bg_btn_primary_obsidian else R.drawable.bg_btn_secondary_obsidian)
+                btn.setTextColor(if (active) 0xFF0B0F17.toInt() else 0xFFE2E8F0.toInt())
+            }
         }
         listOf("Eco" to VehicleAction.DRIVE_MODE_ECO, "Normal" to VehicleAction.DRIVE_MODE_NORMAL, "Sport" to VehicleAction.DRIVE_MODE_SPORT).forEach { (mode, action) ->
-            val btn = compactOutlinedButton(mode) {
+            val btn = pillButton(mode, primary = mode.equals(prefs.driveMode, ignoreCase = true)) {
                 prefs.driveMode = mode
                 prefs.ecoModeEnabled = (mode == "Eco")
                 status.text = "Modo: $mode · Dir: ${prefs.steeringFeel} · Freio: ${prefs.brakeFeel}"
+                updateModeStyles(mode)
                 callbacks.onVehicleAction(action)
             }
-            val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 4 }
+            modeButtons.add(mode to btn)
+            val lp = LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(6) }
             row.addView(btn, lp)
         }
         container.addView(row)
@@ -185,7 +199,7 @@ class LauncherWidgetAdapter(
             prefs.laneKeepEnabled = it
             if (!it) callbacks.onVehicleAction(VehicleAction.LKA_OFF)
         })
-        container.addView(infoText("Calibrável via Diagnóstico 13.1.32.2608.", 0xFF94A3B8.toInt()))
+        container.addView(infoText("Ajustável em Config → Avançado → Diagnóstico.", 0xFF94A3B8.toInt()))
     }
 
     private fun bindSensors(container: LinearLayout) {
@@ -215,16 +229,20 @@ class LauncherWidgetAdapter(
             })
             return
         }
-        presets.take(3).forEach { preset ->
+        presets.take(3).forEachIndexed { idx, preset ->
             val label = if (preset.isSingleFullscreen) preset.name else "${preset.name} (${preset.ratioPercent}%)"
-            container.addView(compactOutlinedButton(label) {
+            val btn = pillButton(label, primary = idx == 0) {
                 callbacks.onLaunchSplitPreset(preset)
-            })
+            }
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36)).apply {
+                bottomMargin = dp(6)
+            }
+            container.addView(btn, lp)
         }
     }
 
     private fun bindAudioBass(container: LinearLayout) {
-        val label = infoText("Bass Boost: ${prefs.bassBoostStrength / 10}% (${prefs.eqPreset})", 0xFFF8FAFC.toInt())
+        val label = infoText("Bass Boost: ${prefs.bassBoostStrength / 10}% (${prefs.eqPreset})", 0xFFE2E8F0.toInt())
         container.addView(switchRow("Bass & EQ Global", prefs.eqEnabled) {
             callbacks.onEqToggleChanged(it)
         })
@@ -232,6 +250,8 @@ class LauncherWidgetAdapter(
         container.addView(SeekBar(context).apply {
             max = 1000
             progress = prefs.bassBoostStrength
+            progressTintList = ColorStateList.valueOf(0xFFECEFF4.toInt())
+            thumbTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     label.text = "Bass Boost: ${progress / 10}% (${prefs.eqPreset})"
@@ -251,11 +271,14 @@ class LauncherWidgetAdapter(
         container.addView(switchRow("Manter Wi-Fi Ligado (CarPlay/AA)", prefs.keepWifiOn) {
             prefs.keepWifiOn = it
         })
-        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        val btnHot = compactOutlinedButton("Resfriar Agora") { callbacks.onHotDayStartNow() }
-        val btnDefrost = compactOutlinedButton("Desembaçar") { callbacks.onVehicleAction(VehicleAction.AC_DEFROST) }
-        row.addView(btnHot, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 6 })
-        row.addView(btnDefrost, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(4), 0, 0)
+        }
+        val btnHot = pillButton("Resfriar agora", primary = true) { callbacks.onHotDayStartNow() }
+        val btnDefrost = pillButton("Desembaçar", primary = false) { callbacks.onVehicleAction(VehicleAction.AC_DEFROST) }
+        row.addView(btnHot, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(6) })
+        row.addView(btnDefrost, LinearLayout.LayoutParams(0, dp(36), 1f))
         container.addView(row)
     }
 
@@ -305,18 +328,23 @@ class LauncherWidgetAdapter(
     }
 
     private fun bindVoiceMaintenance(container: LinearLayout) {
-        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(compactOutlinedButton("Voz") { callbacks.onStartVoice() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 4 })
-        row.addView(compactOutlinedButton("Backup") { callbacks.onBackupNow() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 4 })
-        row.addView(compactOutlinedButton("OTA") { callbacks.onCheckOta() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(4), 0, 0)
+        }
+        row.addView(pillButton("Voz", primary = true) { callbacks.onStartVoice() }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(6) })
+        row.addView(pillButton("Backup", primary = false) { callbacks.onBackupNow() }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(6) })
+        row.addView(pillButton("OTA", primary = false) { callbacks.onCheckOta() }, LinearLayout.LayoutParams(0, dp(36), 1f))
         container.addView(row)
     }
+
+    private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
 
     private fun infoText(text: String, color: Int): TextView = TextView(context).apply {
         this.text = text
         setTextColor(color)
         textSize = 11.5f
-        setPadding(0, 1, 0, 4)
+        setPadding(0, dp(2), 0, dp(4))
     }
 
     private fun switchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit): SwitchMaterial =
@@ -324,32 +352,39 @@ class LauncherWidgetAdapter(
             text = label
             isChecked = checked
             setTextColor(0xFFF8FAFC.toInt())
-            textSize = 11.5f
-            minHeight = 0
-            setPadding(0, 2, 0, 2)
+            textSize = 12f
+            trackTintList = ContextCompat.getColorStateList(context, R.color.switch_track_obsidian)
+            thumbTintList = ContextCompat.getColorStateList(context, R.color.switch_thumb_obsidian)
+            minHeight = dp(38)
+            setPadding(0, dp(2), 0, dp(2))
             setOnCheckedChangeListener { _, isChecked -> onChange(isChecked) }
         }
 
-    private fun actionButton(label: String, onClick: () -> Unit): MaterialButton =
-        MaterialButton(context).apply {
+    private fun pillButton(label: String, primary: Boolean, onClick: () -> Unit): TextView =
+        TextView(context).apply {
             text = label
-            textSize = 11.5f
-            setTextColor(0xFF041019.toInt())
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            insetTop = 2
-            insetBottom = 2
+            gravity = Gravity.CENTER
+            textSize = 12f
+            setTypeface(typeface, Typeface.BOLD)
+            setBackgroundResource(if (primary) R.drawable.bg_btn_primary_obsidian else R.drawable.bg_btn_secondary_obsidian)
+            setTextColor(if (primary) 0xFF0B0F17.toInt() else 0xFFE2E8F0.toInt())
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            isClickable = true
+            isFocusable = true
             setOnClickListener { onClick() }
         }
 
-    private fun compactOutlinedButton(label: String, onClick: () -> Unit): MaterialButton =
-        MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-            text = label
-            textSize = 10.5f
-            minHeight = 0
-            minWidth = 0
-            insetTop = 2
-            insetBottom = 2
-            setPadding(8, 6, 8, 6)
-            setOnClickListener { onClick() }
+    private fun actionButton(label: String, onClick: () -> Unit): TextView =
+        pillButton(label, primary = true, onClick = onClick).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38)).apply {
+                topMargin = dp(6)
+            }
+        }
+
+    private fun compactOutlinedButton(label: String, onClick: () -> Unit): TextView =
+        pillButton(label, primary = false, onClick = onClick).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36)).apply {
+                topMargin = dp(4)
+            }
         }
 }

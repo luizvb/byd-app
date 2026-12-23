@@ -1234,6 +1234,6 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun toast(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        br.com.songplus.companion.ui.AppToast.show(this, message)
     }
 }
