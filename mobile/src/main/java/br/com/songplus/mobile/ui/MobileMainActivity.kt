@@ -54,6 +54,7 @@ class MobileMainActivity : AppCompatActivity() {
     private var camRefreshJob: Job? = null
     private var pendingSaveContent: ByteArray? = null
     private var activeTabId: Int = R.id.nav_home
+    private var isSwitchingTab: Boolean = false
 
     private val saveDocLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("*/*")
@@ -239,25 +240,33 @@ class MobileMainActivity : AppCompatActivity() {
 
     private fun setupBottomNav() {
         binding.bottomNav.setOnItemSelectedListener { item ->
-            selectTab(item.itemId)
+            if (!isSwitchingTab) {
+                selectTab(item.itemId)
+            }
             true
         }
     }
 
     fun selectTab(menuItemId: Int) {
-        activeTabId = menuItemId
-        binding.tabHome.root.visibility = if (menuItemId == R.id.nav_home) View.VISIBLE else View.GONE
-        binding.tabBattery.root.visibility = if (menuItemId == R.id.nav_battery) View.VISIBLE else View.GONE
-        binding.tabCameras.root.visibility = if (menuItemId == R.id.nav_cameras) View.VISIBLE else View.GONE
-        binding.tabControls.root.visibility = if (menuItemId == R.id.nav_controls) View.VISIBLE else View.GONE
-        binding.tabOptions.root.visibility = if (menuItemId == R.id.nav_options) View.VISIBLE else View.GONE
-        if (binding.bottomNav.selectedItemId != menuItemId) {
-            binding.bottomNav.selectedItemId = menuItemId
-        }
-        if (menuItemId == R.id.nav_cameras && prefs.cameraAutoRefreshEnabled) {
-            startCameraAutoRefresh()
-        } else {
-            camRefreshJob?.cancel()
+        if (isSwitchingTab) return
+        isSwitchingTab = true
+        try {
+            activeTabId = menuItemId
+            binding.tabHome.root.visibility = if (menuItemId == R.id.nav_home) View.VISIBLE else View.GONE
+            binding.tabBattery.root.visibility = if (menuItemId == R.id.nav_battery) View.VISIBLE else View.GONE
+            binding.tabCameras.root.visibility = if (menuItemId == R.id.nav_cameras) View.VISIBLE else View.GONE
+            binding.tabControls.root.visibility = if (menuItemId == R.id.nav_controls) View.VISIBLE else View.GONE
+            binding.tabOptions.root.visibility = if (menuItemId == R.id.nav_options) View.VISIBLE else View.GONE
+            if (binding.bottomNav.selectedItemId != menuItemId) {
+                binding.bottomNav.selectedItemId = menuItemId
+            }
+            if (menuItemId == R.id.nav_cameras && prefs.cameraAutoRefreshEnabled) {
+                startCameraAutoRefresh()
+            } else {
+                camRefreshJob?.cancel()
+            }
+        } finally {
+            isSwitchingTab = false
         }
     }
 

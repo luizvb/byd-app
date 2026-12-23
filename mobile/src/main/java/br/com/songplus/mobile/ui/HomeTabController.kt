@@ -49,7 +49,7 @@ class HomeTabController(
         val tankLiters = bundle.history.parameters.fuelTankCapacityLiters
 
         binding.tvHomeTotalRange.text = "${s.totalRangeKm} km"
-        binding.tvHomeRangeSplit.text = "EV ${s.evRangeKm} km · Comb. ${s.fuelRangeKm} km"
+        binding.tvHomeRangeSplit.text = "EV ${s.evRangeKm} · Comb. ${s.fuelRangeKm} km"
         binding.tvHomeSocLabel.text = "Bateria Blade · ${s.socPercent}%"
         binding.tvHomeBatteryKwh.text =
             "${"%.1f".format(ptBr, s.remainingBatteryKwh(nominalKwh))} / ${"%.1f".format(ptBr, nominalKwh)} kWh · 12V ${"%.1f".format(ptBr, s.battery12vVolts)}V"

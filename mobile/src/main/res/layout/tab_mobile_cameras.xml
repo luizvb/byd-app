@@ -28,7 +28,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:contentDescription="Preview da câmera do veículo"
-                    android:scaleType="centerCrop" />
+                    android:scaleType="fitCenter" />
 
                 <TextView
                     android:id="@+id/tvCameraPreviewEmpty"
@@ -46,7 +46,7 @@
                     android:id="@+id/tvCameraOverlayStatus"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_gravity="top|start"
+                    android:layout_gravity="bottom|start"
                     android:layout_margin="8dp"
                     android:background="#B3070B12"
                     android:paddingHorizontal="8dp"
@@ -145,9 +145,10 @@
                 android:id="@+id/btnCamSaveEvent"
                 style="@style/Widget.SongPlusMobile.Button.Primary"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="42dp"
                 android:layout_marginTop="8dp"
-                android:text="Salvar Evento Agora (Proteger em Sentinela)" />
+                android:maxLines="1"
+                android:text="Salvar Evento em Sentinela" />
         </LinearLayout>
 
         <!-- Clips List Card -->

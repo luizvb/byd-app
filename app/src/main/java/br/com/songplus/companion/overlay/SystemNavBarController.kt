@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.view.View
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import br.com.songplus.companion.adb.LocalAdbClient
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.launcher.LauncherActivity
@@ -22,8 +24,12 @@ object SystemNavBarController {
     const val HIDE_MODE_OVERSCAN = "OVERSCAN"
     const val HIDE_MODE_OVERLAY_ONLY = "OVERLAY_ONLY"
 
-    // Stable tag key (unique integer derived without needing an ids.xml file)
+    // Stable tag keys (unique integers with top byte >= 0x02, no ids.xml needed)
     private const val TAG_ORIG_PADDING_BOTTOM = 0x504C5553
+    private const val TAG_ORIG_PADDING_TOP = 0x504C5554
+    private const val TAG_INSETS_LISTENER_ATTACHED = 0x504C5555
+    private const val TAG_LAST_TOP_INSET = 0x504C5556
+    private const val TAG_LAST_DISPATCHED_TOP = 0x504C5557
 
     fun buildHideSystemNavBarCommands(mode: String, overscanPx: Int): List<String> {
         val safePx = overscanPx.coerceIn(40, 180)
@@ -117,36 +123,131 @@ object SystemNavBarController {
         runCatching { context.startActivity(intent) }
     }
 
+    internal fun buildActivitySystemUiFlags(customNavBarEnabled: Boolean): Int {
+        @Suppress("DEPRECATION")
+        return if (customNavBarEnabled) {
+            // Avoid LAYOUT_HIDE_NAVIGATION and LAYOUT_STABLE: on Android 10 / BYD DiLink 3.0
+            // those flags expand the Activity under the top status bar (y = 0) and clip the
+            // top bar of the homepage when the custom bottom bar is enabled.
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        } else {
+            View.SYSTEM_UI_FLAG_VISIBLE
+        }
+    }
+
+    internal fun computeExtraTopInsetPx(
+        dispatchedTopInset: Int,
+        decorTopInset: Int,
+        rootLocationYOnScreen: Int?
+    ): Int {
+        val dispatched = dispatchedTopInset.coerceAtLeast(0)
+        val overlap = if (rootLocationYOnScreen != null && decorTopInset > 0) {
+            (decorTopInset - rootLocationYOnScreen).coerceAtLeast(0)
+        } else {
+            0
+        }
+        return maxOf(dispatched, overlap)
+    }
+
+    private fun computeCustomBarHeightPx(activity: Activity, prefs: AppPrefs): Int {
+        val density = activity.resources.displayMetrics.density
+        return (prefs.customNavBarHeightDp * density).toInt()
+    }
+
+    private fun readDecorTopInsetPx(decor: View): Int {
+        val rootInsets = decor.rootWindowInsets ?: return 0
+        val compat = WindowInsetsCompat.toWindowInsetsCompat(rootInsets, decor)
+        return compat.getInsets(
+            WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
+        ).top.coerceAtLeast(0)
+    }
+
+    private fun updateRootPadding(
+        rootView: View,
+        originalTop: Int,
+        originalBottom: Int,
+        topInset: Int,
+        bottomBarPx: Int
+    ) {
+        val targetTop = originalTop + topInset.coerceAtLeast(0)
+        val targetBottom = originalBottom + bottomBarPx.coerceAtLeast(0)
+        rootView.setTag(TAG_LAST_TOP_INSET, topInset.coerceAtLeast(0))
+        if (rootView.paddingTop != targetTop || rootView.paddingBottom != targetBottom) {
+            rootView.setPadding(
+                rootView.paddingLeft,
+                targetTop,
+                rootView.paddingRight,
+                targetBottom
+            )
+        }
+    }
+
     @Suppress("DEPRECATION")
     fun applyActivityBottomBarInsets(activity: Activity, rootView: View, prefs: AppPrefs) {
+        val originalTop = (rootView.getTag(TAG_ORIG_PADDING_TOP) as? Int) ?: run {
+            rootView.setTag(TAG_ORIG_PADDING_TOP, rootView.paddingTop)
+            rootView.paddingTop
+        }
         val originalBottom = (rootView.getTag(TAG_ORIG_PADDING_BOTTOM) as? Int) ?: run {
             rootView.setTag(TAG_ORIG_PADDING_BOTTOM, rootView.paddingBottom)
             rootView.paddingBottom
         }
         val decor = activity.window?.decorView ?: return
-        if (prefs.customNavBarEnabled) {
-            decor.systemUiVisibility = (
-                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        decor.systemUiVisibility = buildActivitySystemUiFlags(prefs.customNavBarEnabled)
+
+        if (rootView.getTag(TAG_INSETS_LISTENER_ATTACHED) != true) {
+            rootView.setTag(TAG_INSETS_LISTENER_ATTACHED, true)
+            ViewCompat.setOnApplyWindowInsetsListener(rootView) { view, insets ->
+                if (!prefs.customNavBarEnabled) {
+                    updateRootPadding(view, originalTop, originalBottom, topInset = 0, bottomBarPx = 0)
+                    return@setOnApplyWindowInsetsListener insets
+                }
+                val dispatchedTop = insets.getInsets(
+                    WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
+                ).top.coerceAtLeast(0)
+                view.setTag(TAG_LAST_DISPATCHED_TOP, dispatchedTop)
+                val decorTop = readDecorTopInsetPx(decor)
+                val locY = if (view.isAttachedToWindow && view.isLaidOut) {
+                    IntArray(2).also { view.getLocationOnScreen(it) }[1]
+                } else {
+                    null
+                }
+                val topInset = computeExtraTopInsetPx(dispatchedTop, decorTop, locY)
+                updateRootPadding(
+                    view,
+                    originalTop,
+                    originalBottom,
+                    topInset = topInset,
+                    bottomBarPx = computeCustomBarHeightPx(activity, prefs)
                 )
-            val density = activity.resources.displayMetrics.density
-            val barPx = (prefs.customNavBarHeightDp * density).toInt()
-            rootView.setPadding(
-                rootView.paddingLeft,
-                rootView.paddingTop,
-                rootView.paddingRight,
-                originalBottom + barPx
-            )
-        } else {
-            decor.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
-            rootView.setPadding(
-                rootView.paddingLeft,
-                rootView.paddingTop,
-                rootView.paddingRight,
-                originalBottom
-            )
+                if (dispatchedTop > 0) insets.inset(0, dispatchedTop, 0, 0) else insets
+            }
         }
+
+        if (prefs.customNavBarEnabled) {
+            val lastTopInset = (rootView.getTag(TAG_LAST_TOP_INSET) as? Int) ?: 0
+            val barPx = computeCustomBarHeightPx(activity, prefs)
+            updateRootPadding(rootView, originalTop, originalBottom, lastTopInset, barPx)
+            rootView.post {
+                if (!prefs.customNavBarEnabled || !rootView.isAttachedToWindow || !rootView.isLaidOut) {
+                    return@post
+                }
+                val decorTop = readDecorTopInsetPx(decor)
+                val locY = IntArray(2).also { rootView.getLocationOnScreen(it) }[1]
+                val lastDispatchedTop = (rootView.getTag(TAG_LAST_DISPATCHED_TOP) as? Int) ?: 0
+                val topInset = computeExtraTopInsetPx(lastDispatchedTop, decorTop, locY)
+                updateRootPadding(
+                    rootView,
+                    originalTop,
+                    originalBottom,
+                    topInset = topInset,
+                    bottomBarPx = computeCustomBarHeightPx(activity, prefs)
+                )
+            }
+        } else {
+            rootView.setTag(TAG_LAST_DISPATCHED_TOP, 0)
+            updateRootPadding(rootView, originalTop, originalBottom, topInset = 0, bottomBarPx = 0)
+        }
+        ViewCompat.requestApplyInsets(rootView)
     }
 }

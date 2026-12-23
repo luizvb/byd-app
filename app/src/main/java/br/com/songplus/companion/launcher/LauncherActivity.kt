@@ -221,6 +221,17 @@ class LauncherActivity : AppCompatActivity() {
         super.onPause()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::prefs.isInitialized && ::binding.isInitialized && prefs.customNavBarEnabled) {
+            br.com.songplus.companion.overlay.SystemNavBarController.applyActivityBottomBarInsets(
+                this,
+                binding.root,
+                prefs
+            )
+        }
+    }
+
     override fun onDestroy() {
         telemetryPollJob?.cancel()
         stateObserverJob?.cancel()

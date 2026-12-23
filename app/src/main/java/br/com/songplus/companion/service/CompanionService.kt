@@ -584,8 +584,9 @@ class CompanionService : Service() {
         override fun onSplit() {
             serviceScope.launch {
                 val preset = splitPresetRepo.loadAll().firstOrNull()
-                if (preset != null) splitManager.launchPreset(preset)
+                val res = if (preset != null) splitManager.launchPreset(preset)
                 else splitManager.launchCustomSplit()
+                notifySplitResult(res)
             }
         }
 
@@ -668,8 +669,9 @@ class CompanionService : Service() {
                 } else {
                     serviceScope.launch {
                         val preset = splitPresetRepo.loadAll().firstOrNull()
-                        if (preset != null) splitManager.launchPreset(preset)
+                        val res = if (preset != null) splitManager.launchPreset(preset)
                         else splitManager.launchCustomSplit()
+                        notifySplitResult(res)
                     }
                 }
             }
@@ -684,6 +686,20 @@ class CompanionService : Service() {
         }
 
         syncSplitResizeOverlay(splitManager.activeSession)
+    }
+
+    private fun notifySplitResult(res: FreeformSplitManager.SplitResult) {
+        val summary = res.message.lines().firstOrNull().orEmpty()
+        stateStore.update { it.copy(lastActionStatus = summary) }
+        if (!res.success) {
+            mainHandler.post {
+                android.widget.Toast.makeText(
+                    this@CompanionService,
+                    summary.ifBlank { "Não foi possível abrir o Split." },
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+        }
     }
 
     fun syncSplitResizeOverlay(session: br.com.songplus.companion.split.ActiveSplitSession? = splitManager.activeSession) {

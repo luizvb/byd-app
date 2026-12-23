@@ -223,10 +223,11 @@
                     android:id="@+id/btnOptSyncNow"
                     style="@style/Widget.SongPlusMobile.Button.Primary"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="40dp"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:text="Salvar e Sync" />
+                    android:maxLines="1"
+                    android:text="Conectar" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnOptPastePairing"
@@ -292,9 +293,10 @@
                 android:id="@+id/btnExpAutonomyCsv"
                 style="@style/Widget.SongPlusMobile.Button.Secondary"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="42dp"
                 android:layout_marginTop="6dp"
-                android:text="Exportar Histórico de Autonomia &amp; Bateria (CSV)" />
+                android:maxLines="1"
+                android:text="Exportar Histórico de Autonomia (CSV)" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnExpSummaryTxt"

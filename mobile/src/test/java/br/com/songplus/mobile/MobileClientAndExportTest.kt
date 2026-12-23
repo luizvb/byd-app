@@ -241,28 +241,37 @@ class MobileClientAndExportTest {
     }
 
     private fun readHttpRaw(s: Socket): String {
-        val reader = s.getInputStream().bufferedReader(Charsets.UTF_8)
-        val headers = StringBuilder()
-        var len = 0
+        val input = s.getInputStream()
+        val headerBuf = java.io.ByteArrayOutputStream()
+        var matched = 0
         while (true) {
-            val line = reader.readLine() ?: break
-            if (line.isEmpty()) break
-            headers.appendLine(line)
-            if (line.startsWith("Content-Length:", true)) {
-                len = line.substringAfter(":").trim().toIntOrNull() ?: 0
+            val b = input.read()
+            if (b == -1) break
+            headerBuf.write(b)
+            matched = when {
+                (matched == 0 || matched == 2) && b == '\r'.code -> matched + 1
+                (matched == 1 || matched == 3) && b == '\n'.code -> matched + 1
+                else -> 0
             }
+            if (matched == 4) break
         }
+        val headers = headerBuf.toString(Charsets.UTF_8.name())
+        val len = headers.lineSequence()
+            .firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
+            ?.substringAfter(":")
+            ?.trim()
+            ?.toIntOrNull() ?: 0
         val body = if (len > 0) {
-            val buf = CharArray(len)
+            val buf = ByteArray(len)
             var total = 0
             while (total < len) {
-                val n = reader.read(buf, total, len - total)
+                val n = input.read(buf, total, len - total)
                 if (n <= 0) break
                 total += n
             }
-            String(buf, 0, total)
+            String(buf, 0, total, Charsets.UTF_8)
         } else ""
-        return headers.toString() + "\n" + body
+        return headers + "\n" + body
     }
 
     private fun writeHttp(s: Socket, contentType: String, body: ByteArray) {

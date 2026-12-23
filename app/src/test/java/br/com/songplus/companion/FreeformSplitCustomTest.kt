@@ -186,4 +186,72 @@ class FreeformSplitCustomTest {
         assertEquals("10,80,950,980", loaded.app1Bounds)
         assertEquals("960,80,1910,980", loaded.app2Bounds)
     }
+
+    @Test
+    fun splitManager_parsesAndroid13RootTaskFormatAndRejectsErrOrMissingTask() = runTest {
+        val rootTaskDump = """
+            RootTask id=54 bounds=[0,80][1147,990] displayId=0 userId=0
+             configuration={1.0 winConfig={ mWindowingMode=freeform }}
+              taskId=54: com.waze/com.waze.FreeMapAppActivity bounds=[0,80][1147,990] userId=0 visible=true
+            RootTask id=56 bounds=[0,0][1920,1080] displayId=0 userId=0
+             configuration={1.0 winConfig={ mWindowingMode=fullscreen }}
+              taskId=56: com.android.settings/com.android.settings.Settings bounds=[0,0][1920,1080] userId=0 visible=false
+        """.trimIndent()
+
+        assertEquals(null to 54, FreeformSplitManager.findStackOrTaskIdForPackage(rootTaskDump, "com.waze"))
+        assertEquals(null to 56, FreeformSplitManager.findStackOrTaskIdForPackage(rootTaskDump, "com.android.settings"))
+        assertTrue(FreeformSplitManager.isPackageInFreeform(rootTaskDump, "com.waze"))
+        assertFalse(FreeformSplitManager.isPackageInFreeform(rootTaskDump, "com.android.settings"))
+        assertFalse(FreeformSplitManager.isWindowToolResultOk("OK_SPLIT\nAPP2: com.google.android.youtube taskId=NOT_FOUND", "split"))
+        assertFalse(FreeformSplitManager.isWindowToolResultOk("ERR_SPLIT\nAPP1: fail", "split"))
+        assertTrue(FreeformSplitManager.isWindowToolResultOk("OK_SPLIT\nAPP1: ok\nAPP2: ok", "split"))
+
+        registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
+        registerLauncherApp("com.android.settings", "com.android.settings.Settings")
+
+        var verified = false
+        val fakeAdb = FakeAdb(context) { cmd ->
+            when {
+                cmd == "wm size" -> ShellResult(0, "Physical size: 1920x1080")
+                cmd.contains("AdbWindowTool split") -> ShellResult(0, "ERR_SPLIT\nAPP1: com.waze#54 mode=fullscreen\nAPP2: com.android.settings#56 mode=fullscreen")
+                cmd == "am stack list" -> ShellResult(
+                    0,
+                    if (verified) rootTaskDump.replace("mWindowingMode=fullscreen", "mWindowingMode=freeform") else rootTaskDump
+                )
+                cmd.startsWith("am task resize 56") -> {
+                    verified = true
+                    ShellResult(0, "")
+                }
+                else -> ShellResult(0, "ok")
+            }
+        }
+        val manager = FreeformSplitManager(context, fakeAdb, prefs)
+        val res = manager.launchCustomSplit("com.waze", "com.android.settings", ratioPercent = 60)
+        assertTrue(res.success)
+        assertTrue(fakeAdb.commands.any { it.contains("am start --windowingMode 5 -f 0x10000000 -n com.android.settings/") })
+        assertTrue(fakeAdb.commands.any { it.startsWith("am task resize 54 0 80 1147 990") })
+        assertTrue(fakeAdb.commands.any { it.startsWith("am task resize 56 1155 80 1920 990") })
+    }
+
+    @Test
+    fun splitManager_reportsFailureWhenAppExitsBeforeSplit() = runTest {
+        registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
+        registerLauncherApp("com.google.android.youtube", "com.google.android.youtube.HomeActivity")
+
+        val fakeAdb = FakeAdb(context) { cmd ->
+            when {
+                cmd == "wm size" -> ShellResult(0, "Physical size: 1920x1080")
+                cmd.contains("AdbWindowTool split") -> ShellResult(
+                    0,
+                    "ERR_SPLIT\nAPP1: com.waze#54 rsz=OK mode5=WCT_OK task=OK | stack#54 mode=freeform bounds=Rect(0, 80 - 1338, 990)\nAPP2: com.google.android.youtube taskId=NOT_FOUND | bounds=?"
+                )
+                cmd == "am stack list" -> ShellResult(0, "RootTask id=54 bounds=[0,80][1338,990]\n  taskId=54: com.waze/com.waze.FreeMapAppActivity")
+                else -> ShellResult(0, "ok")
+            }
+        }
+        val manager = FreeformSplitManager(context, fakeAdb, prefs)
+        val res = manager.launchCustomSplit("com.waze", "com.google.android.youtube", ratioPercent = 70)
+        assertFalse(res.success)
+        assertTrue(res.message.contains("com.google.android.youtube"))
+    }
 }

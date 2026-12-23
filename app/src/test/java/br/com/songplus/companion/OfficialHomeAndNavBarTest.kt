@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.view.View
 import android.widget.TextView
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import br.com.songplus.companion.adb.LocalAdbClient
 import br.com.songplus.companion.adb.ShellResult
@@ -226,5 +229,65 @@ class OfficialHomeAndNavBarTest {
         @Suppress("DEPRECATION")
         activity.onBackPressed()
         assertFalse("Pressing Back on official Home must not finish LauncherActivity", activity.isFinishing)
+    }
+
+    @Test
+    fun applyActivityBottomBarInsets_doesNotDrawUnderStatusBarAndHandlesTopInsets() {
+        @Suppress("DEPRECATION")
+        val enabledFlags = SystemNavBarController.buildActivitySystemUiFlags(true)
+        @Suppress("DEPRECATION")
+        assertEquals(0, enabledFlags and View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
+        @Suppress("DEPRECATION")
+        assertEquals(0, enabledFlags and View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
+        @Suppress("DEPRECATION")
+        assertEquals(0, enabledFlags and View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
+        @Suppress("DEPRECATION")
+        assertTrue((enabledFlags and View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) != 0)
+        @Suppress("DEPRECATION")
+        assertTrue((enabledFlags and View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY) != 0)
+        @Suppress("DEPRECATION")
+        assertEquals(View.SYSTEM_UI_FLAG_VISIBLE, SystemNavBarController.buildActivitySystemUiFlags(false))
+
+        // Pure overlap calculation avoids double-padding when DecorView already shifted root down
+        assertEquals(0, SystemNavBarController.computeExtraTopInsetPx(0, decorTopInset = 80, rootLocationYOnScreen = 80))
+        assertEquals(80, SystemNavBarController.computeExtraTopInsetPx(0, decorTopInset = 80, rootLocationYOnScreen = 0))
+        assertEquals(48, SystemNavBarController.computeExtraTopInsetPx(0, decorTopInset = 80, rootLocationYOnScreen = 32))
+        assertEquals(80, SystemNavBarController.computeExtraTopInsetPx(80, decorTopInset = 80, rootLocationYOnScreen = 0))
+        assertEquals(0, SystemNavBarController.computeExtraTopInsetPx(0, decorTopInset = 80, rootLocationYOnScreen = null))
+
+        prefs.customNavBarEnabled = true
+        prefs.customNavBarHeightDp = 56
+        val controller = Robolectric.buildActivity(LauncherActivity::class.java).setup()
+        val activity = controller.get()
+        val content = activity.findViewById<android.view.ViewGroup>(android.R.id.content)
+        val root = content.getChildAt(0)
+        val expectedBarPx = (56 * activity.resources.displayMetrics.density).toInt()
+
+        @Suppress("DEPRECATION")
+        assertEquals(enabledFlags, activity.window.decorView.systemUiVisibility)
+        assertEquals(0, root.paddingTop)
+        assertEquals(expectedBarPx, root.paddingBottom)
+
+        // If the OEM ROM passes an unconsumed status bar top inset, rootView pads top and consumes it
+        val statusBarInsets = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 64, 0, 0))
+            .build()
+        val remaining = ViewCompat.dispatchApplyWindowInsets(root, statusBarInsets)
+        assertEquals(64, root.paddingTop)
+        assertEquals(expectedBarPx, root.paddingBottom)
+        assertEquals(0, remaining.getInsets(WindowInsetsCompat.Type.statusBars()).top)
+
+        // Re-applying insets (idempotency check) does not accumulate padding
+        SystemNavBarController.applyActivityBottomBarInsets(activity, root, prefs)
+        assertEquals(64, root.paddingTop)
+        assertEquals(expectedBarPx, root.paddingBottom)
+
+        // Disabling the custom bottom bar cleanly restores original paddings and system UI flags
+        prefs.customNavBarEnabled = false
+        SystemNavBarController.applyActivityBottomBarInsets(activity, root, prefs)
+        @Suppress("DEPRECATION")
+        assertEquals(View.SYSTEM_UI_FLAG_VISIBLE, activity.window.decorView.systemUiVisibility)
+        assertEquals(0, root.paddingTop)
+        assertEquals(0, root.paddingBottom)
     }
 }

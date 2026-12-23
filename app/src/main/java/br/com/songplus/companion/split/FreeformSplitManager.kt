@@ -247,6 +247,67 @@ class FreeformSplitManager(
                 "CLASSPATH=\"\$APK\" app_process /system/bin " +
                 "br.com.songplus.companion.split.AdbWindowTool $args"
         }
+
+        fun findStackOrTaskIdForPackage(stackListOutput: String, packageName: String): Pair<Int?, Int?> {
+            var currentStackId: Int? = null
+            var currentRootTaskId: Int? = null
+            var matchedStackId: Int? = null
+            var matchedTaskId: Int? = null
+            val stackRegex = Regex("""Stack id=(\d+)""")
+            val rootTaskRegex = Regex("""RootTask id=(\d+)""")
+            val taskLineRegex = Regex("""taskId=(\d+):\s*(\S+)""")
+            for (line in stackListOutput.lineSequence()) {
+                stackRegex.find(line)?.let {
+                    currentStackId = it.groupValues[1].toIntOrNull()
+                    currentRootTaskId = null
+                }
+                rootTaskRegex.find(line)?.let {
+                    currentRootTaskId = it.groupValues[1].toIntOrNull()
+                    currentStackId = null
+                }
+                val taskMatch = taskLineRegex.find(line)
+                if (taskMatch != null) {
+                    val tid = taskMatch.groupValues[1].toIntOrNull()
+                    val name = taskMatch.groupValues[2]
+                    if (name == packageName || name.startsWith("$packageName/")) {
+                        if (matchedTaskId == null) {
+                            matchedStackId = currentStackId
+                            matchedTaskId = tid ?: currentRootTaskId
+                        }
+                    }
+                } else if (line.contains("$packageName/") && matchedTaskId == null) {
+                    matchedStackId = currentStackId
+                    matchedTaskId = currentRootTaskId
+                }
+            }
+            return matchedStackId to matchedTaskId
+        }
+
+        fun isPackageInFreeform(stackListOutput: String, packageName: String): Boolean {
+            var currentMode = ""
+            for (line in stackListOutput.lineSequence()) {
+                if (line.startsWith("Stack id=") || line.startsWith("RootTask id=")) {
+                    currentMode = ""
+                }
+                Regex("""mWindowingMode=([a-z-]+)""").find(line)?.let {
+                    currentMode = it.groupValues[1]
+                }
+                if (line.contains("$packageName/")) {
+                    return currentMode == "freeform"
+                }
+            }
+            return false
+        }
+
+        fun isWindowToolResultOk(output: String, expectedAction: String): Boolean {
+            val okToken = if (expectedAction == "resize") "OK_RESIZE" else "OK_SPLIT"
+            val lines = output.lines().map { it.trim() }
+            val hasOk = lines.any { it == okToken || it == "OK_SPLIT" || it == "OK_RESIZE" }
+            val hasErr = lines.any {
+                it.startsWith("ERR") || it.contains("taskId=NOT_FOUND")
+            }
+            return hasOk && !hasErr
+        }
     }
 
     suspend fun launchPreset(preset: SplitPreset): SplitResult {
@@ -539,8 +600,7 @@ class FreeformSplitManager(
         )
         val toolRes = adb.shell(toolCmd, host, port)
         val toolOut = listOf(toolRes.output, toolRes.error).filter { it.isNotBlank() }.joinToString("\n").trim()
-        val okToken = if (action == "resize") "OK_RESIZE" else "OK_SPLIT"
-        val ok = toolRes.isSuccess && (toolOut.contains(okToken) || toolOut.contains("OK_SPLIT") || toolOut.contains("OK_RESIZE"))
+        val ok = toolRes.isSuccess && isWindowToolResultOk(toolOut, action)
 
         if (ok) {
             val detailLines = toolOut.lines().filter { it.startsWith("APP1:") || it.startsWith("APP2:") }
@@ -556,27 +616,89 @@ class FreeformSplitManager(
             )
         }
 
-        // Fallback if app_process was blocked: resize stacks directly via am stack resize
+        // If WindowTool explicitly reported a missing task (app failed to stay open / crashed),
+        // avoid masking that with a silent fallback success.
+        val missingPkg = when {
+            toolOut.contains("$pkg1 taskId=NOT_FOUND") -> pkg1
+            toolOut.contains("$pkg2 taskId=NOT_FOUND") -> pkg2
+            else -> null
+        }
+
+        // Fallback if app_process was blocked or window mode could not be updated via binder:
+        // Android 10 uses `am stack resize <stackId> l t r b`;
+        // Android 11+ uses `am start --windowingMode 5` + `am task resizeable` + `am task resize <taskId> l t r b`.
         val stackList = adb.shell("am stack list", host, port).output
-        val s1 = findStackIdForPackage(stackList, pkg1)
-        val s2 = findStackIdForPackage(stackList, pkg2)
+        val isRootTaskFormat = stackList.contains("RootTask id=")
+        val (s1, t1) = findStackOrTaskIdForPackage(stackList, pkg1)
+        val (s2, t2) = findStackOrTaskIdForPackage(stackList, pkg2)
         val notes = mutableListOf<String>()
         notes.add("WindowTool: ${toolOut.lines().firstOrNull() ?: "sem saída"}")
-        var fallbackOk = false
-        if (s1 != null) {
-            val rs1 = adb.shell("am stack resize $s1 ${a1.toArgs()}", host, port)
-            notes.add("Fallback stack#$s1 → [${a1.toCsv()}] ${if (rs1.isSuccess) "OK" else rs1.error}")
-            fallbackOk = rs1.isSuccess
+        if (missingPkg != null) {
+            notes.add("App não permaneceu aberto: $missingPkg")
+            return SplitResult(
+                success = false,
+                message = "Não foi possível dividir: $missingPkg não permaneceu aberto.\n" + notes.joinToString("\n")
+            )
         }
-        if (s2 != null) {
-            val rs2 = adb.shell("am stack resize $s2 ${a2.toArgs()}", host, port)
-            notes.add("Fallback stack#$s2 → [${a2.toCsv()}] ${if (rs2.isSuccess) "OK" else rs2.error}")
-            fallbackOk = fallbackOk && rs2.isSuccess
+
+        var fallbackOk1 = false
+        var fallbackOk2 = false
+        if (isRootTaskFormat) {
+            fallbackOk1 = applyFallbackRootTask(pkg1, t1, a1, stackList, host, port, notes)
+            fallbackOk2 = applyFallbackRootTask(pkg2, t2, a2, stackList, host, port, notes)
+            if (fallbackOk1 && fallbackOk2) {
+                val verifyList = adb.shell("am stack list", host, port).output
+                fallbackOk1 = isPackageInFreeform(verifyList, pkg1)
+                fallbackOk2 = isPackageInFreeform(verifyList, pkg2)
+                if (!fallbackOk1) notes.add("Verificação: $pkg1 não está em modo freeform")
+                if (!fallbackOk2) notes.add("Verificação: $pkg2 não está em modo freeform")
+            }
+        } else {
+            if (s1 != null) {
+                val rs1 = adb.shell("am stack resize $s1 ${a1.toArgs()}", host, port)
+                notes.add("Fallback stack#$s1 → [${a1.toCsv()}] ${if (rs1.isSuccess) "OK" else rs1.error}")
+                fallbackOk1 = rs1.isSuccess
+            }
+            if (s2 != null) {
+                val rs2 = adb.shell("am stack resize $s2 ${a2.toArgs()}", host, port)
+                notes.add("Fallback stack#$s2 → [${a2.toCsv()}] ${if (rs2.isSuccess) "OK" else rs2.error}")
+                fallbackOk2 = rs2.isSuccess
+            }
         }
+
         return SplitResult(
-            success = fallbackOk,
+            success = fallbackOk1 && fallbackOk2,
             message = "Tela ${layout.screenW}x${layout.screenH} (${layout.ratioPercent}% / ${100 - layout.ratioPercent}%)\n" + notes.joinToString("\n")
         )
+    }
+
+    private suspend fun applyFallbackRootTask(
+        pkg: String,
+        taskId: Int?,
+        rect: WindowRect,
+        stackList: String,
+        host: String,
+        port: Int,
+        notes: MutableList<String>
+    ): Boolean {
+        val id = taskId ?: run {
+            notes.add("Fallback $pkg: taskId não encontrado")
+            return false
+        }
+        if (!isPackageInFreeform(stackList, pkg)) {
+            val comp = resolveComponentWithAdbFallback(pkg)
+            if (comp != null) {
+                adb.shell("am start --windowingMode 5 -f 0x10000000 -n $comp", host, port)
+            } else {
+                adb.shell("am start --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p $pkg", host, port)
+            }
+            delay(200)
+        }
+        adb.shell("am task resizeable $id 3", host, port)
+        val res = adb.shell("am task resize $id ${rect.toArgs()}", host, port)
+        val ok = res.isSuccess && !res.output.contains("Exception") && !res.error.contains("Exception")
+        notes.add("Fallback task#$id → [${rect.toCsv()}] ${if (ok) "OK" else res.error.ifBlank { res.output }}")
+        return ok
     }
 
     private suspend fun startAppViaAdb(
@@ -624,16 +746,6 @@ class FreeformSplitManager(
         return pkg
     }
 
-    private fun findStackIdForPackage(stackListOutput: String, packageName: String): Int? {
-        var currentStack: Int? = null
-        var matched: Int? = null
-        val stackRegex = Regex("""Stack id=(\d+)""")
-        for (line in stackListOutput.lineSequence()) {
-            stackRegex.find(line)?.let { currentStack = it.groupValues[1].toIntOrNull() }
-            if (line.contains("$packageName/")) {
-                matched = currentStack
-            }
-        }
-        return matched
-    }
+    private fun findStackIdForPackage(stackListOutput: String, packageName: String): Int? =
+        findStackOrTaskIdForPackage(stackListOutput, packageName).first
 }

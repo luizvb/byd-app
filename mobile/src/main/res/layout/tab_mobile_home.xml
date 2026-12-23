@@ -53,9 +53,10 @@
                         android:id="@+id/tvHomeRangeSplit"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="EV 52 km · Comb. 815 km"
+                        android:maxLines="1"
+                        android:text="EV 52 · Comb. 815 km"
                         android:textColor="@color/accent_cyan"
-                        android:textSize="12.5sp" />
+                        android:textSize="11.5sp" />
                 </LinearLayout>
 
                 <ImageView

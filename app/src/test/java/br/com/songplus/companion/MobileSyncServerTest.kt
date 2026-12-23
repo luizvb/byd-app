@@ -222,7 +222,7 @@ class MobileSyncServerTest {
             }
             val pushRes = manager.pushTelemetryNow()
             pushServer.await()
-            assertTrue(pushRes.isSuccess)
+            assertTrue("push failed: ${pushRes.exceptionOrNull()}", pushRes.isSuccess)
             assertTrue(capturedPut.startsWith("PUT /songplus/telemetry"))
             assertTrue(capturedPut.contains("\"socPercent\":64"))
             assertTrue(capturedPut.contains("X-SongPlus-Token: TOK999"))
@@ -261,28 +261,37 @@ class MobileSyncServerTest {
     }
 
     private fun readHttpRaw(s: java.net.Socket): String {
-        val reader = s.getInputStream().bufferedReader(Charsets.UTF_8)
-        val headers = StringBuilder()
-        var contentLen = 0
+        val input = s.getInputStream()
+        val headerBuf = java.io.ByteArrayOutputStream()
+        var matched = 0
         while (true) {
-            val line = reader.readLine() ?: break
-            if (line.isEmpty()) break
-            headers.appendLine(line)
-            if (line.startsWith("Content-Length:", true)) {
-                contentLen = line.substringAfter(":").trim().toIntOrNull() ?: 0
+            val b = input.read()
+            if (b == -1) break
+            headerBuf.write(b)
+            matched = when {
+                (matched == 0 || matched == 2) && b == '\r'.code -> matched + 1
+                (matched == 1 || matched == 3) && b == '\n'.code -> matched + 1
+                else -> 0
             }
+            if (matched == 4) break
         }
+        val headers = headerBuf.toString(Charsets.UTF_8.name())
+        val contentLen = headers.lineSequence()
+            .firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
+            ?.substringAfter(":")
+            ?.trim()
+            ?.toIntOrNull() ?: 0
         val body = if (contentLen > 0) {
-            val buf = CharArray(contentLen)
+            val bodyBytes = ByteArray(contentLen)
             var total = 0
             while (total < contentLen) {
-                val n = reader.read(buf, total, contentLen - total)
+                val n = input.read(bodyBytes, total, contentLen - total)
                 if (n <= 0) break
                 total += n
             }
-            String(buf, 0, total)
+            String(bodyBytes, 0, total, Charsets.UTF_8)
         } else ""
-        return headers.toString() + "\n" + body
+        return headers + "\n" + body
     }
 
     private fun writeHttpJson(s: java.net.Socket, body: String) {
