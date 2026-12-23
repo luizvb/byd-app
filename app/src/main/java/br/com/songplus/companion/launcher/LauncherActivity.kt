@@ -146,6 +146,9 @@ class LauncherActivity : AppCompatActivity() {
         updateContextTabs()
         refreshProfilePill()
         updateGreetingAndDate()
+        if (intent?.getBooleanExtra(CompanionService.EXTRA_OPEN_CLIMATE, false) == true) {
+            binding.root.post { openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC) }
+        }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -154,11 +157,27 @@ class LauncherActivity : AppCompatActivity() {
         if (intent?.getBooleanExtra(CompanionService.EXTRA_OPEN_TRIP_SUMMARY, false) == true) {
             maybeShowPendingTripSummary()
         }
+        if (intent?.getBooleanExtra(CompanionService.EXTRA_OPEN_CLIMATE, false) == true) {
+            openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC)
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (showingWidgetsBoard) {
+            setBoardVisible(false)
+        }
+        // Stay on Official Home launcher (never close Home on Back press)
     }
 
     override fun onResume() {
         super.onResume()
         isResumed = true
+        br.com.songplus.companion.overlay.SystemNavBarController.applyActivityBottomBarInsets(
+            this,
+            binding.root,
+            prefs
+        )
         companionService?.let { svc ->
             if (!serviceForegroundNotified) {
                 svc.onActivityForeground()
@@ -574,12 +593,12 @@ class LauncherActivity : AppCompatActivity() {
         binding.btnOverlays.setOnClickListener { showOverlaysDialog() }
         binding.btnBydHome.setOnClickListener {
             prefs.pauseHomeInterceptUntilMs = System.currentTimeMillis() + 20_000L
-            val bydHome = packageManager.getLaunchIntentForPackage("com.byd.wallpaperhome")
-                ?: Intent(Intent.ACTION_MAIN).apply {
-                    addCategory(Intent.CATEGORY_HOME)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val bydHome = OfficialHomeManager.findStockBydHomeIntent(this)
+            if (bydHome != null) {
+                runCatching { startActivity(bydHome) }.onFailure {
+                    toast("Tela BYD original não encontrada.")
                 }
-            runCatching { startActivity(bydHome) }.onFailure {
+            } else {
                 toast("Tela BYD original não encontrada.")
             }
         }
@@ -1146,17 +1165,46 @@ class LauncherActivity : AppCompatActivity() {
 
     private fun showOverlaysDialog() {
         val items = arrayOf(
+            "Barra Inferior do Android (Substituir Botões): ${if (prefs.customNavBarEnabled) "ON" else "OFF"}",
+            "Personalizar Barra Inferior",
             "Quick Button Flutuante: ${if (prefs.floatingQuickButtonEnabled) "ON" else "OFF"}",
             "Mini-Janela Telemetria: ${if (prefs.floatingTelemetryEnabled) "ON" else "OFF"}",
             "Alça de Redimensionamento do Split: ${if (prefs.splitResizeHandleEnabled) "ON" else "OFF"}"
         )
         AlertDialog.Builder(this)
-            .setTitle("Janelas Flutuantes (Overlays)")
+            .setTitle("Janelas Flutuantes & Barra Inferior")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> prefs.floatingQuickButtonEnabled = !prefs.floatingQuickButtonEnabled
-                    1 -> prefs.floatingTelemetryEnabled = !prefs.floatingTelemetryEnabled
-                    2 -> prefs.splitResizeHandleEnabled = !prefs.splitResizeHandleEnabled
+                    0 -> {
+                        val next = !prefs.customNavBarEnabled
+                        val svc = companionService
+                        if (svc != null) {
+                            lifecycleScope.launch {
+                                val (_, msg) = svc.setCustomNavBarEnabled(next)
+                                br.com.songplus.companion.overlay.SystemNavBarController
+                                    .applyActivityBottomBarInsets(this@LauncherActivity, binding.root, prefs)
+                                toast(msg)
+                            }
+                        } else {
+                            prefs.customNavBarEnabled = next
+                            br.com.songplus.companion.overlay.SystemNavBarController
+                                .applyActivityBottomBarInsets(this, binding.root, prefs)
+                        }
+                        return@setItems
+                    }
+                    1 -> {
+                        val repo = companionService?.navBarRepo
+                            ?: br.com.songplus.companion.data.NavBarRepository(this)
+                        br.com.songplus.companion.ui.NavBarConfigDialog.show(this, prefs, repo) {
+                            companionService?.syncCustomNavBar(applySystemHide = true)
+                            br.com.songplus.companion.overlay.SystemNavBarController
+                                .applyActivityBottomBarInsets(this, binding.root, prefs)
+                        }
+                        return@setItems
+                    }
+                    2 -> prefs.floatingQuickButtonEnabled = !prefs.floatingQuickButtonEnabled
+                    3 -> prefs.floatingTelemetryEnabled = !prefs.floatingTelemetryEnabled
+                    4 -> prefs.splitResizeHandleEnabled = !prefs.splitResizeHandleEnabled
                 }
                 companionService?.syncOverlays()
                 toast("Overlays atualizados (requer permissão 'Sobrepor a outros apps').")

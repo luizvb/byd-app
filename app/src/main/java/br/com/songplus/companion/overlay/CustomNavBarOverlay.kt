@@ -466,7 +466,7 @@ class CustomNavBarOverlay(
         val host = resolveHost() ?: return
         hideAppDrawer()
 
-        val apps = runCatching { InstalledAppsCatalog.loadLaunchableApps(context) }.getOrDefault(emptyList())
+        val apps = runCatching { InstalledAppsCatalog.loadApps(context) }.getOrDefault(emptyList())
         val drawer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(12))

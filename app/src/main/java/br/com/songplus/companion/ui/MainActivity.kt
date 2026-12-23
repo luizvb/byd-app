@@ -34,6 +34,8 @@ import br.com.songplus.companion.data.TripAndBatteryRepository
 import br.com.songplus.companion.databinding.ActivityMainBinding
 import br.com.songplus.companion.extras.OtaUpdateChecker
 import br.com.songplus.companion.launcher.LauncherActivity
+import br.com.songplus.companion.launcher.OfficialHomeManager
+import br.com.songplus.companion.overlay.SystemNavBarController
 import br.com.songplus.companion.service.CompanionService
 import br.com.songplus.companion.service.SongPlusAccessibilityService
 import kotlinx.coroutines.Job
@@ -148,6 +150,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         isResumed = true
+        SystemNavBarController.applyActivityBottomBarInsets(this, binding.root, prefs)
         syncUiFromPrefs()
         refreshPresetPillHighlights()
         companionService?.let { svc ->
@@ -283,6 +286,10 @@ class MainActivity : AppCompatActivity() {
             val a11yActive = SongPlusAccessibilityService.isEnabledInSettings(this)
             binding.btnEnableHomeAdb.text = if (a11yActive) "Casa Ativa ✓" else "Ativar Casa (1 toque)"
 
+            binding.switchCustomNavBar.isChecked = prefs.customNavBarEnabled
+            binding.switchHideSystemNavBar.isChecked = prefs.hideSystemNavBarViaAdb
+            refreshHomeAndNavStatus()
+
             binding.switchAutoContext.isChecked = prefs.autoSwitchContext
             binding.switchEco.isChecked = prefs.ecoModeEnabled
             binding.switchHighRegen.isChecked = prefs.highRegenEnabled
@@ -364,6 +371,115 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+
+        binding.btnSetOfficialHome.setOnClickListener {
+            val svc = companionService
+            if (svc == null) {
+                launchDefaultHomeChooser()
+                return@setOnClickListener
+            }
+            lifecycleScope.launch {
+                val result = svc.setAsOfficialHomeViaAdb()
+                toast(result.summary)
+                syncUiFromPrefs()
+                if (result.needsManualChooser) {
+                    launchDefaultHomeChooser()
+                }
+            }
+        }
+
+        binding.btnRestoreBydHome.setOnClickListener {
+            val svc = companionService
+            if (svc == null) {
+                runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+                return@setOnClickListener
+            }
+            lifecycleScope.launch {
+                val result = svc.restoreStockBydHomeViaAdb()
+                toast(result.summary)
+                syncUiFromPrefs()
+                if (result.needsManualChooser) {
+                    runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+                }
+            }
+        }
+
+        binding.switchCustomNavBar.setOnCheckedChangeListener { _, checked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            val svc = companionService
+            if (svc == null) {
+                prefs.customNavBarEnabled = checked
+                SystemNavBarController.applyActivityBottomBarInsets(this, binding.root, prefs)
+                refreshHomeAndNavStatus()
+                return@setOnCheckedChangeListener
+            }
+            lifecycleScope.launch {
+                val (ok, msg) = svc.setCustomNavBarEnabled(checked)
+                SystemNavBarController.applyActivityBottomBarInsets(this@MainActivity, binding.root, prefs)
+                refreshHomeAndNavStatus()
+                toast(msg)
+                if (checked && !ok) {
+                    openAccessibilitySettingsFallback()
+                }
+            }
+        }
+
+        binding.switchHideSystemNavBar.setOnCheckedChangeListener { _, checked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            prefs.hideSystemNavBarViaAdb = checked
+            companionService?.syncCustomNavBar(applySystemHide = true)
+            refreshHomeAndNavStatus()
+            toast(
+                if (checked) "Barra original do Android será oculta via ADB."
+                else "Barra original do Android mantida (apenas sobreposição)."
+            )
+        }
+
+        binding.btnCustomizeNavBar.setOnClickListener {
+            val svc = companionService
+            val repo = svc?.navBarRepo ?: br.com.songplus.companion.data.NavBarRepository(this)
+            NavBarConfigDialog.show(this, prefs, repo) {
+                svc?.syncCustomNavBar(applySystemHide = true)
+                SystemNavBarController.applyActivityBottomBarInsets(this, binding.root, prefs)
+                refreshHomeAndNavStatus()
+            }
+        }
+
+        binding.btnRestoreAndroidNavBar.setOnClickListener {
+            val svc = companionService ?: return@setOnClickListener
+            lifecycleScope.launch {
+                val (_, msg) = svc.restoreAndroidNavBarViaAdb()
+                isSyncingUi = true
+                binding.switchCustomNavBar.isChecked = false
+                isSyncingUi = false
+                SystemNavBarController.applyActivityBottomBarInsets(this@MainActivity, binding.root, prefs)
+                refreshHomeAndNavStatus()
+                toast(msg)
+            }
+        }
+    }
+
+    private fun launchDefaultHomeChooser() {
+        runCatching {
+            startActivity(OfficialHomeManager.createRequestDefaultHomeIntent(this))
+        }.onFailure {
+            runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+                .onFailure { toast("Abra Configurações > Apps padrão > Tela inicial.") }
+        }
+    }
+
+    private fun refreshHomeAndNavStatus() {
+        val isOfficial = OfficialHomeManager.isOfficialHome(this)
+        val currentPkg = OfficialHomeManager.getCurrentDefaultHomePackage(this) ?: "não definida"
+        val homeLabel = if (isOfficial) "Oficial ATIVA" else "Atual: $currentPkg"
+        val a11yLabel = when {
+            SongPlusAccessibilityService.isServiceRunning() -> "rodando"
+            SongPlusAccessibilityService.isEnabledInSettings(this) -> "ativada"
+            else -> "desativada"
+        }
+        val barLabel = companionService?.customNavBarOverlay?.getStatusLabel()
+            ?: if (prefs.customNavBarEnabled) "Ativa (aguardando serviço)" else "Desativada"
+        binding.tvHomeAndNavStatus.text = "Home: $homeLabel · Acessibilidade: $a11yLabel\nBarra inferior: $barLabel (${prefs.systemNavBarHideMode})"
     }
 
     private fun openAccessibilitySettingsFallback() {

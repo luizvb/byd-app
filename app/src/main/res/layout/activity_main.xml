@@ -287,6 +287,97 @@
                     </LinearLayout>
                 </LinearLayout>
 
+                <!-- Card: Home Oficial & Botões Inferiores do Android -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_luxury_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Home Oficial &amp; Botões Inferiores do Android"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="Define o Song Plus como launcher oficial do Android e substitui a barra inferior (Voltar, Home, Recentes, Apps, Split e Clima)."
+                        android:textColor="@color/text_muted"
+                        android:textSize="11.5sp" />
+
+                    <TextView
+                        android:id="@+id/tvHomeAndNavStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_input_obsidian"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="8dp"
+                        android:text="Home: verificando · Barra inferior: desativada"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnSetOfficialHome"
+                            style="@style/Widget.SongPlus.Button.Primary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Definir Home Oficial" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnRestoreBydHome"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="Restaurar Home BYD" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnCustomizeNavBar"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="Personalizar Botões" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnRestoreAndroidNavBar"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="Restaurar Barra Android" />
+                    </LinearLayout>
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switchCustomNavBar"
+                        style="@style/Widget.SongPlus.Switch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Substituir botões inferiores do Android (Barra Obsidian)" />
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switchHideSystemNavBar"
+                        style="@style/Widget.SongPlus.Switch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Ocultar barra original do Android via ADB (Imersivo / Overscan)" />
+                </LinearLayout>
+
                 <!-- Card: Clima, Bancos & Wi-Fi -->
                 <LinearLayout
                     android:layout_width="match_parent"

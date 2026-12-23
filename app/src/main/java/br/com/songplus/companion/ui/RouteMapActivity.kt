@@ -150,6 +150,11 @@ class RouteMapActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        br.com.songplus.companion.overlay.SystemNavBarController.applyActivityBottomBarInsets(
+            this,
+            binding.root,
+            prefs
+        )
         binding.osmMapView.onResume()
         companionService?.onActivityForeground()
         companionService?.routeTracker?.startSensorOnly()

@@ -25,8 +25,9 @@ Aplicativo Android (Kotlin) **100% local, open-source e sem nuvem obrigatória**
 ### 4. Bass Booster & Equalizador DSP de 10 Bandas
 - Motor de áudio global mantido ativo em segundo plano pelo `CompanionService`, combinando **`DynamicsProcessing` (PreEQ de 10 bandas + Limiter de alta prioridade)**, **`BassBoost`**, **`Equalizer`** e **`LoudnessEnhancer`**, com varredura e acoplamento automático às sessões ativas do `AudioFlinger` *(validado no veículo real)*.
 
-### 5. Abertura pelo Botão Home sem Bloqueio do Instalador BYD
-- O manifesto **não declara `android.intent.category.HOME`** (bloqueado pelo instalador BYD com *"Fail in installation of desktop apps"*). Em vez disso, o [`SongPlusAccessibilityService`](app/src/main/java/br/com/songplus/companion/service/SongPlusAccessibilityService.kt) intercepta o retorno à tela inicial configurada pelo usuário para abrir o cockpit automaticamente.
+### 5. Home Oficial do Android & Barra Inferior Personalizada
+- O manifesto declara `android.intent.category.HOME` + `DEFAULT` para que o `LauncherActivity` possa ser definido como **Home oficial** (`ROLE_HOME` / `cmd package set-home-activity`) ao instalar via ADB (`adb install -r ...`), mantendo o [`SongPlusAccessibilityService`](app/src/main/java/br/com/songplus/companion/service/SongPlusAccessibilityService.kt) como segurança de redirecionamento do botão Home.
+- Inclui uma **barra inferior personalizada do Android** (Obsidian, via `TYPE_ACCESSIBILITY_OVERLAY` com fallback `TYPE_APPLICATION_OVERLAY`) que substitui os botões inferiores do sistema (`Voltar`, `Home`, `Recentes`, `Waze`, `YouTube`, `Spotify`, `Split`, `Apps`, `Clima`, `Vol -/+`) e oculta a barra nativa via `policy_control immersive.navigation=*` ou `wm overscan`, com restauração em 1 toque em **Configurações**.
 
 ### 6. Ecossistema Completo de Automação e Conectividade
 - **Perfis de Motorista (Software):** modos de condução, regeneração, sensação de direção/freio, ADAS, Split e EQ *(sem memória física de banco, inexistente no Song Plus 2024 Brasil)*.
@@ -34,6 +35,20 @@ Aplicativo Android (Kotlin) **100% local, open-source e sem nuvem obrigatória**
 - **Viagens, Recargas & SOH:** histórico de custos de recarga **AC (até 6,6 kW)**, economia vs. gasolina e estimativa de SOH da bateria Blade de 18.3 kWh.
 - **Dashcam & Sentinela:** gravação em ring-buffer local com proteção de clipes, detecção de movimento e corte em bateria baixa (≤ 20%).
 - **Carro Conectado 100% Local:** Web Dashboard (`:8787`), MQTT 3.1.1 com Auto-Discovery para Home Assistant, alertas Telegram, trava/destrava por proximidade Bluetooth, backup LAN/NAS, backup/restauração JSON, comandos de voz PT-BR e verificador de atualizações OTA via GitHub Releases.
+
+### 7. App Mobile Android (`:mobile` — *Song Plus Mobile*)
+Aplicativo Android dedicado para smartphone (Kotlin, `minSdk 26`, tema Obsidian Luxury) que se conecta ao carro pela internet ou rede local para exibir toda a telemetria, câmeras, histórico de autonomia e controles remotos:
+- **Dois modos de conexão pela Internet + Modo Demo:**
+  - **Direto / Túnel HTTP(S):** conecta diretamente ao `WebDashboardServer` do carro (LAN, Tailscale ou Cloudflare Tunnel) com suporte opcional a autenticação por token (`X-SongPlus-Token` / `Authorization: Bearer`). Suporta telemetria, frame ao vivo, controles, download de MP4 e detalhes completos de rotas GPS.
+  - **Nuvem / Relay (`CarCloudSyncManager`):** o carro conectado à internet envia periodicamente o pacote completo (`telemetry` — bateria, histórico de autonomia, viagens, recargas, rotas, status de câmeras, lista de clipes e snapshot JPEG) para um endpoint REST genérico ou Firebase Realtime Database, e executa comandos enfileirados pelo celular com confirmação (`command_ack`).
+  - **Modo Demo:** permite explorar todas as telas, gráficos, rotas e controles antes de parear com o veículo.
+- **Pareamento rápido em 1 toque:** no app do carro (aba *Avançado → Parear*), copie o link `songplus://pair?...` e cole no app celular (ou abra diretamente o link).
+- **5 abas completas:**
+  - **Início:** autonomia Total/EV/Combustível, barras de Bateria Blade e Tanque, chips live, atalhos rápidos remotos (travas, A/C, vidros, teto solar, porta-malas, farol/buzina), carroceria e TPMS 4 rodas (`bar ⇄ PSI`).
+  - **Bateria & Autonomia:** gráfico interativo (`SoC %`, `Total km`, `EV km`, `km/L`, `12V`) com filtros (`24h`, `7d`, `30d`, `Tudo`), KPIs de consumo/economia e listas de Viagens, Recargas e Rotas GPS (com mapa `osmdroid` e gráfico de elevação/inclinação).
+  - **Câmeras:** preview JPEG ao vivo com auto-refresh opcional, controles remotos de Dashcam/Sentinela, disparo de *Salvar Evento Agora* e gerenciamento de clipes (reproduzir, exportar MP4, proteger e excluir).
+  - **Controles:** clima granular (temperaturas motorista/passageiro, ventilador, AUTO, Eco, SYNC, recirculação, desembaçadores, purificador, ionizador), bancos, modos de condução/energia/meta SoC e carroceria.
+  - **Opções & Exportação:** configuração de conexão e alertas, unidades (`km/L ⇄ L/100km`, `bar ⇄ PSI`), cache local e exportação/compartilhamento (`FileProvider` + SAF) em JSON completo, CSV Excel (viagens/recargas e autonomia), Resumo Executivo TXT, GPX/JSON de rota e foto JPG da câmera.
 
 ## Permissões e Funcionamento na `13.1.32.2608`
 - **Instalando apenas o APK:** Cockpit Luxury, controle de autonomia/`km/L`, edição de widgets/dock, perfis, histórico de viagens/SOH, Bass Booster & EQ 10 bandas, Web Dashboard, backup JSON, voz PT-BR e OTA.
@@ -44,17 +59,23 @@ Aplicativo Android (Kotlin) **100% local, open-source e sem nuvem obrigatória**
 ## Como Compilar e Testar
 
 ```bash
-gradle assembleDebug testDebugUnitTest --no-daemon
+./gradlew :app:assembleDebug :mobile:assembleDebug --no-daemon
+./gradlew :app:testDebugUnitTest :mobile:testDebugUnitTest --no-daemon
 ```
 
-- **Testes automatizados (23 testes):**
-  - `SongPlusLogicTest` (10 testes)
-  - `SongPlusV2FeaturesTest` (11 testes)
-  - `ScreenshotRenderTest` (2 testes de renderização Robolectric com geração de PNGs em `app/build/test-screenshots/`)
-- **APK gerado:** `app/build/outputs/apk/debug/app-debug.apk`
+- **APKs gerados:**
+  - Carro (DiLink 3.0): `app/build/outputs/apk/debug/app-debug.apk`
+  - Celular (Android Mobile): `mobile/build/outputs/apk/debug/mobile-debug.apk`
+- **Screenshots de teste:**
+  - `app/build/test-screenshots/`
+  - `mobile/build/test-screenshots/`
 
-### Instalação via ADB no veículo
+### Instalação via ADB no veículo e no celular
 ```bash
+# No veículo
 adb connect <IP_DO_CARRO>:5555
 adb install -r app/build/outputs/apk/debug/app-debug.apk
+
+# No celular Android
+adb install -r mobile/build/outputs/apk/debug/mobile-debug.apk
 ```

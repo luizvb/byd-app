@@ -1,0 +1,230 @@
+package br.com.songplus.companion
+
+import android.content.Context
+import android.content.Intent
+import android.view.View
+import android.widget.TextView
+import androidx.test.core.app.ApplicationProvider
+import br.com.songplus.companion.adb.LocalAdbClient
+import br.com.songplus.companion.adb.ShellResult
+import br.com.songplus.companion.data.AppPrefs
+import br.com.songplus.companion.data.DockRepository
+import br.com.songplus.companion.data.DriverProfileRepository
+import br.com.songplus.companion.data.NavBarButtonType
+import br.com.songplus.companion.data.NavBarPreset
+import br.com.songplus.companion.data.NavBarRepository
+import br.com.songplus.companion.data.SplitPresetRepository
+import br.com.songplus.companion.data.TripAndBatteryRepository
+import br.com.songplus.companion.extras.BackupManager
+import br.com.songplus.companion.launcher.LauncherActivity
+import br.com.songplus.companion.launcher.OfficialHomeManager
+import br.com.songplus.companion.launcher.WidgetRepository
+import br.com.songplus.companion.overlay.SystemNavBarController
+import br.com.songplus.companion.service.SongPlusAccessibilityService
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29], qualifiers = "w1280dp-h720dp-land-mdpi")
+class OfficialHomeAndNavBarTest {
+
+    private lateinit var context: Context
+    private lateinit var prefs: AppPrefs
+
+    private class FakeAdbClient(
+        context: Context,
+        private val responder: (String) -> ShellResult = { ShellResult(0, "ok") }
+    ) : LocalAdbClient(context) {
+        val commands = mutableListOf<String>()
+        override suspend fun shell(command: String, host: String, port: Int): ShellResult {
+            commands.add(command)
+            return responder(command)
+        }
+    }
+
+    @Before
+    fun setup() {
+        context = ApplicationProvider.getApplicationContext()
+        listOf(
+            "song_plus_companion_prefs",
+            "song_plus_navbar",
+            "song_plus_launcher_widgets",
+            "song_plus_profiles",
+            "song_plus_split_presets",
+            "song_plus_dock",
+            "song_plus_trips_battery"
+        ).forEach { name ->
+            context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
+        }
+        prefs = AppPrefs(context)
+        SongPlusAccessibilityService.activeInstance = null
+    }
+
+    @Test
+    fun manifestDeclaresLauncherActivityAsOfficialHome() {
+        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+            addCategory(Intent.CATEGORY_DEFAULT)
+        }
+        val matches = context.packageManager.queryIntentActivities(homeIntent, 0)
+        assertTrue(
+            "LauncherActivity must handle MAIN + CATEGORY_HOME + CATEGORY_DEFAULT",
+            matches.any {
+                it.activityInfo.packageName == context.packageName &&
+                    it.activityInfo.name == LauncherActivity::class.java.name
+            }
+        )
+    }
+
+    @Test
+    fun officialHomeCommands_andSetViaAdb_preserveExistingAccessibilityServices() = runTest {
+        val expected = OfficialHomeManager.buildSetOfficialHomeCommands()
+        assertEquals(2, expected.size)
+        assertTrue(expected[0].contains("cmd package set-home-activity ${OfficialHomeManager.LAUNCHER_COMPONENT}"))
+        assertTrue(expected[1].contains("cmd role add-role-holder --user 0 android.app.role.HOME ${OfficialHomeManager.PACKAGE_NAME}"))
+
+        val fakeAdb = FakeAdbClient(context) { cmd ->
+            if (cmd.startsWith("settings get secure enabled_accessibility_services")) {
+                ShellResult(0, "com.yoldas.car/com.yoldas.car.HomeService")
+            } else {
+                ShellResult(0, "ok")
+            }
+        }
+
+        val result = OfficialHomeManager.setAsOfficialHomeViaAdb(context, fakeAdb, prefs)
+        assertTrue(result.success)
+        assertTrue(prefs.officialHomeEnabled)
+        assertTrue(prefs.homeButtonInterceptEnabled)
+
+        val putA11yCmd = fakeAdb.commands.firstOrNull {
+            it.startsWith("settings put secure enabled_accessibility_services")
+        }
+        assertTrue("Must merge accessibility service", putA11yCmd != null)
+        assertTrue(putA11yCmd!!.contains("com.yoldas.car/com.yoldas.car.HomeService"))
+        assertTrue(putA11yCmd.contains(SongPlusAccessibilityService.SERVICE_COMPONENT))
+    }
+
+    @Test
+    fun restoreStockBydHomeViaAdb_clearsFlagsAndRemovesRole() = runTest {
+        prefs.officialHomeEnabled = true
+        prefs.homeButtonInterceptEnabled = true
+
+        val fakeAdb = FakeAdbClient(context)
+        val result = OfficialHomeManager.restoreStockBydHomeViaAdb(context, fakeAdb, prefs)
+        assertTrue(result.success)
+        assertFalse(prefs.officialHomeEnabled)
+        assertFalse(prefs.homeButtonInterceptEnabled)
+        assertTrue(
+            fakeAdb.commands.any {
+                it.contains("cmd role remove-role-holder --user 0 android.app.role.HOME ${OfficialHomeManager.PACKAGE_NAME}")
+            }
+        )
+    }
+
+    @Test
+    fun findStockBydHomeIntent_neverTargetsOurOwnPackage() {
+        val stockIntent = OfficialHomeManager.findStockBydHomeIntent(context)
+        if (stockIntent != null) {
+            val targetPkg = stockIntent.component?.packageName ?: stockIntent.`package`
+            assertNotEquals(context.packageName, targetPkg)
+        }
+    }
+
+    @Test
+    fun navBarRepository_defaultsPresetsAndBackupRoundTrip() {
+        val navRepo = NavBarRepository(context)
+        val defaults = navRepo.loadAll()
+        assertEquals(11, defaults.size)
+        assertEquals(NavBarButtonType.BACK, defaults[0].type)
+        assertEquals(NavBarButtonType.HOME, defaults[1].type)
+        assertEquals(NavBarButtonType.RECENTS, defaults[2].type)
+
+        val classic = navRepo.applyPreset(NavBarPreset.ANDROID_CLASSIC_3)
+        assertEquals(3, classic.size)
+        assertEquals(3, navRepo.loadAll().size)
+
+        val minimal = navRepo.applyPreset(NavBarPreset.DRIVER_MINIMAL)
+        assertEquals(7, minimal.size)
+
+        val backup = BackupManager(
+            context = context,
+            prefs = prefs,
+            widgetRepo = WidgetRepository(context),
+            profileRepo = DriverProfileRepository(context),
+            splitPresetRepo = SplitPresetRepository(context),
+            dockRepo = DockRepository(context),
+            tripRepo = TripAndBatteryRepository(context, prefs),
+            navBarRepo = navRepo
+        )
+        val json = backup.exportAllJson()
+        navRepo.applyPreset(NavBarPreset.ANDROID_CLASSIC_3)
+        assertEquals(3, navRepo.loadAll().size)
+
+        assertTrue(backup.importAllJson(json).isSuccess)
+        assertEquals(7, navRepo.loadAll().size)
+    }
+
+    @Test
+    fun systemNavBarController_buildsCommandsAndFallsBackToAdbKeyevents() = runTest {
+        val imm = SystemNavBarController.buildHideSystemNavBarCommands(
+            SystemNavBarController.HIDE_MODE_IMMERSIVE,
+            90
+        )
+        assertTrue(imm.contains("wm overscan reset"))
+        assertTrue(imm.contains("settings put global policy_control immersive.navigation=*"))
+
+        val overscan = SystemNavBarController.buildHideSystemNavBarCommands(
+            SystemNavBarController.HIDE_MODE_OVERSCAN,
+            100
+        )
+        assertTrue(overscan.contains("wm overscan 0,0,0,-100"))
+
+        val overlayOnly = SystemNavBarController.buildHideSystemNavBarCommands(
+            SystemNavBarController.HIDE_MODE_OVERLAY_ONLY,
+            90
+        )
+        assertEquals(SystemNavBarController.buildRestoreSystemNavBarCommands(), overlayOnly)
+
+        val restore = SystemNavBarController.buildRestoreSystemNavBarCommands()
+        assertTrue(restore.contains("settings delete global policy_control"))
+        assertTrue(restore.contains("wm overscan reset"))
+
+        val fakeAdb = FakeAdbClient(context)
+        assertTrue(SystemNavBarController.performBack(fakeAdb, prefs))
+        assertTrue(SystemNavBarController.performRecents(fakeAdb, prefs))
+        assertTrue(fakeAdb.commands.contains("input keyevent 4"))
+        assertTrue(fakeAdb.commands.contains("input keyevent 187"))
+    }
+
+    @Test
+    fun launcherBackPress_closesWidgetsBoardAndDoesNotFinishHome() {
+        val controller = Robolectric.buildActivity(LauncherActivity::class.java).setup()
+        val activity = controller.get()
+
+        val board = activity.findViewById<View>(R.id.widgetsBoardContainer)
+        val cockpit = activity.findViewById<View>(R.id.luxuryCockpitContainer)
+
+        activity.findViewById<TextView>(R.id.btnToggleBoard).performClick()
+        assertEquals(View.VISIBLE, board.visibility)
+        assertEquals(View.GONE, cockpit.visibility)
+
+        @Suppress("DEPRECATION")
+        activity.onBackPressed()
+        assertEquals(View.GONE, board.visibility)
+        assertEquals(View.VISIBLE, cockpit.visibility)
+        assertFalse(activity.isFinishing)
+
+        @Suppress("DEPRECATION")
+        activity.onBackPressed()
+        assertFalse("Pressing Back on official Home must not finish LauncherActivity", activity.isFinishing)
+    }
+}

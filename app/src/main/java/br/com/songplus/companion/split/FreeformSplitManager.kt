@@ -607,6 +607,12 @@ class FreeformSplitManager(
         return null
     }
 
+    private fun activeCustomNavBarHeightPx(): Int {
+        if (!prefs.customNavBarEnabled) return 0
+        val density = context.resources.displayMetrics.density
+        return (prefs.customNavBarHeightDp * density).toInt()
+    }
+
     private fun resolvePackageWithFallback(requestedPkg: String): String {
         val pkg = requestedPkg.trim()
         if (InstalledAppsCatalog.resolveLaunchComponent(context, pkg) != null) return pkg
