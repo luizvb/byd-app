@@ -88,6 +88,8 @@ class LauncherActivity : AppCompatActivity() {
     private var localStateStore = VehicleStateStore()
     private var activeSection: HomeSection = HomeSection.COCKPIT
     private var activeTheme: CockpitTheme = CockpitTheme.OCEAN_SPATIAL
+    private var oceanRoadPreviewOverride: Boolean? = null
+    private var lastObservedLiveGear: String? = null
     private lateinit var climateController: ClimateAndSeatsController
 
     private var companionService: CompanionService? = null
@@ -641,17 +643,51 @@ class LauncherActivity : AppCompatActivity() {
         renderOceanSpatialSnapshot(s)
     }
 
+    private fun isOceanRoadMode(s: VehicleSnapshot): Boolean {
+        if (s.telemetryLive) {
+            if (lastObservedLiveGear != null && !lastObservedLiveGear.equals(s.gear, ignoreCase = true)) {
+                oceanRoadPreviewOverride = null
+            }
+            lastObservedLiveGear = s.gear
+        }
+        return oceanRoadPreviewOverride ?: s.gear.equals("D", ignoreCase = true)
+    }
+
+    private fun toggleOceanRoadPreview() {
+        val currentSnap = activeStateStore().current
+        val nextRoad = !isOceanRoadMode(currentSnap)
+        if (!currentSnap.telemetryLive) {
+            oceanRoadPreviewOverride = null
+            activeStateStore().update {
+                it.copy(
+                    gear = if (nextRoad) "D" else "P",
+                    powerKw = if (nextRoad && it.powerKw == 0f) 18.4f else if (!nextRoad) 0f else it.powerKw
+                )
+            }
+            renderHeroSnapshot(activeStateStore().current)
+        } else {
+            oceanRoadPreviewOverride = nextRoad
+            renderHeroSnapshot(currentSnap)
+        }
+        toast(if (nextRoad) "Oceano · Modo Estrada (D)" else "Oceano · Modo Estacionado (P)")
+    }
+
     private fun renderOceanSpatialSnapshot(s: VehicleSnapshot) {
+        val inRoadMode = isOceanRoadMode(s)
+        binding.oceanParkedOverlay.visibility = if (inRoadMode) View.GONE else View.VISIBLE
+        binding.oceanRoadOverlay.visibility = if (inRoadMode) View.VISIBLE else View.GONE
+
         binding.tvOceanStatusGear.text = "${s.gear} · "
         binding.tvOceanStatusTemp.text = " · ${s.outsideTempC}°C"
         binding.tvOceanTotalRange.text = s.totalRangeKm.toString()
 
         val showKmL = prefs.showKmPerLiter
-        binding.tvOceanConsumption.text = if (showKmL) {
+        val consumptionTxt = if (showKmL) {
             if (s.instantKmPerL > 0f) "${"%.1f".format(ptBr, s.instantKmPerL)} km/L" else "-- km/L"
         } else {
             "${"%.1f".format(ptBr, s.instantFuelLPer100Km)} L/100"
         }
+        binding.tvOceanConsumption.text = consumptionTxt
 
         val evWeight = s.socPercent.coerceIn(2, 50).toFloat()
         val fuelWeight = (s.fuelPercent.coerceIn(0, 100) * 0.7f).coerceAtLeast(2f)
@@ -663,7 +699,8 @@ class LauncherActivity : AppCompatActivity() {
         binding.tvOceanRangeEv.text = "EV ${s.evRangeKm} km (${s.socPercent}%)"
         binding.tvOceanRangeFuel.text = "Tanque ${s.fuelRangeKm} km (${s.fuelPercent}%)"
 
-        binding.btnOceanNavClimate.text = if (s.acOn) "Clima ${s.acTargetTempC}°C" else "Clima OFF"
+        val climateLabel = if (s.acOn) "Clima ${s.acTargetTempC}°C" else "Clima OFF"
+        binding.btnOceanNavClimate.text = climateLabel
         if (s.routeRecording) {
             val slopeTxt = s.routeSlopePercent?.let { " ${if (it >= 0f) "+" else ""}${"%.0f".format(ptBr, it)}%" }.orEmpty()
             binding.btnOceanNavMap.text = "● Rota$slopeTxt"
@@ -689,16 +726,19 @@ class LauncherActivity : AppCompatActivity() {
             view.setTypeface(null, if (active) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
         }
 
-        styleOceanDrive(binding.btnOceanEco, s.driveMode.equals("Eco", ignoreCase = true))
-        styleOceanDrive(binding.btnOceanNormal, s.driveMode.equals("Normal", ignoreCase = true))
-        styleOceanDrive(binding.btnOceanSport, s.driveMode.equals("Sport", ignoreCase = true))
-        styleOceanDrive(
-            binding.btnOceanSnow,
-            s.driveMode.equals("Neve", ignoreCase = true) || s.driveMode.equals("Snow", ignoreCase = true)
-        )
+        val isEco = s.driveMode.equals("Eco", ignoreCase = true)
+        val isNormal = s.driveMode.equals("Normal", ignoreCase = true)
+        val isSport = s.driveMode.equals("Sport", ignoreCase = true)
+        val isSnow = s.driveMode.equals("Neve", ignoreCase = true) || s.driveMode.equals("Snow", ignoreCase = true)
+        val isEv = s.evHevMode.equals("EV", ignoreCase = true)
 
-        styleOceanSubSeg(binding.btnOceanEv, s.evHevMode.equals("EV", ignoreCase = true))
-        styleOceanSubSeg(binding.btnOceanHev, !s.evHevMode.equals("EV", ignoreCase = true))
+        styleOceanDrive(binding.btnOceanEco, isEco)
+        styleOceanDrive(binding.btnOceanNormal, isNormal)
+        styleOceanDrive(binding.btnOceanSport, isSport)
+        styleOceanDrive(binding.btnOceanSnow, isSnow)
+
+        styleOceanSubSeg(binding.btnOceanEv, isEv)
+        styleOceanSubSeg(binding.btnOceanHev, !isEv)
         styleOceanSubSeg(binding.btnOceanRegenStd, !s.highRegen)
         styleOceanSubSeg(binding.btnOceanRegenHigh, s.highRegen)
 
@@ -739,6 +779,56 @@ class LauncherActivity : AppCompatActivity() {
         val eqFg = if (prefs.eqEnabled) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.OCEAN_INK
         setTextColorIfChanged(binding.tvOceanEq, eqFg)
         binding.ivOceanEq.imageTintList = ColorStateList.valueOf(eqFg)
+
+        // --- MODO ESTRADA (Marcha D) ---
+        val roadGearLabel = if (s.gear.equals("D", ignoreCase = true)) "D · EM ROTA" else "${s.gear} · EM ROTA"
+        binding.btnOceanRoadGearBadge.text = roadGearLabel
+        binding.tvOceanRoadRange.text = "${s.totalRangeKm} km"
+        binding.tvOceanRoadConsumption.text = consumptionTxt
+        binding.tvOceanRoadSocFuel.text = "EV ${s.socPercent}% · Tanque ${s.fuelPercent}%"
+        binding.btnOceanRoadNavClimate.text = climateLabel
+        binding.tvOceanRoadClimateBtn.text = climateLabel
+        binding.tvOceanRoadTemp.text = "${s.outsideTempC}°C · "
+
+        if (s.routeRecording) {
+            val slopeTxt = s.routeSlopePercent?.let { " ${if (it >= 0f) "+" else ""}${"%.0f".format(ptBr, it)}%" }.orEmpty()
+            binding.btnOceanRoadNavMap.text = "● Rota$slopeTxt"
+            setBgIfChanged(binding.btnOceanRoadNavMap, R.drawable.bg_seg_warm_active)
+            setTextColorIfChanged(binding.btnOceanRoadNavMap, Color.parseColor("#472A00"))
+        } else {
+            binding.btnOceanRoadNavMap.text = "Mapa"
+            setBgIfChanged(binding.btnOceanRoadNavMap, 0)
+            setTextColorIfChanged(binding.btnOceanRoadNavMap, ObsidianTokens.OCEAN_INK)
+        }
+
+        fun styleRoadTrackBtn(view: TextView, active: Boolean, activeBg: Int) {
+            setBgIfChanged(view, if (active) activeBg else 0)
+            setTextColorIfChanged(view, if (active) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_INK)
+            view.setTypeface(null, if (active) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+        }
+
+        styleRoadTrackBtn(binding.btnOceanRoadEco, isEco, R.drawable.bg_ocean_btn_cyan_sm)
+        styleRoadTrackBtn(binding.btnOceanRoadNormal, isNormal, R.drawable.bg_ocean_btn_cyan_sm)
+        styleRoadTrackBtn(binding.btnOceanRoadSport, isSport, R.drawable.bg_ocean_btn_cyan_sm)
+        styleRoadTrackBtn(binding.btnOceanRoadSnow, isSnow, R.drawable.bg_ocean_btn_cyan_sm)
+
+        styleRoadTrackBtn(binding.btnOceanRoadEv, isEv, R.drawable.bg_ocean_btn_mint)
+        styleRoadTrackBtn(binding.btnOceanRoadHev, !isEv, R.drawable.bg_ocean_btn_mint)
+        styleRoadTrackBtn(binding.btnOceanRoadRegenStd, !s.highRegen, R.drawable.bg_ocean_btn_mint)
+        styleRoadTrackBtn(binding.btnOceanRoadRegenHigh, s.highRegen, R.drawable.bg_ocean_btn_mint)
+
+        setBgIfChanged(
+            binding.btnOceanRoadBassEq,
+            if (prefs.eqEnabled) R.drawable.bg_ocean_launcher_active else R.drawable.bg_ocean_launcher_ghost
+        )
+        val roadBassFg = if (prefs.eqEnabled) ObsidianTokens.OCEAN_MINT else ObsidianTokens.OCEAN_INK
+        setTextColorIfChanged(binding.tvOceanRoadBassEq, roadBassFg)
+        binding.tvOceanRoadBassEq.setTypeface(
+            null,
+            if (prefs.eqEnabled) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
+        )
+
+        binding.tvOceanRoadSplit.text = binding.btnQuickSplit.text
     }
 
     private fun applyCompactCompoundIconSize(views: List<TextView>, sizeDp: Int) {
@@ -978,12 +1068,23 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun setupOceanSpatialControls() {
-        binding.cardOceanAutonomy.setOnClickListener { openAutonomyPage() }
-        binding.tvOceanConsumption.setOnClickListener {
+        val toggleKmLUnit: (View) -> Unit = {
             prefs.showKmPerLiter = !prefs.showKmPerLiter
             renderHeroSnapshot(activeStateStore().current)
             toast(if (prefs.showKmPerLiter) "Consumo em km/L" else "Consumo em L/100km")
         }
+        val toggleBassEq: (View) -> Unit = {
+            val next = !prefs.eqEnabled
+            prefs.eqEnabled = next
+            companionService?.audioManager?.setEnabled(next)
+            renderHeroSnapshot(activeStateStore().current)
+            toast(if (next) "Bass Booster & EQ ATIVO" else "Bass Booster & EQ DESATIVADO")
+        }
+
+        // --- Parked (P) Overlay ---
+        binding.cardOceanAutonomy.setOnClickListener { openAutonomyPage() }
+        binding.btnOceanParkedGearStatus.setOnClickListener { toggleOceanRoadPreview() }
+        binding.tvOceanConsumption.setOnClickListener(toggleKmLUnit)
 
         binding.btnOceanNavCockpit.setOnClickListener { setActiveSection(HomeSection.COCKPIT) }
         binding.btnOceanNavCockpit.setOnLongClickListener {
@@ -1026,27 +1127,94 @@ class LauncherActivity : AppCompatActivity() {
             openSplitComposer()
             true
         }
-        binding.btnOceanEq.setOnClickListener {
-            val next = !prefs.eqEnabled
-            prefs.eqEnabled = next
-            companionService?.audioManager?.setEnabled(next)
-            renderHeroSnapshot(activeStateStore().current)
-            toast(if (next) "Bass Booster & EQ ATIVO" else "Bass Booster & EQ DESATIVADO")
+        binding.btnOceanEq.setOnClickListener(toggleBassEq)
+
+        // --- Road Mode (D · Modo Estrada) Overlay ---
+        binding.btnOceanRoadGearBadge.setOnClickListener { toggleOceanRoadPreview() }
+        binding.btnOceanRoadAutonomy.setOnClickListener { openAutonomyPage() }
+        binding.tvOceanRoadConsumption.setOnClickListener(toggleKmLUnit)
+
+        binding.btnOceanRoadNavCockpit.setOnClickListener { setActiveSection(HomeSection.COCKPIT) }
+        binding.btnOceanRoadNavCockpit.setOnLongClickListener {
+            showThemeSelectorDialog()
+            true
+        }
+        binding.btnOceanRoadNavWidgets.setOnClickListener { setActiveSection(HomeSection.WIDGETS) }
+        binding.btnOceanRoadNavClimate.setOnClickListener {
+            openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC)
+        }
+        binding.btnOceanRoadNavMap.setOnClickListener {
+            startActivity(Intent(this, RouteMapActivity::class.java))
+        }
+        binding.btnOceanRoadNavSettings.setOnClickListener {
+            startActivity(Intent(this, MainActivity::class.java))
+        }
+
+        binding.btnOceanRoadMic.setOnClickListener {
+            if (prefs.geminiLiveEnabled && companionService != null) {
+                openGeminiLiveDialog()
+            } else {
+                startVoiceCommand()
+            }
+        }
+        binding.btnOceanRoadMic.setOnLongClickListener {
+            startVoiceCommand()
+            true
+        }
+        binding.oceanRoadCarTapArea.setOnClickListener { triggerLiveTelemetrySync() }
+
+        binding.btnOceanRoadEco.setOnClickListener { runVehicleAction(VehicleAction.DRIVE_MODE_ECO) }
+        binding.btnOceanRoadNormal.setOnClickListener { runVehicleAction(VehicleAction.DRIVE_MODE_NORMAL) }
+        binding.btnOceanRoadSport.setOnClickListener { runVehicleAction(VehicleAction.DRIVE_MODE_SPORT) }
+        binding.btnOceanRoadSnow.setOnClickListener { runVehicleAction(VehicleAction.DRIVE_MODE_SNOW) }
+
+        binding.btnOceanRoadEv.setOnClickListener { runVehicleAction(VehicleAction.EV_MODE) }
+        binding.btnOceanRoadHev.setOnClickListener { runVehicleAction(VehicleAction.HEV_MODE) }
+        binding.btnOceanRoadRegenStd.setOnClickListener { runVehicleAction(VehicleAction.REGEN_STANDARD) }
+        binding.btnOceanRoadRegenHigh.setOnClickListener { runVehicleAction(VehicleAction.REGEN_HIGH) }
+
+        binding.btnOceanRoadWaze.setOnClickListener { launchPackage("com.waze") }
+        binding.btnOceanRoadClimate.setOnClickListener {
+            openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC)
+        }
+        binding.btnOceanRoadBassEq.setOnClickListener(toggleBassEq)
+        binding.btnOceanRoadRevanced.setOnClickListener {
+            launchPackage(FreeformSplitManager.resolveBestYouTubePackage(this))
+        }
+        binding.btnOceanRoadSplit.setOnClickListener { openSplitComposer() }
+        binding.btnOceanRoadSplit.setOnLongClickListener {
+            showSplitPresetsDialog()
+            true
         }
     }
 
     private fun showThemeSelectorDialog() {
         val current = prefs.activeCockpitTheme
         val themes = CockpitTheme.entries
-        val options = themes.map { theme ->
-            val selected = theme == current
-            ObsidianDialogs.Option(
-                title = theme.titlePt,
-                subtitle = theme.descriptionPt,
-                badge = if (selected) "ATIVO" else theme.badgePt,
-                badgeColor = if (theme == CockpitTheme.OCEAN_SPATIAL) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.PRIMARY,
-                selected = selected
-            )
+        val inRoad = isOceanRoadMode(activeStateStore().current)
+        val options = buildList {
+            themes.forEach { theme ->
+                val selected = theme == current
+                add(
+                    ObsidianDialogs.Option(
+                        title = theme.titlePt,
+                        subtitle = theme.descriptionPt,
+                        badge = if (selected) "ATIVO" else theme.badgePt,
+                        badgeColor = if (theme == CockpitTheme.OCEAN_SPATIAL) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.PRIMARY,
+                        selected = selected
+                    )
+                )
+            }
+            if (current == CockpitTheme.OCEAN_SPATIAL) {
+                add(
+                    ObsidianDialogs.Option(
+                        title = if (inRoad) "Voltar ao Modo Estacionado (P)" else "Testar Modo Estrada (Marcha D)",
+                        subtitle = "No carro real alterna automaticamente ao engatar D ou P",
+                        badge = if (inRoad) "EM D" else "EM P",
+                        badgeColor = ObsidianTokens.OCEAN_MINT
+                    )
+                )
+            }
         }
         ObsidianDialogs.showOptionList(
             context = this,
@@ -1055,11 +1223,16 @@ class LauncherActivity : AppCompatActivity() {
             options = options,
             cancelText = "Fechar"
         ) { which ->
-            val chosen = themes[which]
-            prefs.cockpitTheme = chosen.key
-            activeTheme = chosen
-            setActiveSection(HomeSection.COCKPIT)
-            toast("Tema ativado: ${chosen.titlePt}")
+            if (which < themes.size) {
+                val chosen = themes[which]
+                prefs.cockpitTheme = chosen.key
+                activeTheme = chosen
+                setActiveSection(HomeSection.COCKPIT)
+                toast("Tema ativado: ${chosen.titlePt}")
+            } else {
+                setActiveSection(HomeSection.COCKPIT)
+                toggleOceanRoadPreview()
+            }
         }
     }
 

@@ -33,11 +33,15 @@ class ScreenshotRenderTest {
     fun renderLauncherV2AllContextsAndEditMode() {
         val prefs = AppPrefs(ApplicationProvider.getApplicationContext())
 
-        // 0. Default Ocean Translúcido spatial cockpit
+        // 0. Default Ocean Translúcido spatial cockpit (Parked P + Road Mode D)
         prefs.cockpitTheme = CockpitTheme.OCEAN_SPATIAL.key
         val oceanActivity = Robolectric.buildActivity(LauncherActivity::class.java).setup().get()
         renderAndSave(oceanActivity, 1280, 720, "launcher_ocean_default.png")
         assertTrue("launcher_ocean_default.png missing or tiny", File(outDir, "launcher_ocean_default.png").length() > 4096)
+
+        oceanActivity.findViewById<View>(R.id.btnOceanParkedGearStatus).performClick()
+        renderAndSave(oceanActivity, 1280, 720, "launcher_ocean_road_d.png")
+        assertTrue("launcher_ocean_road_d.png missing or tiny", File(outDir, "launcher_ocean_road_d.png").length() > 4096)
 
         // Switch to secondary Obsidian Detailed theme for legacy/detailed views
         prefs.cockpitTheme = CockpitTheme.OBSIDIAN_DETAILED.key

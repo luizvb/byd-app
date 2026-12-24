@@ -44,7 +44,50 @@ class RouteProfileChartView @JvmOverloads constructor(
     private var points: List<RoutePoint> = emptyList()
     private var metric: RouteColorMetric = RouteColorMetric.CONSUMPTION
     private var selectedIndex: Int = -1
+    private var oceanMode: Boolean = false
     var onPointSelected: ((Int) -> Unit)? = null
+
+    private val oceanLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#22D3EE")
+        strokeWidth = dp(2f)
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val oceanFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(56, 34, 211, 238) // #22D3EE @ 0.22 opacity
+        style = Paint.Style.FILL
+    }
+
+    private val oceanGhostLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(90, 34, 211, 238)
+        strokeWidth = dp(1.8f)
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    private val oceanGhostFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(28, 34, 211, 238)
+        style = Paint.Style.FILL
+    }
+
+    private val oceanDotStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#061325")
+        style = Paint.Style.FILL
+    }
+
+    private val oceanDotFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#34D399")
+        style = Paint.Style.FILL
+    }
+
+    fun setOceanMode(enabled: Boolean) {
+        if (oceanMode != enabled) {
+            oceanMode = enabled
+            invalidate()
+        }
+    }
 
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#2E3036")
@@ -146,6 +189,11 @@ class RouteProfileChartView @JvmOverloads constructor(
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
+
+        if (oceanMode) {
+            drawOceanSparkline(canvas, w, h)
+            return
+        }
 
         val padLeft = dp(6f)
         val padRight = dp(6f)
@@ -302,5 +350,114 @@ class RouteProfileChartView @JvmOverloads constructor(
         RouteColorMetric.POWER_KW -> p.powerKw
         RouteColorMetric.SPEED -> p.speedKmh
         RouteColorMetric.SOC -> p.socExactPercent
+    }
+
+    private fun drawOceanSparkline(canvas: Canvas, w: Float, h: Float) {
+        val padX = dp(2f)
+        val padTop = dp(6f)
+        val baseY = h - dp(2f)
+        val usableW = (w - padX * 2f).coerceAtLeast(1f)
+        val usableH = (baseY - padTop).coerceAtLeast(1f)
+
+        if (points.size < 2) {
+            // Subtle Ocean elevation contour silhouette matching Stitch SVG proportions
+            val linePath = Path().apply {
+                moveTo(padX, padTop + usableH * 0.82f)
+                quadTo(padX + usableW * 0.19f, padTop + usableH * 0.70f, padX + usableW * 0.34f, padTop + usableH * 0.44f)
+                quadTo(padX + usableW * 0.50f, padTop + usableH * 0.20f, padX + usableW * 0.66f, padTop + usableH * 0.31f)
+                quadTo(padX + usableW * 0.83f, padTop + usableH * 0.40f, padX + usableW, padTop + usableH * 0.22f)
+            }
+            val fillPath = Path(linePath).apply {
+                lineTo(padX + usableW, baseY)
+                lineTo(padX, baseY)
+                close()
+            }
+            canvas.drawPath(fillPath, oceanGhostFillPaint)
+            canvas.drawPath(linePath, oceanGhostLinePaint)
+            return
+        }
+
+        val alts = points.map { it.altitudeM?.toFloat() }
+        val validAlts = alts.filterNotNull()
+        val samples: List<Float> = if (validAlts.size >= 2) {
+            var lastKnown = validAlts.first()
+            alts.map { a ->
+                if (a != null) {
+                    lastKnown = a
+                    a
+                } else {
+                    lastKnown
+                }
+            }
+        } else {
+            val metricVals = points.map { valueForMetric(it, metric) }
+            val validMetrics = metricVals.filterNotNull()
+            if (validMetrics.size >= 2) {
+                var lastKnown = validMetrics.first()
+                metricVals.map { v ->
+                    if (v != null) {
+                        lastKnown = v
+                        v
+                    } else {
+                        lastKnown
+                    }
+                }
+            } else {
+                List(points.size) { idx -> idx.toFloat() }
+            }
+        }
+
+        val minV = samples.minOrNull() ?: 0f
+        val maxV = samples.maxOrNull() ?: 1f
+        val span = (maxV - minV).coerceAtLeast(1f)
+        val lastIdx = points.lastIndex.toFloat()
+
+        fun xAt(i: Int): Float = padX + (i / lastIdx) * usableW
+        fun yAt(i: Int): Float {
+            val norm = ((samples[i] - minV) / span).coerceIn(0f, 1f)
+            return padTop + usableH * (1f - (0.15f + norm * 0.78f))
+        }
+
+        val curvePath = Path()
+        val areaPath = Path()
+        val x0 = xAt(0)
+        val y0 = yAt(0)
+        curvePath.moveTo(x0, y0)
+        areaPath.moveTo(x0, baseY)
+        areaPath.lineTo(x0, y0)
+
+        for (i in 1 until samples.size) {
+            val prevX = xAt(i - 1)
+            val prevY = yAt(i - 1)
+            val currX = xAt(i)
+            val currY = yAt(i)
+            val midX = (prevX + currX) * 0.5f
+            val midY = (prevY + currY) * 0.5f
+            if (i == 1) {
+                curvePath.lineTo(midX, midY)
+                areaPath.lineTo(midX, midY)
+            } else {
+                curvePath.quadTo(prevX, prevY, midX, midY)
+                areaPath.quadTo(prevX, prevY, midX, midY)
+            }
+            if (i == samples.lastIndex) {
+                curvePath.lineTo(currX, currY)
+                areaPath.lineTo(currX, currY)
+            }
+        }
+
+        areaPath.lineTo(xAt(samples.lastIndex), baseY)
+        areaPath.close()
+
+        canvas.drawPath(areaPath, oceanFillPaint)
+        canvas.drawPath(curvePath, oceanLinePaint)
+
+        if (selectedIndex in samples.indices) {
+            val sx = xAt(selectedIndex)
+            val sy = yAt(selectedIndex)
+            oceanDotFillPaint.color = RouteGeometry.colorForOceanPoint(points[selectedIndex], metric)
+            canvas.drawCircle(sx, sy, dp(5.5f), oceanDotStrokePaint)
+            canvas.drawCircle(sx, sy, dp(3.5f), oceanDotFillPaint)
+        }
     }
 }

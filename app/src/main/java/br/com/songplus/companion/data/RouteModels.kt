@@ -99,6 +99,12 @@ data class RoutePoint(
         }
     }
 
+    fun formattedSlopeCompact(locale: Locale = Locale("pt", "BR")): String {
+        val s = slopePercent ?: return "--"
+        val sign = if (s > 0.05f) "+" else ""
+        return "$sign${"%.1f".format(locale, s)}%"
+    }
+
     fun formattedSlope(locale: Locale = Locale("pt", "BR")): String {
         val s = slopePercent ?: return "--"
         val deg = slopeDegrees ?: RouteGeometry.slopePercentToDegrees(s)
@@ -555,6 +561,77 @@ object RouteGeometry {
             maxPitchDeg = maxPitch,
             maxRollDeg = maxRoll
         )
+    }
+
+    /**
+     * Maps a route point to an Ocean Spatial palette color (#22D3EE cyan, #34D399 mint, #38BDF8 cruise blue, #F59E0B amber).
+     */
+    fun colorForOceanPoint(point: RoutePoint, metric: RouteColorMetric): Int {
+        val cyan = Color.parseColor("#22D3EE")
+        val mint = Color.parseColor("#34D399")
+        val cruiseBlue = Color.parseColor("#38BDF8")
+        val amber = Color.parseColor("#F59E0B")
+        val coral = Color.parseColor("#FB7185")
+        return when (metric) {
+            RouteColorMetric.CONSUMPTION -> when {
+                (point.elecKwhPer100Km != null && point.elecKwhPer100Km < -0.5f) ||
+                    (point.powerKw != null && point.powerKw < -1.5f) -> cyan
+                point.kmPerL != null && point.kmPerL > 0.1f -> when {
+                    point.kmPerL >= 18.5f -> mint
+                    point.kmPerL >= 12.5f -> cruiseBlue
+                    point.kmPerL >= 9.5f -> amber
+                    else -> coral
+                }
+                point.elecKwhPer100Km != null -> when {
+                    point.elecKwhPer100Km <= 14.5f -> mint
+                    point.elecKwhPer100Km <= 21f -> cruiseBlue
+                    point.elecKwhPer100Km <= 27f -> amber
+                    else -> coral
+                }
+                point.powerKw != null -> when {
+                    point.powerKw <= 16f -> mint
+                    point.powerKw <= 38f -> cruiseBlue
+                    else -> amber
+                }
+                else -> cyan
+            }
+            RouteColorMetric.SLOPE -> {
+                val s = point.slopePercent ?: return cruiseBlue
+                when {
+                    s <= -1.5f -> cyan
+                    s < 2.5f -> mint
+                    s < 6f -> amber
+                    else -> coral
+                }
+            }
+            RouteColorMetric.POWER_KW -> {
+                val kw = point.powerKw ?: return cruiseBlue
+                when {
+                    kw < -1f -> cyan
+                    kw <= 18f -> mint
+                    kw <= 42f -> cruiseBlue
+                    else -> amber
+                }
+            }
+            RouteColorMetric.SPEED -> {
+                val sp = point.speedKmh
+                when {
+                    sp < 30f -> cyan
+                    sp < 70f -> mint
+                    sp < 100f -> cruiseBlue
+                    else -> amber
+                }
+            }
+            RouteColorMetric.SOC -> {
+                val soc = point.socExactPercent ?: return cyan
+                when {
+                    soc >= 55f -> mint
+                    soc >= 30f -> cyan
+                    soc >= 18f -> amber
+                    else -> coral
+                }
+            }
+        }
     }
 
     /**

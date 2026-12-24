@@ -81,7 +81,9 @@
 
 O launcher suporta dois temas persistentes (`AppPrefs.cockpitTheme` / `CockpitTheme`):
 
-1. **Oceano Translúcido (`OCEAN_SPATIAL` — Padrão):** Palco espacial 3D em tela cheia (`byd_song_plus_ocean.jpg`) sobre base `#061325`, com cápsulas translúcidas (`#C70C1D36`, borda `#3894D2FF`) para Alcance Total, navegação central em pílula, Propulsão DM-i (`Eco`/`Normal`/`Sport`/`Neve`, `EV`/`HEV`, `Padrão`/`Alto`) e dock flutuante de 6 atalhos (`Vidros`, `Teto`, `Malas`, `Travado`, `Waze`, `EQ`). Acentos: `#22D3EE` (ciano) e `#34D399` (menta).
+1. **Oceano Translúcido (`OCEAN_SPATIAL` — Padrão):** Palco espacial 3D em tela cheia (`byd_song_plus_ocean.jpg`) sobre base `#061325`, com dois sub-layouts automáticos conforme a marcha:
+   - **Estacionado (`P` / `R` / `N`):** 3 cápsulas superiores (`Alcance Total`, navegação central em pílula e `Propulsão DM-i`) + dock flutuante de 6 atalhos (`Vidros`, `Teto`, `Malas`, `Travado`, `Waze`, `EQ`).
+   - **Modo Estrada (`D`):** HUD superior único em pílula (`D · EM ROTA`, autonomia, `km/L`, `EV % · Tanque %`, navegação inline, clima/hora e microfone de voz) + console inferior ergonômico de 2 linhas com alvos grandes (`Eco`/`Normal`/`Sport`/`Neve`, `EV`/`HEV`, `Regen Padrão`/`Regen Alta`, `Para onde? Waze`, `Clima`, `Bass EQ`, `YT ReVanced` e `Split`).
 2. **Obsidian Detalhado (`OBSIDIAN_DETAILED` — Secundário):** Cockpit original em 3 colunas (gráfico sparkline de consumo, TPMS, 12V, 8 atalhos de carroceria e controles completos de condução/ADAS/Meta SoC).
 
 A troca de tema fica disponível em **Configurações → Geral → Tema do Cockpit** e por toque longo no botão **Cockpit** da navegação superior.

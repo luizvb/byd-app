@@ -91,4 +91,25 @@ class CockpitThemeTest {
         cardOcean.performClick()
         assertEquals(CockpitTheme.OCEAN_SPATIAL, prefs.activeCockpitTheme)
     }
+
+    @Test
+    fun oceanThemeSwitchesBetweenParkedAndRoadModeOnGearD() {
+        val oceanActivity = Robolectric.buildActivity(LauncherActivity::class.java).setup().get()
+        val parkedOverlay = oceanActivity.findViewById<View>(R.id.oceanParkedOverlay)
+        val roadOverlay = oceanActivity.findViewById<View>(R.id.oceanRoadOverlay)
+
+        // Starts in P -> Parked overlay visible, Road overlay hidden
+        assertEquals(View.VISIBLE, parkedOverlay.visibility)
+        assertEquals(View.GONE, roadOverlay.visibility)
+
+        // Shift/toggle to D -> Road Mode overlay visible, Parked overlay hidden
+        oceanActivity.findViewById<View>(R.id.btnOceanParkedGearStatus).performClick()
+        assertEquals(View.GONE, parkedOverlay.visibility)
+        assertEquals(View.VISIBLE, roadOverlay.visibility)
+
+        // Toggle back to P via Road gear badge -> Parked overlay restored
+        oceanActivity.findViewById<View>(R.id.btnOceanRoadGearBadge).performClick()
+        assertEquals(View.VISIBLE, parkedOverlay.visibility)
+        assertEquals(View.GONE, roadOverlay.visibility)
+    }
 }
