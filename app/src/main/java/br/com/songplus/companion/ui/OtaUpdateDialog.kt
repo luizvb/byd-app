@@ -151,6 +151,7 @@ object OtaUpdateDialog {
         var downloadJob: Job? = null
         var downloadedApk: File? = null
         var waitingPermission = false
+        var signatureMismatch = false
 
         btnSecondary = ObsidianDialogs.styledButton(
             context = activity,
@@ -207,6 +208,16 @@ object OtaUpdateDialog {
                     btnPrimary.text = "Permitir e instalar"
                     btnSecondary.text = "Fechar"
                 }
+                is OtaInstallResult.SignatureMismatch -> {
+                    signatureMismatch = true
+                    statusView.visibility = View.VISIBLE
+                    statusView.text = res.message
+                    onStatusChanged(res.message)
+                    btnPrimary.isEnabled = release.downloadUrl.isNotBlank()
+                    btnPrimary.alpha = if (btnPrimary.isEnabled) 1f else 0.5f
+                    btnPrimary.text = "Abrir release"
+                    btnSecondary.text = "Fechar"
+                }
                 is OtaInstallResult.Error -> {
                     statusView.visibility = View.VISIBLE
                     statusView.text = res.message
@@ -240,7 +251,7 @@ object OtaUpdateDialog {
         }
 
         btnPrimary.setOnClickListener {
-            if (release.apkDownloadUrl.isBlank()) {
+            if (release.apkDownloadUrl.isBlank() || signatureMismatch) {
                 if (release.downloadUrl.isNotBlank()) {
                     runCatching {
                         activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.downloadUrl)))

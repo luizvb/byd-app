@@ -3,6 +3,8 @@ package br.com.songplus.companion
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import br.com.songplus.companion.data.AppPrefs
+import br.com.songplus.companion.extras.ApkInstallCheckInput
+import br.com.songplus.companion.extras.OtaInstallResult
 import br.com.songplus.companion.extras.OtaUpdateChecker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -190,5 +192,88 @@ class OtaAutoUpdateTest {
         assertTrue(cleaned)
         assertFalse(apk.exists())
         assertEquals(8, prefs.lastInstalledVersionCode)
+    }
+
+    @Test
+    fun validateApkMetadata_allowsSameSignatureAndNewerVersion() {
+        val result = OtaUpdateChecker.validateApkMetadata(
+            ApkInstallCheckInput(
+                installedPackageName = "br.com.songplus.companion",
+                installedVersionCode = 12L,
+                installedSignerSha256 = setOf("3b9753"),
+                archivePackageName = "br.com.songplus.companion",
+                archiveVersionCode = 13L,
+                archiveSignerSha256 = setOf("3b9753")
+            )
+        )
+        assertEquals(null, result)
+    }
+
+    @Test
+    fun validateApkMetadata_allowsKeyRotationWhenHistoryIncludesInstalledCert() {
+        val result = OtaUpdateChecker.validateApkMetadata(
+            ApkInstallCheckInput(
+                installedPackageName = "br.com.songplus.companion",
+                installedVersionCode = 12L,
+                installedSignerSha256 = setOf("oldcert"),
+                archivePackageName = "br.com.songplus.companion",
+                archiveVersionCode = 13L,
+                archiveSignerSha256 = setOf("newcert", "oldcert")
+            )
+        )
+        assertEquals(null, result)
+    }
+
+    @Test
+    fun validateApkMetadata_detectsSignatureMismatch() {
+        val result = OtaUpdateChecker.validateApkMetadata(
+            ApkInstallCheckInput(
+                installedPackageName = "br.com.songplus.companion",
+                installedVersionCode = 12L,
+                installedSignerSha256 = setOf("8ce528c9"),
+                archivePackageName = "br.com.songplus.companion",
+                archiveVersionCode = 13L,
+                archiveSignerSha256 = setOf("0fee2512")
+            )
+        )
+        assertTrue(result is OtaInstallResult.SignatureMismatch)
+    }
+
+    @Test
+    fun validateApkMetadata_rejectsDowngradeAndWrongPackage() {
+        val downgrade = OtaUpdateChecker.validateApkMetadata(
+            ApkInstallCheckInput(
+                installedPackageName = "br.com.songplus.companion",
+                installedVersionCode = 13L,
+                installedSignerSha256 = setOf("3b9753"),
+                archivePackageName = "br.com.songplus.companion",
+                archiveVersionCode = 12L,
+                archiveSignerSha256 = setOf("3b9753")
+            )
+        )
+        assertTrue(downgrade is OtaInstallResult.Error)
+
+        val wrongPkg = OtaUpdateChecker.validateApkMetadata(
+            ApkInstallCheckInput(
+                installedPackageName = "br.com.songplus.companion",
+                installedVersionCode = 12L,
+                installedSignerSha256 = setOf("3b9753"),
+                archivePackageName = "com.other.app",
+                archiveVersionCode = 13L,
+                archiveSignerSha256 = setOf("3b9753")
+            )
+        )
+        assertTrue(wrongPkg is OtaInstallResult.Error)
+    }
+
+    @Test
+    fun launchInstaller_rejectsCorruptApkFile() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val apk = OtaUpdateChecker.getSingleApkFile(context)
+        apk.parentFile?.mkdirs()
+        apk.writeBytes("not-a-valid-apk".toByteArray())
+
+        val result = OtaUpdateChecker.launchInstaller(context, apk)
+        assertTrue("Expected Error for corrupt APK, got $result", result is OtaInstallResult.Error)
     }
 }

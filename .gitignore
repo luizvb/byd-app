@@ -9,6 +9,7 @@ captures/
 
 # Local environment / IDE files
 local.properties
+keystore.properties
 .env
 .env.*
 !.env.example
@@ -26,6 +27,8 @@ local.properties
 *.class
 *.jks
 *.keystore
+*.p12
+*.pfx
 
 # OS / temporary files
 .DS_Store

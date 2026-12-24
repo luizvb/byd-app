@@ -1,7 +1,10 @@
 package br.com.songplus.companion.extras
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -35,8 +38,18 @@ data class OtaReleaseInfo(
 sealed class OtaInstallResult {
     object Launched : OtaInstallResult()
     object NeedsPermission : OtaInstallResult()
+    data class SignatureMismatch(val message: String) : OtaInstallResult()
     data class Error(val message: String) : OtaInstallResult()
 }
+
+data class ApkInstallCheckInput(
+    val installedPackageName: String,
+    val installedVersionCode: Long,
+    val installedSignerSha256: Set<String>,
+    val archivePackageName: String,
+    val archiveVersionCode: Long,
+    val archiveSignerSha256: Set<String>
+)
 
 object OtaUpdateChecker {
 
@@ -302,11 +315,105 @@ object OtaUpdateChecker {
     }
 
     /**
+     * Validates parsed APK metadata against the currently installed package before launching
+     * Android's PackageInstaller. Returns null when compatible, or a specific failure result.
+     */
+    fun validateApkMetadata(input: ApkInstallCheckInput): OtaInstallResult? {
+        if (input.archivePackageName.isBlank() || input.archivePackageName != input.installedPackageName) {
+            return OtaInstallResult.Error(
+                "Pacote do APK incompatível (${input.archivePackageName.ifBlank { "desconhecido" }})."
+            )
+        }
+        if (input.archiveVersionCode < input.installedVersionCode) {
+            return OtaInstallResult.Error(
+                "Não é possível instalar uma versão mais antiga (código ${input.archiveVersionCode} < ${input.installedVersionCode})."
+            )
+        }
+        if (input.installedSignerSha256.isNotEmpty() && input.archiveSignerSha256.isNotEmpty()) {
+            val compatible = input.installedSignerSha256.intersect(input.archiveSignerSha256).isNotEmpty()
+            if (!compatible) {
+                return OtaInstallResult.SignatureMismatch(
+                    "Assinatura diferente da versão instalada. Desinstale o app atual uma única vez e instale o novo APK manualmente; nas próximas atualizações a instalação será direta."
+                )
+            }
+        }
+        return null
+    }
+
+    private fun extractSignerSha256Set(info: PackageInfo): Set<String> {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val rawSignatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo
+            when {
+                signingInfo == null -> null
+                signingInfo.hasMultipleSigners() -> signingInfo.apkContentsSigners
+                else -> signingInfo.signingCertificateHistory
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures
+        }
+        return rawSignatures
+            ?.map { sig ->
+                digest.reset()
+                digest.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+            }
+            ?.toSet()
+            .orEmpty()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getPackageFlagsForSignatures(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+
+    fun checkApkCompatibility(context: Context, apkFile: File): OtaInstallResult? {
+        val pm = context.packageManager
+        val flags = getPackageFlagsForSignatures()
+        val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            ?: return OtaInstallResult.Error("O APK baixado está inválido ou corrompido. Baixe novamente.")
+        val installedInfo = runCatching {
+            pm.getPackageInfo(context.packageName, flags)
+        }.getOrNull() ?: return null
+
+        val installedVersion = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            installedInfo.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            installedInfo.versionCode.toLong()
+        }
+        val archiveVersion = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            archiveInfo.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            archiveInfo.versionCode.toLong()
+        }
+
+        return validateApkMetadata(
+            ApkInstallCheckInput(
+                installedPackageName = installedInfo.packageName.orEmpty(),
+                installedVersionCode = installedVersion,
+                installedSignerSha256 = extractSignerSha256Set(installedInfo),
+                archivePackageName = archiveInfo.packageName.orEmpty(),
+                archiveVersionCode = archiveVersion,
+                archiveSignerSha256 = extractSignerSha256Set(archiveInfo)
+            )
+        )
+    }
+
+    /**
      * Launches the Android system package installer for the downloaded single APK.
      */
     fun launchInstaller(context: Context, apkFile: File): OtaInstallResult {
         if (!apkFile.exists() || apkFile.length() <= 0L) {
             return OtaInstallResult.Error("Arquivo de atualização não encontrado. Baixe novamente.")
+        }
+        val compatibilityError = checkApkCompatibility(context, apkFile)
+        if (compatibilityError != null) {
+            return compatibilityError
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !context.packageManager.canRequestPackageInstalls()
@@ -321,6 +428,7 @@ object OtaUpdateChecker {
             )
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
+                clipData = ClipData.newRawUri("APK", uri)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(intent)

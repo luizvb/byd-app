@@ -30,20 +30,63 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Debug APK
+      - name: Decode persistent signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "${ANDROID_KEYSTORE_BASE64}" ] || [ -z "${ANDROID_KEYSTORE_PASSWORD}" ] || [ -z "${ANDROID_KEY_ALIAS}" ] || [ -z "${ANDROID_KEY_PASSWORD}" ]; then
+            echo "::error::Missing Android signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD). Refusing to publish an unsigned/ephemerally signed APK."
+            exit 1
+          fi
+          KEYSTORE_FILE="${RUNNER_TEMP}/song-plus-companion.jks"
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '[:space:]' | base64 -d > "${KEYSTORE_FILE}"
+          echo "ANDROID_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "${GITHUB_ENV}"
+
+      - name: Build signed Release APK
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --no-daemon
+          ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Verify APK signature matches persistent keystore
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "${APK_PATH}" ]; then
+            echo "::error::Release APK not found at ${APK_PATH}"
+            exit 1
+          fi
+          APKSIGNER="$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT}}/build-tools" -name apksigner | sort -V | tail -n 1)"
+          EXPECTED_SHA256="$(keytool -list -v -keystore "${ANDROID_KEYSTORE_PATH}" -storepass "${ANDROID_KEYSTORE_PASSWORD}" -alias "${ANDROID_KEY_ALIAS}" | awk '/SHA256:/ {gsub(/:/,"",$2); print tolower($2); exit}')"
+          ACTUAL_SHA256="$("${APKSIGNER}" verify --print-certs "${APK_PATH}" | awk '/Signer #1 certificate SHA-256 digest:/ {print tolower($NF); exit}')"
+          echo "Expected signer SHA-256: ${EXPECTED_SHA256}"
+          echo "Actual APK signer SHA-256: ${ACTUAL_SHA256}"
+          if [ -z "${EXPECTED_SHA256}" ] || [ "${EXPECTED_SHA256}" != "${ACTUAL_SHA256}" ]; then
+            echo "::error::APK signature mismatch! Refusing to publish."
+            exit 1
+          fi
+
+      - name: Cleanup keystore
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/song-plus-companion.jks"
 
       - name: Publish GitHub Release with APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ inputs.tag || github.ref_name }}"
-          APK_NAME="song-plus-companion-${TAG}.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "${APK_NAME}"
+          APK_NAME="song-plus-companion-${TAG}-release.apk"
+          cp app/build/outputs/apk/release/app-release.apk "${APK_NAME}"
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" "${APK_NAME}" --clobber
             gh release edit "${TAG}" --draft=false

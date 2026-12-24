@@ -25,6 +25,23 @@ fun loadDotEnv(file: java.io.File): Map<String, String> {
 }
 
 val dotEnv = loadDotEnv(rootProject.file(".env"))
+val keystoreProps = loadDotEnv(rootProject.file("keystore.properties"))
+val signingStoreFilePath = (System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    ?: keystoreProps["storeFile"]?.takeIf { it.isNotBlank() })?.trim()
+val signingStorePassword = (System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    ?: keystoreProps["storePassword"]?.takeIf { it.isNotBlank() })?.trim()
+val signingKeyAlias = (System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    ?: keystoreProps["keyAlias"]?.takeIf { it.isNotBlank() })?.trim()
+val signingKeyPassword = (System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    ?: keystoreProps["keyPassword"]?.takeIf { it.isNotBlank() })?.trim()
+val signingStoreFile = signingStoreFilePath
+    ?.let { rootProject.file(it) }
+    ?.takeIf { it.isFile }
+val hasPersistentSigning = signingStoreFile != null &&
+    !signingStorePassword.isNullOrBlank() &&
+    !signingKeyAlias.isNullOrBlank() &&
+    !signingKeyPassword.isNullOrBlank()
+
 val geminiApiKey = (System.getenv("GEMINI_API_KEY")?.takeIf { it.isNotBlank() }
     ?: (project.findProperty("GEMINI_API_KEY") as? String)?.takeIf { it.isNotBlank() }
     ?: dotEnv["GEMINI_API_KEY"]?.takeIf { it.isNotBlank() }
@@ -47,9 +64,30 @@ android {
         buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiApiKey\"")
     }
 
+    signingConfigs {
+        if (hasPersistentSigning) {
+            create("persistent") {
+                storeFile = signingStoreFile
+                storePassword = signingStorePassword
+                keyAlias = signingKeyAlias
+                keyPassword = signingKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (hasPersistentSigning) {
+                signingConfig = signingConfigs.getByName("persistent")
+            }
+        }
         release {
             isMinifyEnabled = false
+            if (hasPersistentSigning) {
+                signingConfig = signingConfigs.getByName("persistent")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -69,6 +107,11 @@ android {
     buildFeatures {
         viewBinding = true
         buildConfig = true
+    }
+
+    lint {
+        // Sideloaded APK specifically targeting BYD DiLink 3.0 (Android 10 / API 29), not Google Play.
+        disable += "ExpiredTargetSdkVersion"
     }
 
     packaging {
