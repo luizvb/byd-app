@@ -47,21 +47,18 @@
         android:supportsRtl="false"
         android:theme="@style/Theme.SongPlusCompanion">
 
+        <!-- NEVER add android.intent.category.HOME here: BYD DiLink 3.0 (13.1.32.2608)
+             PackageInstaller rejects installation with "Fail in installation of desktop apps".
+             Home button redirection is handled safely via SongPlusAccessibilityService + CustomNavBarOverlay. -->
         <activity
             android:name=".launcher.LauncherActivity"
             android:clearTaskOnLaunch="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:exported="true"
-            android:launchMode="singleTask"
-            android:stateNotNeeded="true">
+            android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.HOME" />
-                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 

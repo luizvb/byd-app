@@ -73,27 +73,39 @@ class OfficialHomeAndNavBarTest {
     }
 
     @Test
-    fun manifestDeclaresLauncherActivityAsOfficialHome() {
-        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_HOME)
-            addCategory(Intent.CATEGORY_DEFAULT)
+    fun manifestDoesNotDeclareCategoryHomeForBydInstallerCompatibility() {
+        val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
         }
-        val matches = context.packageManager.queryIntentActivities(homeIntent, 0)
+        val launcherMatches = context.packageManager.queryIntentActivities(launcherIntent, 0)
         assertTrue(
-            "LauncherActivity must handle MAIN + CATEGORY_HOME + CATEGORY_DEFAULT",
-            matches.any {
+            "LauncherActivity must remain a standard LAUNCHER activity",
+            launcherMatches.any {
                 it.activityInfo.packageName == context.packageName &&
                     it.activityInfo.name == LauncherActivity::class.java.name
             }
+        )
+
+        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+        }
+        val homeMatches = context.packageManager.queryIntentActivities(homeIntent, 0)
+        assertFalse(
+            "Must NOT declare CATEGORY_HOME: BYD DiLink 3.0 rejects APKs with 'Fail in installation of desktop apps'",
+            homeMatches.any { it.activityInfo.packageName == context.packageName }
         )
     }
 
     @Test
     fun officialHomeCommands_andSetViaAdb_preserveExistingAccessibilityServices() = runTest {
-        val expected = OfficialHomeManager.buildSetOfficialHomeCommands()
+        val expected = OfficialHomeManager.buildEnableAccessibilityHomeCommands(
+            "com.yoldas.car/com.yoldas.car.HomeService"
+        )
         assertEquals(2, expected.size)
-        assertTrue(expected[0].contains("cmd package set-home-activity ${OfficialHomeManager.LAUNCHER_COMPONENT}"))
-        assertTrue(expected[1].contains("cmd role add-role-holder --user 0 android.app.role.HOME ${OfficialHomeManager.PACKAGE_NAME}"))
+        assertTrue(expected[0].contains("settings put secure enabled_accessibility_services"))
+        assertTrue(expected[0].contains("com.yoldas.car/com.yoldas.car.HomeService"))
+        assertTrue(expected[0].contains(SongPlusAccessibilityService.SERVICE_COMPONENT))
+        assertEquals("settings put secure accessibility_enabled 1", expected[1])
 
         val fakeAdb = FakeAdbClient(context) { cmd ->
             if (cmd.startsWith("settings get secure enabled_accessibility_services")) {
@@ -114,10 +126,14 @@ class OfficialHomeAndNavBarTest {
         assertTrue("Must merge accessibility service", putA11yCmd != null)
         assertTrue(putA11yCmd!!.contains("com.yoldas.car/com.yoldas.car.HomeService"))
         assertTrue(putA11yCmd.contains(SongPlusAccessibilityService.SERVICE_COMPONENT))
+        assertFalse(
+            "Must not invoke cmd package set-home-activity without CATEGORY_HOME",
+            fakeAdb.commands.any { it.contains("set-home-activity") }
+        )
     }
 
     @Test
-    fun restoreStockBydHomeViaAdb_clearsFlagsAndRemovesRole() = runTest {
+    fun restoreStockBydHomeViaAdb_clearsFlagsAndPausesIntercept() = runTest {
         prefs.officialHomeEnabled = true
         prefs.homeButtonInterceptEnabled = true
 
@@ -126,11 +142,7 @@ class OfficialHomeAndNavBarTest {
         assertTrue(result.success)
         assertFalse(prefs.officialHomeEnabled)
         assertFalse(prefs.homeButtonInterceptEnabled)
-        assertTrue(
-            fakeAdb.commands.any {
-                it.contains("cmd role remove-role-holder --user 0 android.app.role.HOME ${OfficialHomeManager.PACKAGE_NAME}")
-            }
-        )
+        assertTrue(prefs.pauseHomeInterceptUntilMs > System.currentTimeMillis())
     }
 
     @Test

@@ -299,7 +299,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Home Oficial &amp; Botões Inferiores do Android"
+                        android:text="Home Song Plus &amp; Botões Inferiores do Android"
                         android:textColor="@color/text_primary"
                         android:textSize="15.5sp"
                         android:textStyle="bold" />
@@ -308,7 +308,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Define o Song Plus como launcher oficial do Android e substitui a barra inferior (Voltar, Home, Recentes, Apps, Split e Clima)."
+                        android:text="Intercepta o botão Home via Acessibilidade (compatível com o instalador BYD DiLink 3.0) e substitui a barra inferior (Voltar, Home, Recentes, Apps, Split e Clima)."
                         android:textColor="@color/text_muted"
                         android:textSize="11.5sp" />
 
@@ -335,7 +335,7 @@
                             style="@style/Widget.SongPlus.Button.Primary"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Definir Home Oficial" />
+                            android:text="Ativar Home Song Plus" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnRestoreBydHome"
@@ -1247,7 +1247,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="6dp"
-                            android:text="Versão atual: 2.3.1 · Song Plus DM-i DiLink 3.0"
+                            android:text="Versão atual: 3.1.0 · Song Plus DM-i DiLink 3.0"
                             android:textColor="@color/text_secondary"
                             android:textSize="12sp" />
 

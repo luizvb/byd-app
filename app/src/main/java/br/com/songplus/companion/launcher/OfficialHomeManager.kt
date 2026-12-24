@@ -18,9 +18,12 @@ data class HomeOperationResult(
 )
 
 /**
- * Manages setting and restoring Song Plus Companion as Android's official default HOME launcher
- * (ROLE_HOME / `cmd package set-home-activity`) on BYD DiLink 3.0 (Android 10 / API 29),
- * while keeping AccessibilityService redirection enabled as a safety net.
+ * Manages Song Plus Companion as the active Home screen on BYD DiLink 3.0 (Android 10 / API 29).
+ *
+ * IMPORTANT: BYD's DiLink 3.0 PackageInstaller blocks APKs declaring `android.intent.category.HOME`
+ * with "Fail in installation of desktop apps". Therefore, Home button takeover uses
+ * [SongPlusAccessibilityService] (which intercepts returns to `com.byd.wallpaperhome` and brings
+ * [LauncherActivity] to the front) alongside the optional Obsidian replacement navigation bar.
  */
 object OfficialHomeManager {
 
@@ -36,6 +39,12 @@ object OfficialHomeManager {
     )
 
     fun isOfficialHome(context: Context): Boolean {
+        val prefs = AppPrefs(context)
+        val interceptActive = (prefs.officialHomeEnabled || prefs.homeButtonInterceptEnabled) &&
+            (SongPlusAccessibilityService.isServiceRunning() ||
+                SongPlusAccessibilityService.isEnabledInSettings(context))
+        if (interceptActive) return true
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val rm = runCatching { context.getSystemService(RoleManager::class.java) }.getOrNull()
             if (rm != null && runCatching { rm.isRoleHeld(RoleManager.ROLE_HOME) }.getOrDefault(false)) {
@@ -97,29 +106,25 @@ object OfficialHomeManager {
         return null
     }
 
-    fun createRequestDefaultHomeIntent(context: Context): Intent {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val rm = runCatching { context.getSystemService(RoleManager::class.java) }.getOrNull()
-            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_HOME) && !rm.isRoleHeld(RoleManager.ROLE_HOME)) {
-                return rm.createRequestRoleIntent(RoleManager.ROLE_HOME)
-            }
-        }
-        return Intent(Settings.ACTION_HOME_SETTINGS)
-    }
+    /**
+     * Without `CATEGORY_HOME` (which BYD's installer blocks), manual activation happens by enabling
+     * `SongPlusAccessibilityService` in Android's Accessibility Settings.
+     */
+    fun createRequestDefaultHomeIntent(context: Context): Intent =
+        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
 
-    fun buildSetOfficialHomeCommands(): List<String> = listOf(
-        "cmd package set-home-activity $LAUNCHER_COMPONENT",
-        "cmd role add-role-holder --user 0 android.app.role.HOME $PACKAGE_NAME"
-    )
-
-    fun buildRestoreStockHomeCommands(stockComponent: String?, stockPkg: String): List<String> {
-        val cmds = mutableListOf<String>()
-        if (!stockComponent.isNullOrBlank()) {
-            cmds.add("cmd package set-home-activity $stockComponent")
-        }
-        cmds.add("cmd role add-role-holder --user 0 android.app.role.HOME $stockPkg")
-        cmds.add("cmd role remove-role-holder --user 0 android.app.role.HOME $PACKAGE_NAME")
-        return cmds
+    /**
+     * Builds the safe ADB commands that append [SongPlusAccessibilityService] to Android's
+     * `enabled_accessibility_services` without clobbering existing services (Yoldas, DashArc,
+     * SystemUI, Sentry, GPack, etc.).
+     */
+    fun buildEnableAccessibilityHomeCommands(existingEnabledServices: String): List<String> {
+        val merged = SongPlusAccessibilityService.appendServiceToEnabledList(existingEnabledServices)
+        val escaped = merged.replace("\"", "\\\"")
+        return listOf(
+            "settings put secure enabled_accessibility_services \"$escaped\"",
+            "settings put secure accessibility_enabled 1"
+        )
     }
 
     suspend fun setAsOfficialHomeViaAdb(
@@ -127,60 +132,58 @@ object OfficialHomeManager {
         adb: LocalAdbClient,
         prefs: AppPrefs
     ): HomeOperationResult {
-        val cmds = buildSetOfficialHomeCommands()
-        var anySucceeded = false
-        val details = mutableListOf<String>()
+        val alreadyActiveInSystem = SongPlusAccessibilityService.isServiceRunning() ||
+            SongPlusAccessibilityService.isEnabledInSettings(context)
 
-        for (cmd in cmds) {
-            val res = adb.shell(cmd, prefs.adbHost, prefs.adbPort)
-            if (res.isSuccess) {
-                anySucceeded = true
-            } else {
-                val err = res.error.ifBlank { res.output }
-                if (err.contains("ADB desativado", ignoreCase = true) ||
-                    err.contains("refused", ignoreCase = true) ||
-                    err.contains("Falha ao conectar", ignoreCase = true)
-                ) {
-                    return HomeOperationResult(
-                        success = false,
-                        summary = "ADB desconectado — abrindo seletor de Home do Android.",
-                        needsManualChooser = true
-                    )
-                }
-                if (err.isNotBlank()) details.add(err)
-            }
-        }
-
-        // Also enable SongPlusAccessibilityService as a safety net (without clobbering existing services)
         val currentA11y = adb.shell(
             "settings get secure enabled_accessibility_services",
             prefs.adbHost,
             prefs.adbPort
         )
-        if (currentA11y.isSuccess) {
-            val merged = SongPlusAccessibilityService.appendServiceToEnabledList(currentA11y.output)
-            val escaped = merged.replace("\"", "\\\"")
-            adb.shell(
-                "settings put secure enabled_accessibility_services \"$escaped\"",
-                prefs.adbHost,
-                prefs.adbPort
-            )
-            adb.shell("settings put secure accessibility_enabled 1", prefs.adbHost, prefs.adbPort)
-        }
 
-        val nowOfficial = anySucceeded || isOfficialHome(context)
-        return if (nowOfficial) {
+        if (!currentA11y.isSuccess) {
             prefs.officialHomeEnabled = true
             prefs.homeButtonInterceptEnabled = true
+            prefs.pauseHomeInterceptUntilMs = 0L
+            return if (alreadyActiveInSystem) {
+                HomeOperationResult(
+                    success = true,
+                    summary = "Home Song Plus ativada (Acessibilidade já ativa)! Pressione o botão Home para testar."
+                )
+            } else {
+                HomeOperationResult(
+                    success = false,
+                    summary = "ADB desconectado — ative 'Song Plus Companion' em Acessibilidade.",
+                    needsManualChooser = true
+                )
+            }
+        }
+
+        val cmds = buildEnableAccessibilityHomeCommands(currentA11y.output)
+        var allSucceeded = true
+        val details = mutableListOf<String>()
+        for (cmd in cmds) {
+            val res = adb.shell(cmd, prefs.adbHost, prefs.adbPort)
+            if (!res.isSuccess) {
+                allSucceeded = false
+                val err = res.error.ifBlank { res.output }
+                if (err.isNotBlank()) details.add(err)
+            }
+        }
+
+        return if (allSucceeded || alreadyActiveInSystem) {
+            prefs.officialHomeEnabled = true
+            prefs.homeButtonInterceptEnabled = true
+            prefs.pauseHomeInterceptUntilMs = 0L
             HomeOperationResult(
                 success = true,
-                summary = "Home oficial ativada! Pressione o botão Home para abrir o Song Plus Companion."
+                summary = "Home Song Plus ativada via Acessibilidade! Pressione o botão Home para abrir o cockpit."
             )
         } else {
             val suffix = if (details.isNotEmpty()) " (${details.joinToString("; ")})" else ""
             HomeOperationResult(
                 success = false,
-                summary = "Não foi possível definir via ADB$suffix — abrindo seletor do Android.",
+                summary = "Não foi possível ativar via ADB$suffix — abra Acessibilidade e ative 'Song Plus Companion'.",
                 needsManualChooser = true
             )
         }
@@ -193,46 +196,16 @@ object OfficialHomeManager {
     ): HomeOperationResult {
         val stockComponent = findStockBydHomeComponent(context)
         val stockPkg = stockComponent?.substringBefore('/') ?: STOCK_HOME_CANDIDATES.first()
-        val cmds = buildRestoreStockHomeCommands(stockComponent, stockPkg)
-        var anySucceeded = false
-        val details = mutableListOf<String>()
 
-        for (cmd in cmds) {
-            val res = adb.shell(cmd, prefs.adbHost, prefs.adbPort)
-            if (res.isSuccess) {
-                anySucceeded = true
-            } else {
-                val err = res.error.ifBlank { res.output }
-                if (err.contains("ADB desativado", ignoreCase = true) ||
-                    err.contains("refused", ignoreCase = true) ||
-                    err.contains("Falha ao conectar", ignoreCase = true)
-                ) {
-                    prefs.officialHomeEnabled = false
-                    prefs.homeButtonInterceptEnabled = false
-                    return HomeOperationResult(
-                        success = false,
-                        summary = "ADB desconectado — abrindo configurações de Home do Android.",
-                        needsManualChooser = true
-                    )
-                }
-                if (err.isNotBlank()) details.add(err)
-            }
-        }
-
+        // Disabling Home interception immediately restores BYD's stock launcher behavior
+        // without disabling AccessibilityService (so the Obsidian NavBar keeps working if enabled).
         prefs.officialHomeEnabled = false
         prefs.homeButtonInterceptEnabled = false
-        return if (anySucceeded) {
-            HomeOperationResult(
-                success = true,
-                summary = "Home original restaurada ($stockPkg)."
-            )
-        } else {
-            val suffix = if (details.isNotEmpty()) " (${details.joinToString("; ")})" else ""
-            HomeOperationResult(
-                success = false,
-                summary = "Não foi possível restaurar via ADB$suffix — abrindo seletor do Android.",
-                needsManualChooser = true
-            )
-        }
+        prefs.pauseHomeInterceptUntilMs = System.currentTimeMillis() + 30_000L
+
+        return HomeOperationResult(
+            success = true,
+            summary = "Home original da BYD restaurada ($stockPkg)."
+        )
     }
 }

@@ -391,16 +391,17 @@ class MainActivity : AppCompatActivity() {
         binding.btnRestoreBydHome.setOnClickListener {
             val svc = companionService
             if (svc == null) {
-                runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+                prefs.officialHomeEnabled = false
+                prefs.homeButtonInterceptEnabled = false
+                prefs.pauseHomeInterceptUntilMs = System.currentTimeMillis() + 30_000L
+                syncUiFromPrefs()
+                toast("Home original da BYD restaurada.")
                 return@setOnClickListener
             }
             lifecycleScope.launch {
                 val result = svc.restoreStockBydHomeViaAdb()
                 toast(result.summary)
                 syncUiFromPrefs()
-                if (result.needsManualChooser) {
-                    runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
-                }
             }
         }
 
@@ -463,15 +464,18 @@ class MainActivity : AppCompatActivity() {
         runCatching {
             startActivity(OfficialHomeManager.createRequestDefaultHomeIntent(this))
         }.onFailure {
-            runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
-                .onFailure { toast("Abra Configurações > Apps padrão > Tela inicial.") }
+            openAccessibilitySettingsFallback()
         }
     }
 
     private fun refreshHomeAndNavStatus() {
         val isOfficial = OfficialHomeManager.isOfficialHome(this)
-        val currentPkg = OfficialHomeManager.getCurrentDefaultHomePackage(this) ?: "não definida"
-        val homeLabel = if (isOfficial) "Oficial ATIVA" else "Atual: $currentPkg"
+        val currentPkg = OfficialHomeManager.getCurrentDefaultHomePackage(this) ?: "com.byd.wallpaperhome"
+        val homeLabel = when {
+            isOfficial -> "Song Plus ATIVA (Acessibilidade)"
+            prefs.officialHomeEnabled || prefs.homeButtonInterceptEnabled -> "Aguardando Acessibilidade"
+            else -> "Original BYD ($currentPkg)"
+        }
         val a11yLabel = when {
             SongPlusAccessibilityService.isServiceRunning() -> "rodando"
             SongPlusAccessibilityService.isEnabledInSettings(this) -> "ativada"

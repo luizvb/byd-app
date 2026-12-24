@@ -12,8 +12,8 @@ android {
         // DiLink 3.0 (13.1.32.2608) runs Android 10 (API 29)
         minSdk = 29
         targetSdk = 29
-        versionCode = 9
-        versionName = "2.3.1"
+        versionCode = 10
+        versionName = "3.1.0"
     }
 
     buildTypes {
