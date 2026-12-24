@@ -197,13 +197,15 @@ class CockpitThemeTest {
 
     @Test
     fun routeMapShowsOceanSpatialByDefaultAndSwitchesToObsidian() {
-        // Default: Ocean Spatial
+        // Default: Ocean Spatial (unified full-parity profile chart, Speed chip & Dark Map button)
         val oceanMap = Robolectric.buildActivity(RouteMapActivity::class.java).setup().get()
         assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.oceanTopBar).visibility)
         assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.oceanFooterBar).visibility)
-        assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.oceanInlineProfileChart).visibility)
+        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.oceanInlineProfileChart).visibility)
         assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.obsidianTopBar).visibility)
-        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.obsidianProfileCard).visibility)
+        assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.obsidianProfileCard).visibility)
+        assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.chipMetricSpeed).visibility)
+        assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.btnMapTheme).visibility)
         assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.obsidianFooterBar).visibility)
 
         // Secondary: Obsidian Detailed

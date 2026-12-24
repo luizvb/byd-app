@@ -70,6 +70,8 @@ class AutonomyPanel(
 
     private var companionService: CompanionService? = null
     private var stateObserverJob: Job? = null
+    private var lastActivitySignature: String? = null
+    private var lastChartSignature: String? = null
 
     private enum class AutoTextRole { SURFACE, VARIANT, OUTLINE, CYAN, PRIMARY, SECONDARY }
 
@@ -93,11 +95,17 @@ class AutonomyPanel(
             binding.btnAutonomyOpenMap.visibility = View.GONE
             // Sits inside the shared shell (top bar + switch + dock): slightly tighter hero row and a guaranteed
             // chart row height; the host wraps the panel in a scroll view for small displays.
-            binding.autonomyRoot.setPadding(HmiUiUtils.dp(host, 8), 0, HmiUiUtils.dp(host, 8), HmiUiUtils.dp(host, 8))
+            binding.autonomyRoot.setPadding(HmiUiUtils.dp(host, 8), 0, HmiUiUtils.dp(host, 8), HmiUiUtils.dp(host, 12))
             (binding.cardAutoStudioHero.parent as? View)?.let { row ->
-                row.layoutParams = row.layoutParams.apply { height = HmiUiUtils.dp(host, 228) }
+                row.layoutParams = row.layoutParams.apply {
+                    height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                }
+                row.minimumHeight = HmiUiUtils.dp(host, 274)
             }
-            (binding.cardAutoStudioChart.parent as? View)?.minimumHeight = HmiUiUtils.dp(host, 320)
+            (binding.cardAutoStudioChart.parent as? View)?.let { row ->
+                row.layoutParams = row.layoutParams.apply { height = HmiUiUtils.dp(host, 310) }
+                row.minimumHeight = HmiUiUtils.dp(host, 310)
+            }
         }
         captureStudioRoles()
         setupHeaderActions()
@@ -124,6 +132,8 @@ class AutonomyPanel(
 
     /** Re-applies theme + refreshes data; call when the panel becomes visible / host resumes. */
     fun refresh() {
+        lastActivitySignature = null
+        lastChartSignature = null
         applyCockpitTheme()
         companionService?.requestTelemetryRefreshIfStale(maxAgeMs = 3_000L)
         renderAll(activeStateStore().current)
@@ -685,6 +695,9 @@ class AutonomyPanel(
 
         val sinceMs = activeRange.durationMs?.let { System.currentTimeMillis() - it }
         val repoSamples = autonomyRepo.loadSamples(limit = 500, sinceMs = sinceMs)
+        val chartSig = "$activeMetric|$activeRange|$showKmL|${p.isOcean}|${repoSamples.size}|${repoSamples.lastOrNull()?.timestampMs}|${s.consumptionHistory.hashCode()}"
+        if (chartSig == lastChartSignature) return
+        lastChartSignature = chartSig
 
         val (chartPoints, sourceLabel) = if (repoSamples.size >= 2) {
             val pts = repoSamples.mapNotNull { sample ->
@@ -763,6 +776,9 @@ class AutonomyPanel(
         container.removeAllViews()
 
         val trips = tripRepo.loadTrips()
+        val actSig = "${p.isOcean}|${prefs.showKmPerLiter}|${trips.size}|${trips.firstOrNull()?.id}"
+        if (actSig == lastActivitySignature) return
+        lastActivitySignature = actSig
         val charges = tripRepo.loadCharges()
         val combined = mutableListOf<Pair<Long, Any>>()
         trips.forEach { combined.add(it.endedAtMs to it) }

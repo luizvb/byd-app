@@ -66,7 +66,20 @@ class FloatingOverlayManager(private val context: Context) {
         if (quickButtonView != null) return true
 
         val p = ObsidianTokens.palette(context)
-        val params = overlayLayoutParams(x = 32, y = 180)
+        val prefs = AppPrefs(context)
+        val dm = context.resources.displayMetrics
+        val defaultX = (dm.widthPixels - HmiUiUtils.dp(context, 180)).coerceAtLeast(24)
+        val startX = if (prefs.overlayQuickX != Int.MIN_VALUE) {
+            prefs.overlayQuickX.coerceIn(0, (dm.widthPixels - 80).coerceAtLeast(0))
+        } else {
+            defaultX
+        }
+        val startY = if (prefs.overlayQuickY != Int.MIN_VALUE) {
+            prefs.overlayQuickY.coerceIn(0, (dm.heightPixels - 60).coerceAtLeast(0))
+        } else {
+            HmiUiUtils.dp(context, 210)
+        }
+        val params = overlayLayoutParams(x = startX, y = startY)
         val pill = TextView(context).apply {
             text = "⚡ BYD Quick"
             setTextColor(p.onCyan)
@@ -97,13 +110,18 @@ class FloatingOverlayManager(private val context: Context) {
                         val dx = (event.rawX - touchX).toInt()
                         val dy = (event.rawY - touchY).toInt()
                         if (kotlin.math.abs(dx) > 6 || kotlin.math.abs(dy) > 6) moved = true
-                        params.x = initX + dx
-                        params.y = initY + dy
+                        params.x = (initX + dx).coerceIn(0, (dm.widthPixels - v.width.coerceAtLeast(80)).coerceAtLeast(0))
+                        params.y = (initY + dy).coerceIn(0, (dm.heightPixels - v.height.coerceAtLeast(48)).coerceAtLeast(0))
                         runCatching { windowManager.updateViewLayout(v, params) }
                         true
                     }
                     MotionEvent.ACTION_UP -> {
-                        if (!moved) onAction()
+                        if (!moved) {
+                            onAction()
+                        } else {
+                            prefs.overlayQuickX = params.x
+                            prefs.overlayQuickY = params.y
+                        }
                         true
                     }
                     else -> false
@@ -135,7 +153,20 @@ class FloatingOverlayManager(private val context: Context) {
         }
 
         val p = ObsidianTokens.palette(context)
-        val params = overlayLayoutParams(x = 32, y = 260)
+        val prefs = AppPrefs(context)
+        val dm = context.resources.displayMetrics
+        val defaultX = (dm.widthPixels - HmiUiUtils.dp(context, 230)).coerceAtLeast(24)
+        val startX = if (prefs.overlayTelemetryX != Int.MIN_VALUE) {
+            prefs.overlayTelemetryX.coerceIn(0, (dm.widthPixels - 120).coerceAtLeast(0))
+        } else {
+            defaultX
+        }
+        val startY = if (prefs.overlayTelemetryY != Int.MIN_VALUE) {
+            prefs.overlayTelemetryY.coerceIn(0, (dm.heightPixels - 70).coerceAtLeast(0))
+        } else {
+            HmiUiUtils.dp(context, 265)
+        }
+        val params = overlayLayoutParams(x = startX, y = startY)
         val primary = TextView(context).apply {
             setTextColor(p.onSurface)
             textSize = 13f
@@ -163,6 +194,7 @@ class FloatingOverlayManager(private val context: Context) {
             var initY = 0
             var touchX = 0f
             var touchY = 0f
+            var moved = false
             setOnTouchListener { v, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
@@ -170,12 +202,23 @@ class FloatingOverlayManager(private val context: Context) {
                         initY = params.y
                         touchX = event.rawX
                         touchY = event.rawY
+                        moved = false
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        params.x = initX + (event.rawX - touchX).toInt()
-                        params.y = initY + (event.rawY - touchY).toInt()
+                        val dx = (event.rawX - touchX).toInt()
+                        val dy = (event.rawY - touchY).toInt()
+                        if (kotlin.math.abs(dx) > 6 || kotlin.math.abs(dy) > 6) moved = true
+                        params.x = (initX + dx).coerceIn(0, (dm.widthPixels - v.width.coerceAtLeast(100)).coerceAtLeast(0))
+                        params.y = (initY + dy).coerceIn(0, (dm.heightPixels - v.height.coerceAtLeast(56)).coerceAtLeast(0))
                         runCatching { windowManager.updateViewLayout(v, params) }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (moved) {
+                            prefs.overlayTelemetryX = params.x
+                            prefs.overlayTelemetryY = params.y
+                        }
                         true
                     }
                     else -> false
@@ -390,6 +433,8 @@ class FloatingOverlayManager(private val context: Context) {
     fun hideSplitAppOverlay() = splitAppOverlay.hide()
 
     fun isSplitAppOverlayVisible(): Boolean = splitAppOverlay.isVisible()
+
+    fun loadUrlInSplitAppOverlay(url: String): Boolean = splitAppOverlay.loadUrl(url)
 
     fun releaseAll() {
         hideQuickButton()

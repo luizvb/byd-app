@@ -125,7 +125,7 @@ object NavBarConfigDialog {
                     rebuildButtonList()
                     onChanged()
                 },
-                LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(6) }
+                LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) }
             )
         }
         root.addView(presetRow)
@@ -151,7 +151,7 @@ object NavBarConfigDialog {
             heightViews.add(h to tv)
             heightRow.addView(
                 tv,
-                LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(6) }
+                LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) }
             )
         }
         root.addView(heightRow)
@@ -171,7 +171,7 @@ object NavBarConfigDialog {
         }
         root.addView(
             toggleLabelsBtn,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)).apply {
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)).apply {
                 bottomMargin = dp(10)
             }
         )
@@ -320,14 +320,14 @@ object NavBarConfigDialog {
         color: Int,
         onClick: () -> Unit
     ): TextView = TextView(context).apply {
-        val d36 = HmiUiUtils.dp(context, 36)
+        val d40 = HmiUiUtils.dp(context, 40)
         val p10 = HmiUiUtils.dp(context, 10)
         val p6 = HmiUiUtils.dp(context, 6)
         text = symbol
         gravity = Gravity.CENTER
         textSize = 13f
-        minimumWidth = d36
-        minimumHeight = d36
+        minimumWidth = d40
+        minimumHeight = d40
         typeface = HmiFonts.SANS_BOLD
         setTextColor(color)
         setPadding(p10, p6, p10, p6)

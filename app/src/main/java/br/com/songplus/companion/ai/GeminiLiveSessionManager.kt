@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import br.com.songplus.companion.data.AppPrefs
+import br.com.songplus.companion.mcp.McpAuditEntry
 import br.com.songplus.companion.mcp.VehicleMcpServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,8 +45,24 @@ class GeminiLiveSessionManager(
     private val _transcript = MutableStateFlow<List<GeminiTranscriptItem>>(emptyList())
     val transcript: StateFlow<List<GeminiTranscriptItem>> = _transcript.asStateFlow()
 
+    private val _bootCountdownSec = MutableStateFlow<Int?>(null)
+    val bootCountdownSec: StateFlow<Int?> = _bootCountdownSec.asStateFlow()
+
+    val mcpAuditLog: StateFlow<List<McpAuditEntry>>
+        get() = mcpServer.auditLog
+
+    val mcpToolCount: Int
+        get() = mcpServer.listTools().size
+
+    val driverDisplayName: String
+        get() = prefs.driverDisplayName
+
     private var watchdogJob: Job? = null
     private var toolExecutionJob: Job? = null
+    private var autoCloseJob: Job? = null
+    private var reopenListeningJob: Job? = null
+    private var bootCountdownJob: Job? = null
+    private var bootGreetingTimeoutJob: Job? = null
 
     @Volatile
     private var lastActivityMs: Long = 0L
@@ -54,12 +71,29 @@ class GeminiLiveSessionManager(
     private var setupCompleted: Boolean = false
 
     @Volatile
+    private var pendingAutoCloseAfterTurn: Boolean = false
+
+    @Volatile
+    private var isBootModeSession: Boolean = false
+
+    @Volatile
+    private var awaitingUserAfterBootGreeting: Boolean = false
+
+    @Volatile
+    private var pendingBootPrompt: String? = null
+
+    @Volatile
+    private var bootSilenceSec: Int = 3
+
+    @Volatile
     private var currentConfig: GeminiLiveConfig? = null
+
+    private val audioChannelGate = AudioChannelGate()
 
     private val audioEngine = GeminiLiveAudioEngine(
         context = appContext,
         onAudioChunkBase64 = { chunk ->
-            if (setupCompleted) {
+            if (setupCompleted && !audioChannelGate.isMicGated()) {
                 liveClient.sendAudioChunk(chunk)
             }
         },
@@ -67,8 +101,12 @@ class GeminiLiveSessionManager(
             _micLevel.value = level
             if (level >= GeminiLiveAudioEngine.SPEECH_RMS_THRESHOLD) {
                 lastActivityMs = System.currentTimeMillis()
+                if (awaitingUserAfterBootGreeting && !audioChannelGate.isMicGated() && _state.value is GeminiLiveState.Listening) {
+                    cancelBootSilenceCountdown()
+                }
             }
-        }
+        },
+        channelGate = audioChannelGate
     )
 
     fun isSessionActive(): Boolean = _state.value.isActive
@@ -77,7 +115,12 @@ class GeminiLiveSessionManager(
         ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
 
-    fun startSession() {
+    fun startSession(
+        bootMode: Boolean = false,
+        bootPrompt: String? = null,
+        bootSilenceTimeoutSec: Int = prefs.geminiLiveBootSilenceSec,
+        bootSystemAddendum: String? = null
+    ) {
         val apiKey = prefs.geminiApiKey.trim()
         if (apiKey.isEmpty()) {
             emitFallbackOrError("Chave Gemini API não configurada.")
@@ -91,6 +134,11 @@ class GeminiLiveSessionManager(
         stopSession(resetState = false)
         _transcript.value = emptyList()
         setupCompleted = false
+        isBootModeSession = bootMode && !bootPrompt.isNullOrBlank()
+        pendingBootPrompt = if (isBootModeSession) bootPrompt else null
+        awaitingUserAfterBootGreeting = isBootModeSession
+        bootSilenceSec = bootSilenceTimeoutSec.coerceIn(2, 30)
+        _bootCountdownSec.value = null
         lastActivityMs = System.currentTimeMillis()
 
         val config = GeminiLiveConfig(
@@ -104,7 +152,7 @@ class GeminiLiveSessionManager(
         _state.value = GeminiLiveState.Connecting
 
         audioEngine.startOutput()
-        val systemInstruction = GeminiLivePromptBuilder.buildSystemInstruction()
+        val systemInstruction = GeminiLivePromptBuilder.buildSystemInstruction(bootAddendum = bootSystemAddendum)
         val toolDeclarations = mcpServer.listGeminiFunctionDeclarations()
 
         liveClient.connect(
@@ -143,6 +191,8 @@ class GeminiLiveSessionManager(
     fun sendTextTurn(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
+        cancelBootSilenceCountdown()
+        reopenListeningJob?.cancel()
         lastActivityMs = System.currentTimeMillis()
         appendTranscript("user", trimmed)
         _state.value = GeminiLiveState.Thinking
@@ -150,15 +200,34 @@ class GeminiLiveSessionManager(
     }
 
     fun interruptAndListen() {
-        audioEngine.interruptPlayback()
+        cancelBootSilenceCountdown()
+        reopenListeningJob?.cancel()
+        val tailMs = audioEngine.interruptPlayback()
         lastActivityMs = System.currentTimeMillis()
         if (setupCompleted) {
-            _state.value = GeminiLiveState.Listening
+            if (tailMs > 0L) {
+                scheduleReopenListening(tailMs)
+            } else {
+                _state.value = GeminiLiveState.Listening
+            }
         }
     }
 
     fun stopSession(resetState: Boolean = true) {
         setupCompleted = false
+        pendingAutoCloseAfterTurn = false
+        isBootModeSession = false
+        awaitingUserAfterBootGreeting = false
+        pendingBootPrompt = null
+        _bootCountdownSec.value = null
+        bootCountdownJob?.cancel()
+        bootCountdownJob = null
+        bootGreetingTimeoutJob?.cancel()
+        bootGreetingTimeoutJob = null
+        reopenListeningJob?.cancel()
+        reopenListeningJob = null
+        autoCloseJob?.cancel()
+        autoCloseJob = null
         watchdogJob?.cancel()
         watchdogJob = null
         toolExecutionJob?.cancel()
@@ -182,7 +251,21 @@ class GeminiLiveSessionManager(
                 setupCompleted = true
                 val captureRes = audioEngine.startCapture(scope)
                 if (captureRes.isSuccess) {
-                    _state.value = GeminiLiveState.Listening
+                    val bootPrompt = pendingBootPrompt
+                    pendingBootPrompt = null
+                    if (isBootModeSession && !bootPrompt.isNullOrBlank()) {
+                        _state.value = GeminiLiveState.Thinking
+                        liveClient.sendTextTurn(bootPrompt)
+                        bootGreetingTimeoutJob?.cancel()
+                        bootGreetingTimeoutJob = scope.launch {
+                            delay(12_000L)
+                            if (awaitingUserAfterBootGreeting && _state.value is GeminiLiveState.Thinking) {
+                                stopSession(resetState = true)
+                            }
+                        }
+                    } else {
+                        _state.value = GeminiLiveState.Listening
+                    }
                 } else {
                     val msg = captureRes.exceptionOrNull()?.message ?: "Falha ao abrir microfone."
                     stopSession(resetState = false)
@@ -191,11 +274,18 @@ class GeminiLiveSessionManager(
             }
 
             is GeminiLiveProtocol.ServerEvent.AudioChunk -> {
+                bootGreetingTimeoutJob?.cancel()
+                reopenListeningJob?.cancel()
                 if (_state.value !is GeminiLiveState.Speaking) {
                     _state.value = GeminiLiveState.Speaking
                 }
                 val bytes = runCatching { GeminiLiveProtocol.decodeBase64Audio(event.pcm24kBase64) }.getOrNull()
-                if (bytes != null) audioEngine.writePcmOutput(bytes)
+                if (bytes != null) {
+                    val gateJustClosed = audioEngine.writePcmOutput(bytes)
+                    if (gateJustClosed) {
+                        liveClient.sendAudioStreamEnd()
+                    }
+                }
             }
 
             is GeminiLiveProtocol.ServerEvent.ModelText -> {
@@ -203,6 +293,9 @@ class GeminiLiveSessionManager(
             }
 
             is GeminiLiveProtocol.ServerEvent.InputTranscript -> {
+                if (awaitingUserAfterBootGreeting) {
+                    cancelBootSilenceCountdown()
+                }
                 appendTranscript("user", event.text)
             }
 
@@ -211,13 +304,18 @@ class GeminiLiveSessionManager(
             }
 
             GeminiLiveProtocol.ServerEvent.Interrupted -> {
-                audioEngine.interruptPlayback()
-                _state.value = GeminiLiveState.Listening
+                val tailMs = audioEngine.interruptPlayback()
+                if (setupCompleted) {
+                    scheduleReopenListening(tailMs)
+                }
             }
 
             GeminiLiveProtocol.ServerEvent.TurnComplete -> {
-                if (setupCompleted) {
-                    _state.value = GeminiLiveState.Listening
+                val remainingMs = audioEngine.onTurnComplete()
+                if (pendingAutoCloseAfterTurn) {
+                    scheduleAutoClose(delayMs = maxOf(450L, remainingMs))
+                } else if (setupCompleted) {
+                    scheduleReopenListening(delayMs = remainingMs)
                 }
             }
 
@@ -240,22 +338,90 @@ class GeminiLiveSessionManager(
         appendTranscript("tool", "MCP: ${names.joinToString(", ")}")
 
         toolExecutionJob = scope.launch {
+            var shouldAutoCloseForMedia = false
             val responses = calls.map { call ->
                 val result = mcpServer.callTool(
                     name = call.name,
                     arguments = call.args,
                     source = "gemini_live"
                 )
+                if (call.name == br.com.songplus.companion.extras.ExternalAppNavigator.TOOL_YOUTUBE_SEARCH_MUSIC && !result.isError) {
+                    shouldAutoCloseForMedia = true
+                }
                 GeminiLiveProtocol.FunctionResponseItem(
                     id = call.id,
                     name = call.name,
                     output = result.toGeminiResponsePayload()
                 )
             }
+            if (shouldAutoCloseForMedia) {
+                pendingAutoCloseAfterTurn = true
+                // Safety fallback in case the model doesn't send TurnComplete promptly
+                scheduleAutoClose(delayMs = 4_500L)
+            }
             liveClient.sendToolResponses(responses)
             lastActivityMs = System.currentTimeMillis()
-            if (setupCompleted) {
+            if (setupCompleted && !audioEngine.isMicGated()) {
                 _state.value = GeminiLiveState.Thinking
+            }
+        }
+    }
+
+    private fun scheduleReopenListening(delayMs: Long) {
+        reopenListeningJob?.cancel()
+        reopenListeningJob = scope.launch {
+            if (delayMs > 0L) {
+                delay(delayMs)
+            }
+            if (!setupCompleted || !_state.value.isActive) return@launch
+            val extraMs = audioEngine.remainingGateMs()
+            if (extraMs > 0L && extraMs < Long.MAX_VALUE) {
+                delay(extraMs)
+            }
+            if (setupCompleted && _state.value.isActive && !audioEngine.isMicGated()) {
+                lastActivityMs = System.currentTimeMillis()
+                _state.value = GeminiLiveState.Listening
+                if (awaitingUserAfterBootGreeting) {
+                    startBootSilenceCountdown(bootSilenceSec)
+                }
+            }
+        }
+    }
+
+    private fun startBootSilenceCountdown(timeoutSec: Int) {
+        bootCountdownJob?.cancel()
+        val total = timeoutSec.coerceIn(2, 30)
+        bootCountdownJob = scope.launch {
+            for (remaining in total downTo 1) {
+                if (!awaitingUserAfterBootGreeting || !_state.value.isActive) {
+                    _bootCountdownSec.value = null
+                    return@launch
+                }
+                _bootCountdownSec.value = remaining
+                delay(1_000L)
+            }
+            if (awaitingUserAfterBootGreeting && _state.value.isActive) {
+                _bootCountdownSec.value = null
+                stopSession(resetState = true)
+            }
+        }
+    }
+
+    private fun cancelBootSilenceCountdown() {
+        awaitingUserAfterBootGreeting = false
+        bootGreetingTimeoutJob?.cancel()
+        bootGreetingTimeoutJob = null
+        bootCountdownJob?.cancel()
+        bootCountdownJob = null
+        _bootCountdownSec.value = null
+    }
+
+    private fun scheduleAutoClose(delayMs: Long) {
+        autoCloseJob?.cancel()
+        autoCloseJob = scope.launch {
+            delay(delayMs)
+            if (pendingAutoCloseAfterTurn && _state.value.isActive) {
+                stopSession(resetState = true)
             }
         }
     }

@@ -617,11 +617,14 @@
                 <TextView
                     android:id="@+id/btnAirPurifier"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                    android:layout_height="30dp"
+                    android:background="@drawable/bg_stage_pill"
                     android:clickable="true"
                     android:focusable="true"
+                    android:gravity="center"
+                    android:paddingHorizontal="12dp"
                     android:text="PM2.5: Purificar"
-                    android:textColor="@color/obsidian_on_surface_variant"
+                    android:textColor="@color/obsidian_on_surface"
                     android:textSize="10.5sp"
                     android:textStyle="bold" />
             </LinearLayout>

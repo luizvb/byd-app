@@ -673,6 +673,22 @@ class SplitAppOverlay(private val context: Context) {
         }
     }
 
+    fun loadUrl(url: String): Boolean {
+        val clean = url.trim()
+        val wv = activeWebView ?: return false
+        if (clean.isEmpty() || rootView == null) return false
+        val action = Runnable {
+            if (minimized) restoreFromPill()
+            runCatching { wv.loadUrl(clean) }
+        }
+        return if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            action.run()
+            true
+        } else {
+            wv.post(action)
+        }
+    }
+
     fun hide() {
         val wm = windowManager
         destroyActiveWebView()

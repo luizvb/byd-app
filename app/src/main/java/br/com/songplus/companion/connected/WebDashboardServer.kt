@@ -475,6 +475,9 @@ class WebDashboardServer(
   .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
   button { background:#272A30; border:1px solid #2E3036; color:#E1E2E9; border-radius:12px; padding:14px 10px; font-size:14px; font-weight:600; cursor:pointer; }
   button.primary { background:#4EDEA3; color:#003824; border:none; }
+  button.active { background:#38BDF8; color:#082F49; border-color:#38BDF8; }
+  input { width:100%; box-sizing:border-box; background:#191C21; border:1px solid #2E3036; color:#E1E2E9; border-radius:10px; padding:10px 12px; font-size:13px; margin-bottom:8px; }
+  #authBox { display:none; }
   #log { font-size:12px; color:#A9ABB2; min-height:20px; }
 </style>
 </head>
@@ -483,49 +486,56 @@ class WebDashboardServer(
     <h1>BYD Song Plus DM-i · 2024</h1>
     <p class="sub" id="status">Carregando telemetria...</p>
   </div>
+  <div class="card" id="authBox">
+    <p class="sub" style="margin-bottom:8px;color:#FFB95F;font-weight:700">Autenticação Necessária</p>
+    <input id="tokenInput" type="password" placeholder="Token da API (X-SongPlus-Token)" />
+    <button class="primary" style="width:100%" onclick="saveToken()">Salvar Token e Conectar</button>
+  </div>
   <div class="card">
     <div class="grid">
-      <button class="primary" onclick="act('DOORS_LOCK')">Travar Portas</button>
-      <button onclick="act('DOORS_UNLOCK')">Destravar Portas</button>
+      <button id="btnLock" class="primary" onclick="act('DOORS_LOCK')">Travar Portas</button>
+      <button id="btnUnlock" onclick="act('DOORS_UNLOCK')">Destravar Portas</button>
       <button onclick="act('WINDOWS_VENT')">Fresta Vidros</button>
       <button onclick="act('WINDOWS_CLOSE_ALL')">Fechar Vidros</button>
       <button onclick="act('SUNROOF_OPEN')">Abrir Teto Solar</button>
       <button onclick="act('SUNROOF_CLOSE')">Fechar Teto Solar</button>
       <button onclick="act('TRUNK_TOGGLE')">Porta-Malas</button>
       <button onclick="act('AC_MAX_COOL')">A/C Máximo</button>
-      <button onclick="act('DRIVE_MODE_ECO')">Modo Eco</button>
-      <button onclick="act('DRIVE_MODE_NORMAL')">Modo Normal</button>
-      <button onclick="act('DRIVE_MODE_SPORT')">Modo Sport</button>
-      <button onclick="act('REGEN_HIGH')">Regen Elevado</button>
-      <button onclick="act('BRAKE_COMFORT')">Freio Normal</button>
-      <button onclick="act('BRAKE_SPORT')">Freio Sport</button>
-      <button onclick="window.location='/api/history/export?format=csv'">Exportar CSV</button>
-      <button onclick="window.location='/api/history/export?format=json'">Exportar JSON</button>
+      <button id="btnModeEco" onclick="act('DRIVE_MODE_ECO')">Modo Eco</button>
+      <button id="btnModeNormal" onclick="act('DRIVE_MODE_NORMAL')">Modo Normal</button>
+      <button id="btnModeSport" onclick="act('DRIVE_MODE_SPORT')">Modo Sport</button>
+      <button id="btnModeSnow" onclick="act('DRIVE_MODE_SNOW')">Modo Neve</button>
+      <button id="btnRegenHigh" onclick="act('REGEN_HIGH')">Regen Alto</button>
+      <button id="btnRegenStd" onclick="act('REGEN_STANDARD')">Regen Padrão</button>
+      <button id="btnBrakeNormal" onclick="act('BRAKE_COMFORT')">Freio Normal</button>
+      <button id="btnBrakeSport" onclick="act('BRAKE_SPORT')">Freio Sport</button>
+      <button onclick="window.location=withToken('/api/history/export?format=csv')">Exportar CSV</button>
+      <button onclick="window.location=withToken('/api/history/export?format=json')">Exportar JSON</button>
     </div>
   </div>
   <div class="card">
     <p class="sub" style="margin-bottom:8px;color:#38BDF8;font-weight:700">Sistema de Faixa &amp; Assistência</p>
     <p class="sub" id="drivingStatus" style="margin-bottom:10px">Faixa -- · Freio -- · Modo --</p>
     <div class="grid">
-      <button onclick="act('LKA_OFF')">Faixa Off</button>
-      <button onclick="act('LANE_ASSIST_WARNING')">Faixa: Avisos</button>
-      <button onclick="act('LANE_ASSIST_KEEP')">Faixa: Manutenção</button>
-      <button onclick="act('LANE_ASSIST_NORMAL')">Assist.: Normal</button>
-      <button onclick="act('LANE_ASSIST_SPORT')">Assist.: Sport</button>
+      <button id="btnLaneOff" onclick="act('LKA_OFF')">Faixa Off</button>
+      <button id="btnLaneWarn" onclick="act('LANE_ASSIST_WARNING')">Faixa: Avisos</button>
+      <button id="btnLaneKeep" onclick="act('LANE_ASSIST_KEEP')">Faixa: Manutenção</button>
+      <button id="btnLaneNormal" onclick="act('LANE_ASSIST_NORMAL')">Assist.: Normal</button>
+      <button id="btnLaneSport" onclick="act('LANE_ASSIST_SPORT')">Assist.: Sport</button>
     </div>
   </div>
   <div class="card">
     <p class="sub" style="margin-bottom:8px;color:#38BDF8;font-weight:700">Clima &amp; Bancos (Granular)</p>
     <p class="sub" id="climateStatus" style="margin-bottom:10px">A/C --</p>
     <div class="grid" style="margin-bottom:8px">
-      <button onclick="act('AC_ON')">A/C ON</button>
-      <button onclick="act('AC_OFF')">A/C OFF</button>
+      <button id="btnAcOn" onclick="act('AC_ON')">A/C ON</button>
+      <button id="btnAcOff" onclick="act('AC_OFF')">A/C OFF</button>
       <button onclick="act('AC_AUTO_ON')">AUTO</button>
       <button onclick="act('AC_CYCLE_INTERNAL')">Recirc. Interna</button>
       <button onclick="act('AC_CYCLE_EXTERNAL')">Ar Externo</button>
       <button onclick="act('AC_DEFROST_ON')">Desemb. Diant.</button>
       <button onclick="act('AC_DEFROST_REAR_ON')">Desemb. Tras.</button>
-      <button onclick="act('AC_PURIFIER_ON')">Purificador</button>
+      <button onclick="act('AC_PURIFIER_ON')">Purificador PM2.5</button>
     </div>
     <div class="grid" style="margin-bottom:8px">
       <button onclick="act('AC_TEMP_DRIVER_18')">Mot. 18°C</button>
@@ -544,10 +554,36 @@ class WebDashboardServer(
   </div>
   <div class="card"><div id="log">Pronto</div></div>
 <script>
+const params = new URLSearchParams(window.location.search);
+if (params.get('token')) localStorage.setItem('songplus_token', params.get('token'));
+function authHeaders() {
+  const t = localStorage.getItem('songplus_token') || '';
+  return t ? { 'X-SongPlus-Token': t } : {};
+}
+function withToken(url) {
+  const t = localStorage.getItem('songplus_token') || '';
+  return t ? url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(t) : url;
+}
+function saveToken() {
+  const v = document.getElementById('tokenInput').value.trim();
+  localStorage.setItem('songplus_token', v);
+  document.getElementById('authBox').style.display = 'none';
+  refresh();
+}
+function setAct(id, on) {
+  const el = document.getElementById(id);
+  if (el) el.classList.toggle('active', !!on);
+}
 async function refresh() {
   try {
-    const r = await fetch('/api/status');
+    const r = await fetch('/api/status', { headers: authHeaders() });
+    if (r.status === 401) {
+      document.getElementById('status').textContent = 'Token obrigatório (HTTP 401)';
+      document.getElementById('authBox').style.display = 'block';
+      return;
+    }
     const d = await r.json();
+    document.getElementById('authBox').style.display = 'none';
     document.getElementById('status').textContent =
       'Bateria ' + d.socPercent + '% · EV ' + d.evRangeKm + ' km · ' + d.gear + ' · ' + d.outsideTempC + '°C · ' +
       (d.doorsLocked ? 'Travado' : 'Destravado') + ' · Clipes: ' + d.clipsCount;
@@ -558,13 +594,30 @@ async function refresh() {
     document.getElementById('drivingStatus').textContent =
       'Faixa ' + d.laneAssistMode + ' (' + d.laneAssistFeel + ') · Freio ' +
       (d.brakeFeel === 'Sport' ? 'Sport' : 'Normal') + ' · Modo ' + d.driveMode;
+    setAct('btnLock', d.doorsLocked); setAct('btnUnlock', !d.doorsLocked);
+    setAct('btnModeEco', d.driveMode === 'Eco'); setAct('btnModeNormal', d.driveMode === 'Normal');
+    setAct('btnModeSport', d.driveMode === 'Sport'); setAct('btnModeSnow', d.driveMode === 'Neve');
+    setAct('btnRegenHigh', d.highRegen); setAct('btnRegenStd', !d.highRegen);
+    setAct('btnBrakeSport', d.brakeFeel === 'Sport'); setAct('btnBrakeNormal', d.brakeFeel !== 'Sport');
+    setAct('btnLaneOff', d.laneAssistMode === 'Off');
+    setAct('btnLaneWarn', d.laneAssistMode === 'Avisos');
+    setAct('btnLaneKeep', d.laneAssistMode === 'Manutencao' || d.laneAssistMode === 'Manutenção');
+    setAct('btnLaneSport', d.laneAssistFeel === 'Sport'); setAct('btnLaneNormal', d.laneAssistFeel !== 'Sport');
+    setAct('btnAcOn', d.acOn); setAct('btnAcOff', !d.acOn);
   } catch (e) { document.getElementById('status').textContent = 'Offline'; }
 }
 async function act(cmd) {
-  const r = await fetch('/api/action?cmd=' + encodeURIComponent(cmd), { method: 'POST' });
-  const d = await r.json();
-  document.getElementById('log').textContent = d.message || d.error || 'OK';
-  refresh();
+  try {
+    const r = await fetch('/api/action?cmd=' + encodeURIComponent(cmd), { method: 'POST', headers: authHeaders() });
+    if (r.status === 401) {
+      document.getElementById('authBox').style.display = 'block';
+      document.getElementById('log').textContent = 'Token inválido ou ausente (HTTP 401)';
+      return;
+    }
+    const d = await r.json();
+    document.getElementById('log').textContent = d.message || d.error || 'OK';
+    refresh();
+  } catch (e) { document.getElementById('log').textContent = 'Falha de conexão'; }
 }
 refresh(); setInterval(refresh, 4000);
 </script>

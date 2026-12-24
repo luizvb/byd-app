@@ -115,11 +115,13 @@ class LauncherActivity : AppCompatActivity() {
     private var isManualSyncRunning = false
     private val ptBr = Locale("pt", "BR")
     private val viewBgCache = java.util.IdentityHashMap<View, Int>()
+    private var widgetsAdapterDirty = false
     private val viewTextColorCache = java.util.IdentityHashMap<TextView, Int>()
     private var telemetryPollJob: Job? = null
     private var stateObserverJob: Job? = null
     private var tripStartObserverJob: Job? = null
     private var tripSummaryObserverJob: Job? = null
+    private var bootVoiceObserverJob: Job? = null
 
     private val recordAudioPermissionLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
@@ -144,15 +146,22 @@ class LauncherActivity : AppCompatActivity() {
             }
             observeState()
             renderHeroSnapshot(activeStateStore().current)
-            adapter.notifyDataSetChanged()
+            if (activeSection == HomeSection.WIDGETS) {
+                adapter.notifyDataSetChanged()
+                widgetsAdapterDirty = false
+            } else {
+                widgetsAdapterDirty = true
+            }
             startClockRefresh()
             maybeShowPendingTripSummary()
+            maybeStartPendingBootVoiceGreeting()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
             stateObserverJob?.cancel()
             tripStartObserverJob?.cancel()
             tripSummaryObserverJob?.cancel()
+            bootVoiceObserverJob?.cancel()
             telemetryPollJob?.cancel()
             serviceForegroundNotified = false
             companionService = null
@@ -240,6 +249,9 @@ class LauncherActivity : AppCompatActivity() {
         if (intent?.getBooleanExtra(CompanionService.EXTRA_OPEN_CLIMATE, false) == true) {
             openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC)
         }
+        if (intent?.getBooleanExtra(CompanionService.EXTRA_OPEN_GEMINI_LIVE_BOOT, false) == true) {
+            openGeminiLiveDialog(bootMode = true)
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -282,10 +294,12 @@ class LauncherActivity : AppCompatActivity() {
         }
         companionService?.requestTelemetryRefreshIfStale(maxAgeMs = 2_000L)
         activeTheme = prefs.activeCockpitTheme
+        widgetsAdapterDirty = true
         rebuildDock()
         setActiveSection(activeSection)
-        if (::adapter.isInitialized) {
+        if (::adapter.isInitialized && activeSection == HomeSection.WIDGETS && widgetsAdapterDirty) {
             adapter.notifyDataSetChanged()
+            widgetsAdapterDirty = false
         }
         if (bound) {
             startClockRefresh()
@@ -444,9 +458,32 @@ class LauncherActivity : AppCompatActivity() {
             }
         }
         tripSummaryObserverJob = lifecycleScope.launch {
-            svc.tripTracker.pendingSummary.collect { record ->
+            svc.tripTracker.pendingSummary.collectLatest { record ->
                 if (record != null && isResumed) maybeShowPendingTripSummary()
             }
+        }
+        bootVoiceObserverJob?.cancel()
+        bootVoiceObserverJob = lifecycleScope.launch {
+            svc.pendingBootVoiceGreeting.collectLatest { pending ->
+                if (pending && isResumed) maybeStartPendingBootVoiceGreeting()
+            }
+        }
+    }
+
+    private fun maybeStartPendingBootVoiceGreeting() {
+        val svc = companionService ?: return
+        if (!svc.pendingBootVoiceGreeting.value) return
+        if (!prefs.geminiLiveEnabled || !prefs.geminiLiveBootGreetingEnabled) {
+            svc.consumePendingBootVoiceGreeting()
+            return
+        }
+        if (svc.geminiLiveManager.isSessionActive()) {
+            svc.consumePendingBootVoiceGreeting()
+            return
+        }
+        if (!svc.geminiLiveManager.hasAudioPermission()) return
+        if (svc.consumePendingBootVoiceGreeting()) {
+            openGeminiLiveDialog(bootMode = true)
         }
     }
 
@@ -515,40 +552,77 @@ class LauncherActivity : AppCompatActivity() {
         updateHeaderForSection(s)
         val navDest = activeSection.toNavDestination()
         val profCode = activeProfileCode()
+        val isOcean = activeTheme == CockpitTheme.OCEAN_SPATIAL
+        val showCockpit = activeSection == HomeSection.COCKPIT
+        val showClimate = activeSection == HomeSection.CLIMATE
 
-        // --- Shared Shell Chrome (Obsidian Top/Footer + Ocean Nav Pills/TopBars/Docks) ---
-        HmiShellController.renderObsidianTopBar(binding.obsidianTopBar, navDest, s, profCode)
-        val footerStatus = if (activeSection == HomeSection.CLIMATE) {
-            s.lastActionStatus.ifBlank { "Comandos sincronizados via autoservice BYD" }
+        // --- Shared Shell Chrome (only update active template chrome!) ---
+        val showKmL = prefs.showKmPerLiter
+        val consumptionTxt = if (showKmL) {
+            if (s.instantKmPerL > 0f) "${"%.1f".format(ptBr, s.instantKmPerL)} km/L" else "-- km/L"
         } else {
-            "Cabine ${s.cabinTempC}°C · ${if (prefs.eqEnabled) "Bass EQ Ativo (10 Bandas)" else "Bass EQ Desligado"}"
+            "${"%.1f".format(ptBr, s.instantFuelLPer100Km)} L/100"
         }
-        HmiShellController.renderObsidianFooterBar(binding.cockpitFooterContainer, prefs, footerStatus)
+        val evWeight = s.socPercent.coerceIn(2, 50).toFloat()
+        val fuelWeight = (s.fuelPercent.coerceIn(0, 100) * 0.7f).coerceAtLeast(2f)
+        val emptyWeight = (100f - evWeight - fuelWeight).coerceAtLeast(1f)
 
-        HmiShellController.renderOceanNavPill(binding.oceanNavPill, navDest, s)
-        HmiShellController.renderOceanNavPill(binding.oceanRoadNavPill, navDest, s)
-        HmiShellController.renderOceanTopBar(binding.oceanWidgetsTopBar, navDest, s, profCode)
-        HmiShellController.renderOceanTopBar(
-            binding.oceanClimateBoardContainer.oceanClimateTopBar,
-            navDest,
-            s,
-            profCode
-        )
-        HmiShellController.renderOceanFloatingDock(binding.oceanBottomDock, s, prefs)
-        HmiShellController.renderOceanFloatingDock(
-            binding.oceanClimateBoardContainer.oceanClimateBottomDock,
-            s,
-            prefs
-        )
+        if (!isOcean) {
+            HmiShellController.renderObsidianTopBar(binding.obsidianTopBar, navDest, s, profCode)
+            val footerStatus = if (showClimate) {
+                s.lastActionStatus.ifBlank { "Comandos sincronizados via autoservice BYD" }
+            } else {
+                "Cabine ${s.cabinTempC}°C · ${if (prefs.eqEnabled) "Bass EQ Ativo (10 Bandas)" else "Bass EQ Desligado"}"
+            }
+            HmiShellController.renderObsidianFooterBar(binding.cockpitFooterContainer, prefs, footerStatus)
+        } else {
+            HmiShellController.renderOceanNavPill(binding.oceanNavPill, navDest, s)
+            HmiShellController.renderOceanNavPill(binding.oceanRoadNavPill, navDest, s)
+            if (activeSection == HomeSection.WIDGETS) {
+                HmiShellController.renderOceanTopBar(binding.oceanWidgetsTopBar, navDest, s, profCode)
+            }
+            if (showClimate) {
+                HmiShellController.renderOceanTopBar(
+                    binding.oceanClimateBoardContainer.oceanClimateTopBar,
+                    navDest,
+                    s,
+                    profCode
+                )
+                HmiShellController.renderOceanFloatingDock(
+                    binding.oceanClimateBoardContainer.oceanClimateBottomDock,
+                    s,
+                    prefs
+                )
+            }
+            if (showCockpit) {
+                HmiShellController.renderOceanFloatingDock(binding.oceanBottomDock, s, prefs)
+            }
+            binding.btnOceanParkedProfile.text = profCode
+        }
+
+        if (showClimate) {
+            if (isOcean && ::oceanClimateController.isInitialized) {
+                oceanClimateController.render(s)
+            } else if (!isOcean && ::climateController.isInitialized) {
+                climateController.render(s)
+            }
+            return
+        }
+
+        if (isOcean) {
+            if (showCockpit) {
+                renderOceanSpatialSnapshot(s, consumptionTxt, evWeight, fuelWeight, emptyWeight)
+            }
+            return
+        }
+
+        if (!showCockpit) return
 
         // --- OBSIDIAN DETAILED COCKPIT: Autonomy Hero Card ---
         binding.tvTotalRangeNum.text = s.totalRangeKm.toString()
         binding.tvRangeEv.text = "Elétrico ${s.evRangeKm} km (${s.socPercent}%)"
         binding.tvRangeFuel.text = "Tanque ${s.fuelRangeKm} km (${s.fuelPercent}%)"
 
-        val evWeight = s.socPercent.coerceIn(2, 50).toFloat()
-        val fuelWeight = (s.fuelPercent.coerceIn(0, 100) * 0.7f).coerceAtLeast(2f)
-        val emptyWeight = (100f - evWeight - fuelWeight).coerceAtLeast(1f)
         HmiUiUtils.setLayoutWeight(binding.barEvProgress, evWeight)
         HmiUiUtils.setLayoutWeight(binding.barFuelProgress, fuelWeight)
         HmiUiUtils.setLayoutWeight(binding.barEmptyProgress, emptyWeight)
@@ -558,13 +632,7 @@ class LauncherActivity : AppCompatActivity() {
             "Bateria Blade 18,3 kWh · Tanque ${"%.1f".format(ptBr, remLiters)} L / ${prefs.fuelTankCapacityLiters.toInt()} L"
 
         // --- OBSIDIAN DETAILED COCKPIT: Consumption km/L Sparkline Card ---
-        val showKmL = prefs.showKmPerLiter
         binding.btnToggleUnitKmL.text = if (showKmL) "km/L ⇄" else "L/100 ⇄"
-        val consumptionTxt = if (showKmL) {
-            if (s.instantKmPerL > 0f) "${"%.1f".format(ptBr, s.instantKmPerL)} km/L" else "-- km/L"
-        } else {
-            "${"%.1f".format(ptBr, s.instantFuelLPer100Km)} L/100"
-        }
         binding.tvConsumptionNow.text = consumptionTxt
 
         val costKm = s.estimatedCostPerKmBrl(prefs.gasPriceBrl, prefs.acTariffBrl)
@@ -720,8 +788,6 @@ class LauncherActivity : AppCompatActivity() {
             else -> "Na estrada há $elapsedMin min"
         }
         binding.tvTripSubHint.text = "${"%.1f".format(ptBr, s.tripDistanceKm)} km percorridos nesta sessão"
-
-        renderOceanSpatialSnapshot(s, consumptionTxt, evWeight, fuelWeight, emptyWeight)
     }
 
     private fun isOceanRoadMode(s: VehicleSnapshot): Boolean {
@@ -764,8 +830,14 @@ class LauncherActivity : AppCompatActivity() {
         binding.oceanParkedOverlay.visibility = if (inRoadMode) View.GONE else View.VISIBLE
         binding.oceanRoadOverlay.visibility = if (inRoadMode) View.VISIBLE else View.GONE
 
-        val avgTpmsBar = if (s.tpmsBar.isNotEmpty()) s.tpmsBar.average().toFloat() else 0f
-        binding.tvOceanStatusTpms.text = "TPMS ${"%.2f".format(ptBr, avgTpmsBar)} bar"
+        binding.tvOceanStatusTpms.text = if (prefs.showTpmsBar) {
+            val avgTpmsBar = if (s.tpmsBar.isNotEmpty()) s.tpmsBar.average().toFloat() else 0f
+            "TPMS ${"%.2f".format(ptBr, avgTpmsBar)} bar"
+        } else {
+            val avgTpmsPsi = if (s.tpmsPsi.isNotEmpty()) s.tpmsPsi.average().toInt() else 0
+            "TPMS $avgTpmsPsi PSI"
+        }
+        binding.btnOceanParkedGearStatus.text = "${s.gear} · Estrada"
         binding.tvOceanTotalRange.text = s.totalRangeKm.toString()
         binding.tvOceanConsumption.text = consumptionTxt
 
@@ -809,7 +881,11 @@ class LauncherActivity : AppCompatActivity() {
         setTextColorIfChanged(binding.tvOceanLkaLabel, lkaFg)
         setTextColorIfChanged(binding.tvOceanLkaState, lkaFg)
         binding.tvOceanLkaLabel.typeface = HmiFonts.sans(isLkaActive)
-        binding.tvOceanLkaState.text = if (isLkaActive) "Ativo" else "Off"
+        binding.tvOceanLkaState.text = when {
+            s.laneAssistMode.equals("Avisos", ignoreCase = true) -> "Avisos"
+            isLkaActive -> "Manut."
+            else -> "Off"
+        }
 
         val isSteerSport = s.steeringFeel.equals("Sport", ignoreCase = true)
         styleOceanTrackBtn(binding.btnOceanSteerComfort, !isSteerSport, R.drawable.bg_ocean_btn_cyan_sm)
@@ -923,8 +999,8 @@ class LauncherActivity : AppCompatActivity() {
         binding.obsidianTopDivider.visibility = if (isOcean) View.GONE else View.VISIBLE
         val showObsidianFooter = !isOcean && (showCockpit || showClimate)
         binding.cockpitFooterContainer.root.visibility = if (showObsidianFooter) View.VISIBLE else View.GONE
-        binding.cockpitFooterContainer.btnOverlays.visibility = if (showClimate) View.GONE else View.VISIBLE
-        binding.cockpitFooterContainer.btnQuickBassToggle.visibility = if (showClimate) View.GONE else View.VISIBLE
+        binding.cockpitFooterContainer.btnOverlays.visibility = View.VISIBLE
+        binding.cockpitFooterContainer.btnQuickBassToggle.visibility = View.VISIBLE
 
         // Theme Widgets Board dynamically for BOTH Oceano and Obsidian
         binding.oceanWidgetsHeaderWrap.visibility = if (showWidgets && isOcean) View.VISIBLE else View.GONE
@@ -947,7 +1023,7 @@ class LauncherActivity : AppCompatActivity() {
             if (editActive) palette.primaryBtnDrawableRes else palette.secondaryBtnDrawableRes
         )
         binding.btnToggleEditMode.setTextColor(
-            if (editActive) palette.onPrimary else palette.onSurfaceVariant
+            if (editActive) palette.onPrimary else palette.onSurface
         )
         binding.widgetsDockDivider.setBackgroundColor(palette.outlineVariant)
         binding.widgetsDockFooter.setBackgroundColor(
@@ -956,8 +1032,9 @@ class LauncherActivity : AppCompatActivity() {
         binding.tvWidgetsDockHint.setTextColor(palette.onSurfaceVariant)
         updateContextTabs()
         rebuildDock()
-        if (::adapter.isInitialized) {
+        if (::adapter.isInitialized && showWidgets && widgetsAdapterDirty) {
             adapter.notifyDataSetChanged()
+            widgetsAdapterDirty = false
         }
 
         binding.launcherRoot.setBackgroundColor(palette.stageBg)
@@ -968,15 +1045,7 @@ class LauncherActivity : AppCompatActivity() {
     private fun setupShellBarsAndWidgetsControls() {
         val navCallbacks = HmiShellController.NavCallbacks(
             onCockpit = { setActiveSection(HomeSection.COCKPIT) },
-            onWidgets = {
-                setActiveSection(
-                    if (!activeTheme.isOcean() && activeSection == HomeSection.WIDGETS) {
-                        HomeSection.COCKPIT
-                    } else {
-                        HomeSection.WIDGETS
-                    }
-                )
-            },
+            onWidgets = { setActiveSection(HomeSection.WIDGETS) },
             onClimate = { openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC) },
             onMap = { HmiNavigator.navigate(this, HmiNavDestination.MAP) },
             onSettings = { HmiNavigator.navigate(this, HmiNavDestination.SETTINGS) },
@@ -1157,12 +1226,34 @@ class LauncherActivity : AppCompatActivity() {
         binding.btnOceanSoc50.setOnClickListener { runVehicleAction(VehicleAction.SOC_TARGET_50) }
         binding.btnOceanSoc70.setOnClickListener { runVehicleAction(VehicleAction.SOC_TARGET_70) }
         binding.btnOceanLkaToggle.setOnClickListener {
-            val isLkaActive = !activeStateStore().current.laneAssistMode.equals("Off", ignoreCase = true)
-            runVehicleAction(if (isLkaActive) VehicleAction.LKA_OFF else VehicleAction.LANE_ASSIST_KEEP)
+            val mode = activeStateStore().current.laneAssistMode
+            val nextAction = when {
+                mode.equals("Off", ignoreCase = true) -> VehicleAction.LANE_ASSIST_WARNING
+                mode.equals("Avisos", ignoreCase = true) -> VehicleAction.LANE_ASSIST_KEEP
+                else -> VehicleAction.LKA_OFF
+            }
+            runVehicleAction(nextAction)
         }
         binding.btnOceanSteerComfort.setOnClickListener { runVehicleAction(VehicleAction.STEERING_COMFORT) }
         binding.btnOceanSteerSport.setOnClickListener { runVehicleAction(VehicleAction.STEERING_SPORT) }
         binding.btnOceanParkedGearStatus.setOnClickListener { toggleOceanRoadPreview() }
+        binding.tvOceanStatusTpms.setOnClickListener {
+            prefs.showTpmsBar = !prefs.showTpmsBar
+            renderHeroSnapshot(activeStateStore().current)
+            toast(if (prefs.showTpmsBar) "TPMS em bar" else "TPMS em PSI")
+        }
+        binding.btnOceanParkedProfile.setOnClickListener { view -> showProfileSelectorDialog(view) }
+        binding.btnOceanParkedVoice.setOnClickListener {
+            if (prefs.geminiLiveEnabled && companionService != null) {
+                openGeminiLiveDialog()
+            } else {
+                startVoiceCommand()
+            }
+        }
+        binding.btnOceanParkedVoice.setOnLongClickListener {
+            startVoiceCommand()
+            true
+        }
         binding.tvOceanConsumption.setOnClickListener(toggleKmLUnit)
         binding.tvOceanBattery12v.setOnClickListener { triggerLiveTelemetrySync() }
         binding.oceanCarStageTapArea.setOnClickListener { triggerLiveTelemetrySync() }
@@ -1206,6 +1297,10 @@ class LauncherActivity : AppCompatActivity() {
         binding.btnOceanRoadRegenHigh.setOnClickListener { runVehicleAction(VehicleAction.REGEN_HIGH) }
 
         binding.btnOceanRoadWaze.setOnClickListener { launchPackage("com.waze") }
+        binding.btnOceanRoadWaze.setOnLongClickListener {
+            openSplitComposer()
+            true
+        }
         binding.btnOceanRoadClimate.setOnClickListener {
             openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC)
         }
@@ -1229,6 +1324,7 @@ class LauncherActivity : AppCompatActivity() {
             anchorView = anchorView,
             onThemeSelected = { chosen ->
                 activeTheme = chosen
+                widgetsAdapterDirty = true
                 setActiveSection(activeSection)
                 toast("Tema ativado: ${chosen.titlePt}")
             },
@@ -1746,6 +1842,11 @@ class LauncherActivity : AppCompatActivity() {
                 override fun getTripTotals(): TripTotals? = tripRepo.getTotals()
                 override fun getSplitPresets(): List<SplitPreset> = splitPresetRepo.loadAll()
                 override fun getClipsCount(): Int = companionService?.dashcamManager?.listClips()?.size ?: 0
+                override fun getClipsStorageMb(): Double =
+                    (companionService?.dashcamManager?.totalStorageBytes() ?: 0L) / (1024.0 * 1024.0)
+                override fun onOpenClips() {
+                    startActivity(Intent(this@LauncherActivity, MainActivity::class.java))
+                }
             }
         )
 
@@ -1891,7 +1992,7 @@ class LauncherActivity : AppCompatActivity() {
         }
     }
 
-    private fun openGeminiLiveDialog() {
+    private fun openGeminiLiveDialog(bootMode: Boolean = false) {
         val svc = companionService
         if (svc == null) {
             startVoiceCommand()
@@ -1904,6 +2005,8 @@ class LauncherActivity : AppCompatActivity() {
         GeminiLiveDialog.show(
             activity = this,
             manager = svc.geminiLiveManager,
+            vehicleState = svc.stateStore.state,
+            bootMode = bootMode,
             onFallbackOffline = { reason ->
                 toast("Gemini Live indisponível ($reason). Abrindo voz offline.")
                 startVoiceCommand()

@@ -92,6 +92,13 @@ object GeminiLiveProtocol {
         )
     }.toString()
 
+    fun buildAudioStreamEndMessage(): String = JSONObject().apply {
+        put(
+            "realtimeInput",
+            JSONObject().put("audioStreamEnd", true)
+        )
+    }.toString()
+
     fun buildTextTurnMessage(text: String): String = JSONObject().apply {
         put(
             "clientContent",
@@ -292,6 +299,9 @@ class GeminiLiveClient(
 
     fun sendAudioChunk(pcm16kBase64: String): Boolean =
         webSocket?.send(GeminiLiveProtocol.buildRealtimeAudioMessage(pcm16kBase64)) ?: false
+
+    fun sendAudioStreamEnd(): Boolean =
+        webSocket?.send(GeminiLiveProtocol.buildAudioStreamEndMessage()) ?: false
 
     fun sendTextTurn(text: String): Boolean =
         webSocket?.send(GeminiLiveProtocol.buildTextTurnMessage(text)) ?: false

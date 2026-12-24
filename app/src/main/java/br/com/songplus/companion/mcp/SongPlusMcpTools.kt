@@ -20,7 +20,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Registers the 16 canonical MCP tools and 3 read-only MCP resources for
+ * Registers the 18 canonical MCP tools and 3 read-only MCP resources for
  * BYD Song Plus DM-i 2024 (Brasil · 18.3 kWh Blade · DiLink 3.0 13.1.32.2608).
  *
  * Strictly mirrors [SongPlus2024Capabilities] — unsupported hardware features
@@ -43,7 +43,9 @@ object SongPlusMcpTools {
         splitPresetRepo: SplitPresetRepository? = null,
         onCameraControl: (suspend (String, Boolean) -> String)? = null,
         onSaveCameraEvent: (() -> String)? = null,
-        onRefreshTelemetry: (suspend () -> Unit)? = null
+        onRefreshTelemetry: (suspend () -> Unit)? = null,
+        onNavigateWaze: (suspend (query: String?, lat: Double?, lon: Double?, navigate: Boolean) -> McpToolResult)? = null,
+        onSearchYouTubeMusic: (suspend (query: String, app: String, autoplay: Boolean) -> McpToolResult)? = null
     ) {
         server.registerTools(
             listOf(
@@ -604,6 +606,70 @@ object SongPlusMcpTools {
                         if (result.success) McpToolResult.ok(result.message)
                         else McpToolResult.error(result.message, "SPLIT_FAILED")
                     }
+                ),
+
+                // --- 17. waze_navigate ---
+                McpToolDefinition(
+                    name = "waze_navigate",
+                    description = "Abre o Waze e inicia navegação para um endereço, nome de local ou coordenadas GPS. Se não houver destino, apenas abre o Waze. Não invente coordenadas nem prometa abrir favoritos como Casa/Trabalho sem endereço.",
+                    inputSchema = objSchema(
+                        properties = mapOf(
+                            "query" to stringProp("Endereço ou nome do destino em português (ex.: 'Shopping Iguatemi', 'Aeroporto de Guarulhos')."),
+                            "latitude" to numberProp("Latitude decimal (-90 a 90), apenas se explicitamente conhecida.", -90.0, 90.0),
+                            "longitude" to numberProp("Longitude decimal (-180 a 180), apenas se explicitamente conhecida.", -180.0, 180.0),
+                            "navigate" to boolProp("Se true (padrão), tenta iniciar a rota automaticamente (navigate=yes).")
+                        )
+                    ),
+                    annotations = McpToolAnnotations(openWorldHint = true),
+                    handler = { args ->
+                        val handler = onNavigateWaze
+                            ?: return@McpToolDefinition McpToolResult.error("Navegação Waze indisponível.", "UNAVAILABLE")
+                        val query = args.optString("query", "").trim().ifEmpty { null }
+                        val hasLat = args.has("latitude") && !args.isNull("latitude")
+                        val hasLon = args.has("longitude") && !args.isNull("longitude")
+                        if (hasLat != hasLon) {
+                            return@McpToolDefinition McpToolResult.error("Informe latitude e longitude juntas.", "INVALID_ARGS")
+                        }
+                        val lat = if (hasLat) args.optDouble("latitude", Double.NaN) else null
+                        val lon = if (hasLon) args.optDouble("longitude", Double.NaN) else null
+                        if (lat != null && (lat.isNaN() || lat !in -90.0..90.0)) {
+                            return@McpToolDefinition McpToolResult.error("Latitude inválida (use -90 a 90).", "INVALID_ARGS")
+                        }
+                        if (lon != null && (lon.isNaN() || lon !in -180.0..180.0)) {
+                            return@McpToolDefinition McpToolResult.error("Longitude inválida (use -180 a 180).", "INVALID_ARGS")
+                        }
+                        val navigate = args.optBoolean("navigate", true)
+                        handler(query, lat, lon, navigate)
+                    }
+                ),
+
+                // --- 18. youtube_search_music ---
+                McpToolDefinition(
+                    name = "youtube_search_music",
+                    description = "Busca e tenta reproduzir uma música, artista, playlist ou vídeo no YouTube ReVanced (padrão). Usa YouTube Music apenas se explicitamente solicitado ('music'). Se o Split Overlay com YouTube já estiver ativo, recarrega a busca na janela flutuante sem cobrir o Waze. Retorna `launchMode` indicando se solicitou autoplay ou apenas abriu resultados.",
+                    inputSchema = objSchema(
+                        properties = mapOf(
+                            "query" to stringProp("Música, artista, álbum, playlist ou vídeo para buscar (ex.: 'Legião Urbana Tempo Perdido')."),
+                            "app" to enumProp("App alvo: 'auto' e 'youtube' priorizam YouTube ReVanced; use 'music' apenas se pedir YouTube Music.", listOf("auto", "youtube", "music")),
+                            "autoplay" to boolProp("Se true (padrão), tenta tocar automaticamente via MEDIA_PLAY_FROM_SEARCH com fallback para busca.")
+                        ),
+                        required = listOf("query")
+                    ),
+                    annotations = McpToolAnnotations(openWorldHint = true),
+                    handler = { args ->
+                        val handler = onSearchYouTubeMusic
+                            ?: return@McpToolDefinition McpToolResult.error("Busca no YouTube ReVanced indisponível.", "UNAVAILABLE")
+                        val query = args.optString("query", "").trim()
+                        if (query.isEmpty()) {
+                            return@McpToolDefinition McpToolResult.error("Informe o nome da música, artista ou vídeo.", "INVALID_ARGS")
+                        }
+                        val app = args.optString("app", "auto").trim().lowercase().ifEmpty { "auto" }
+                        if (app !in setOf("auto", "youtube", "music")) {
+                            return@McpToolDefinition McpToolResult.error("Parâmetro 'app' inválido: use auto, youtube ou music.", "INVALID_ARGS")
+                        }
+                        val autoplay = args.optBoolean("autoplay", true)
+                        handler(query, app, autoplay)
+                    }
                 )
             )
         )
@@ -662,6 +728,13 @@ object SongPlusMcpTools {
 
     private fun intProp(desc: String, min: Int? = null, max: Int? = null): JSONObject = JSONObject().apply {
         put("type", "integer")
+        put("description", desc)
+        if (min != null) put("minimum", min)
+        if (max != null) put("maximum", max)
+    }
+
+    private fun numberProp(desc: String, min: Double? = null, max: Double? = null): JSONObject = JSONObject().apply {
+        put("type", "number")
         put("description", desc)
         if (min != null) put("minimum", min)
         if (max != null) put("maximum", max)

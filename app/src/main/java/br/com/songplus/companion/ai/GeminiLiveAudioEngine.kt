@@ -11,7 +11,9 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.os.SystemClock
 import android.util.Base64
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,19 +22,133 @@ import kotlinx.coroutines.launch
 import kotlin.math.sqrt
 
 /**
- * Full-duplex PCM audio engine for Gemini Live on BYD DiLink 3.0 (Android 10 / API 29).
+ * Separates the microphone (TX) and speaker (RX) channels in half-duplex mode
+ * so loudspeaker playback on DiLink 3.0 never loops back into Gemini Live.
  *
- * - Input:  16 kHz, mono, 16-bit PCM (~100 ms chunks -> 3200 bytes Base64)
- * - Output: 24 kHz, mono, 16-bit PCM streamed via `AudioTrack(MODE_STREAM)`
- * - Echo cancellation: tries `VOICE_COMMUNICATION` + AEC + NoiseSuppressor with automatic fallback to `MIC`
- * - Barge-in: `interruptPlayback()` pauses & flushes buffered output immediately
+ * Uses exact PCM byte duration (24 kHz mono PCM16 = 48 bytes/ms) plus an
+ * acoustic echo-tail cooldown after the last queued sample finishes playing.
+ */
+class AudioChannelGate(
+    private val echoTailMs: Long = ECHO_TAIL_COOLDOWN_MS,
+    private val interruptTailMs: Long = INTERRUPT_TAIL_COOLDOWN_MS,
+    private val turnSafetyTimeoutMs: Long = TURN_GATE_SAFETY_TIMEOUT_MS,
+    private val clockMs: () -> Long = { SystemClock.elapsedRealtime() }
+) {
+    companion object {
+        const val OUTPUT_BYTES_PER_MS = (GeminiLiveAudioEngine.OUTPUT_SAMPLE_RATE * 2) / 1000 // 48 bytes/ms
+        const val ECHO_TAIL_COOLDOWN_MS = 650L
+        const val INTERRUPT_TAIL_COOLDOWN_MS = 250L
+        const val TURN_GATE_SAFETY_TIMEOUT_MS = 4_000L
+    }
+
+    private val lock = Any()
+    private var turnPlaybackActive = false
+    private var lastAudioChunkMs = 0L
+    private var estimatedPlaybackEndMs = 0L
+    private var gateOpenAfterMs = 0L
+    private var manualMuted = false
+
+    /**
+     * Marks output audio as scheduled for playback.
+     * Returns `true` when this chunk transitions the mic channel from open to gated.
+     */
+    fun onOutputPcmQueued(byteCount: Int): Boolean = synchronized(lock) {
+        val now = clockMs()
+        val wasGated = isGatedLocked(now)
+        val durationMs = if (byteCount <= 0) {
+            0L
+        } else {
+            (byteCount.toLong() + OUTPUT_BYTES_PER_MS - 1L) / OUTPUT_BYTES_PER_MS
+        }
+        turnPlaybackActive = true
+        lastAudioChunkMs = now
+        val startMs = maxOf(now, estimatedPlaybackEndMs)
+        estimatedPlaybackEndMs = startMs + durationMs
+        gateOpenAfterMs = estimatedPlaybackEndMs + echoTailMs
+        !wasGated
+    }
+
+    /**
+     * Marks the server turn complete while keeping the mic gated until all
+     * buffered PCM audio plus the cabin echo tail finishes draining.
+     * Returns remaining cooldown time in milliseconds.
+     */
+    fun onTurnComplete(): Long = synchronized(lock) {
+        val now = clockMs()
+        turnPlaybackActive = false
+        (gateOpenAfterMs - now).coerceAtLeast(0L)
+    }
+
+    /**
+     * Clears queued playback timing after an interrupt and keeps a brief tail
+     * guard to suppress speaker cut-off clicks.
+     * Returns remaining cooldown time in milliseconds.
+     */
+    fun onPlaybackInterrupted(): Long = synchronized(lock) {
+        val now = clockMs()
+        turnPlaybackActive = false
+        estimatedPlaybackEndMs = now
+        gateOpenAfterMs = now + interruptTailMs
+        interruptTailMs
+    }
+
+    fun setManualMute(muted: Boolean) = synchronized(lock) {
+        manualMuted = muted
+    }
+
+    fun reset() = synchronized(lock) {
+        turnPlaybackActive = false
+        lastAudioChunkMs = 0L
+        estimatedPlaybackEndMs = 0L
+        gateOpenAfterMs = 0L
+        manualMuted = false
+    }
+
+    fun isMicGated(): Boolean = synchronized(lock) {
+        isGatedLocked(clockMs())
+    }
+
+    fun remainingGateMs(): Long = synchronized(lock) {
+        val now = clockMs()
+        if (manualMuted) return@synchronized Long.MAX_VALUE
+        if (turnPlaybackActive && (now - lastAudioChunkMs) < turnSafetyTimeoutMs) {
+            return@synchronized maxOf(gateOpenAfterMs - now, echoTailMs).coerceAtLeast(0L)
+        }
+        (gateOpenAfterMs - now).coerceAtLeast(0L)
+    }
+
+    private fun isGatedLocked(now: Long): Boolean {
+        if (manualMuted) return true
+        if (turnPlaybackActive) {
+            if ((now - lastAudioChunkMs) < turnSafetyTimeoutMs) {
+                return true
+            }
+            // Safety valve if the server dropped turnComplete
+            turnPlaybackActive = false
+        }
+        return now < gateOpenAfterMs
+    }
+}
+
+/**
+ * Half-duplex echo-gated PCM audio engine for Gemini Live on BYD DiLink 3.0 (Android 10 / API 29).
+ *
+ * - Input (TX):  16 kHz, mono, 16-bit PCM (~100 ms chunks -> 3200 bytes Base64)
+ * - Output (RX): 24 kHz, mono, 16-bit PCM streamed via `AudioTrack(MODE_STREAM)`
+ * - Channel separation: [AudioChannelGate] drops mic frames captured while output audio
+ *   is active or within the cabin echo-tail cooldown, while keeping `AudioRecord` draining
+ *   continuously so no stale speaker audio accumulates in the hardware buffer.
+ * - Echo cancellation: tries `VOICE_COMMUNICATION` + AEC + NoiseSuppressor with fallback to `MIC`
+ * - Interrupt: `interruptPlayback()` pauses & flushes buffered output immediately
  */
 class GeminiLiveAudioEngine(
     context: Context,
     private val onAudioChunkBase64: (String) -> Unit,
-    private val onMicLevel: (Float) -> Unit
+    private val onMicLevel: (Float) -> Unit,
+    private val channelGate: AudioChannelGate = AudioChannelGate()
 ) {
     companion object {
+        private const val TAG = "GeminiLiveAudio"
         const val INPUT_SAMPLE_RATE = 16_000
         const val OUTPUT_SAMPLE_RATE = 24_000
         const val INPUT_CHUNK_BYTES = 3_200 // 100 ms @ 16 kHz PCM16 mono
@@ -119,9 +235,21 @@ class GeminiLiveAudioEngine(
 
         recordJob = scope.launch(Dispatchers.IO) {
             val buffer = ByteArray(INPUT_CHUNK_BYTES)
+            var lastReportedGated = false
             while (isActive && recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                val gatedBefore = channelGate.isMicGated()
                 val read = recorder.read(buffer, 0, buffer.size)
                 if (read > 0) {
+                    // Discard the entire chunk if either its start or end overlapped speaker output/tail
+                    val gatedAfter = channelGate.isMicGated()
+                    if (gatedBefore || gatedAfter) {
+                        if (!lastReportedGated) {
+                            onMicLevel(0f)
+                            lastReportedGated = true
+                        }
+                        continue
+                    }
+                    lastReportedGated = false
                     val rms = computeNormalizedRms(buffer, read)
                     onMicLevel(rms)
                     val encoded = Base64.encodeToString(buffer, 0, read, Base64.NO_WRAP)
@@ -129,6 +257,10 @@ class GeminiLiveAudioEngine(
                 }
             }
         }
+        Log.i(
+            TAG,
+            "Capture ready: source=$sourceLabel sessionId=${recorder.audioSessionId} aec=${aec?.enabled == true} ns=${ns?.enabled == true} mode=half-duplex"
+        )
         sourceLabel
     }
 
@@ -169,21 +301,40 @@ class GeminiLiveAudioEngine(
         }
     }
 
-    fun writePcmOutput(pcm24kBytes: ByteArray) {
-        if (pcm24kBytes.isEmpty()) return
+    fun isMicGated(): Boolean = channelGate.isMicGated()
+
+    fun remainingGateMs(): Long = channelGate.remainingGateMs()
+
+    fun onTurnComplete(): Long = channelGate.onTurnComplete()
+
+    /**
+     * Schedules 24 kHz mono PCM16 output for playback and closes the TX mic gate.
+     * Returns `true` when the mic gate transitioned from open to gated on this chunk.
+     */
+    fun writePcmOutput(pcm24kBytes: ByteArray): Boolean {
+        if (pcm24kBytes.isEmpty()) return false
+        val track = synchronized(trackLock) { audioTrack } ?: return false
+        val gateJustClosed = channelGate.onOutputPcmQueued(pcm24kBytes.size)
+        if (gateJustClosed) onMicLevel(0f)
         synchronized(trackLock) {
-            val track = audioTrack ?: return
+            if (audioTrack !== track) return gateJustClosed
             if (!playbackActive) {
                 runCatching { track.play() }
                 playbackActive = true
             }
             runCatching { track.write(pcm24kBytes, 0, pcm24kBytes.size) }
         }
+        return gateJustClosed
     }
 
-    fun interruptPlayback() {
+    /**
+     * Pauses and flushes queued speaker output immediately.
+     * Returns the brief residual tail guard (ms) before the mic channel should reopen.
+     */
+    fun interruptPlayback(): Long {
+        val tailMs = channelGate.onPlaybackInterrupted()
         synchronized(trackLock) {
-            val track = audioTrack ?: return
+            val track = audioTrack ?: return tailMs
             runCatching {
                 track.pause()
                 track.flush()
@@ -191,6 +342,7 @@ class GeminiLiveAudioEngine(
                 playbackActive = true
             }
         }
+        return tailMs
     }
 
     fun stopCapture() {
@@ -211,6 +363,7 @@ class GeminiLiveAudioEngine(
     }
 
     fun stopAll() {
+        channelGate.reset()
         stopCapture()
         synchronized(trackLock) {
             playbackActive = false

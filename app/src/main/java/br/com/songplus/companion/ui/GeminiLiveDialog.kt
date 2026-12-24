@@ -1,121 +1,238 @@
 package br.com.songplus.companion.ui
 
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
 import android.app.Dialog
-import android.content.res.ColorStateList
+import android.content.Context
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.WindowManager
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.DecelerateInterpolator
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import br.com.songplus.companion.R
+import br.com.songplus.companion.ai.GeminiBootRoutineEvaluator
 import br.com.songplus.companion.ai.GeminiLiveSessionManager
 import br.com.songplus.companion.ai.GeminiLiveState
+import br.com.songplus.companion.data.AppPrefs
+import br.com.songplus.companion.data.VehicleSnapshot
 import br.com.songplus.companion.databinding.DialogGeminiLiveBinding
+import br.com.songplus.companion.mcp.McpAuditEntry
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
- * Dual-template (Oceano Translúcido & Obsidian Graphite) dialog for continuous hands-free
- * Gemini Live sessions on DiLink 3.0.
+ * Full-bleed atmospheric "Horizonte Acústico" HUD for continuous hands-free Gemini Live sessions
+ * on BYD DiLink 3.0.
  */
 object GeminiLiveDialog {
+
+    private val COLOR_ABYSS = Color.parseColor("#020617")
+    private val COLOR_GLASS = Color.parseColor("#B8020617")
+    private val COLOR_AURORA = Color.parseColor("#38BDF8")
+    private val COLOR_MINT = Color.parseColor("#2DD4BF")
+    private val COLOR_CORAL = Color.parseColor("#FB7185")
+    private val COLOR_AMBER = Color.parseColor("#FFB95F")
+    private val COLOR_INK = Color.parseColor("#F8FAFC")
+    private val COLOR_MUTED = Color.parseColor("#94A3B8")
+    private val COLOR_BORDER_SUBTLE = Color.parseColor("#26FFFFFF")
+    private val COLOR_BORDER_AURORA = Color.parseColor("#4D38BDF8")
+    private val COLOR_BORDER_MINT = Color.parseColor("#4D2DD4BF")
+    private val COLOR_BORDER_CORAL = Color.parseColor("#66FB7185")
+
+    private val NUMERIC_HIGHLIGHT_REGEX = Regex(
+        """\b\d+(?:[.,]\d+)?\s*(?:km/l|km/h|km|°C|°|%|PSI|bar|kWh|kW|V|L|min|s|vidros?)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val KEYWORD_HIGHLIGHT_REGEX = Regex(
+        """\b(?:Song Plus|vidros?|fresta|portas?|porta-malas|teto solar|persiana|ar-condicionado|bancos?|ventilação|aquecimento|Waze|YouTube(?: Music)?|ReVanced|bateria|autonomia|combustível|HEV|EV|Eco|Normal|Sport|ligad[oa]s?|desligad[oa]s?|abert[oa]s?|fechad[oa]s?|travad[oa]s?|destravad[oa]s?)\b""",
+        RegexOption.IGNORE_CASE
+    )
 
     fun show(
         activity: AppCompatActivity,
         manager: GeminiLiveSessionManager,
+        vehicleState: StateFlow<VehicleSnapshot>? = null,
+        bootMode: Boolean = false,
         onFallbackOffline: (String) -> Unit
     ): Dialog {
-        val palette = ObsidianTokens.palette(activity)
         val binding = DialogGeminiLiveBinding.inflate(LayoutInflater.from(activity))
-        val density = activity.resources.displayMetrics.density
+        val sessionOpenedAtMs = System.currentTimeMillis()
+        val timeFmt = SimpleDateFormat("HH:mm", Locale("pt", "BR"))
 
-        binding.geminiLiveRoot.background = ObsidianTokens.surfaceDrawable(
-            fillColor = palette.modalBg,
-            strokeColor = palette.outlineVariant,
-            radiusPx = palette.cardRadiusDp * density,
-            strokeWidthPx = density.toInt().coerceAtLeast(1)
-        )
-        binding.tvLiveTitle.setTextColor(palette.onSurface)
-        binding.tvLiveModeBadge.setTextColor(palette.cyan)
-        binding.tvLiveModeBadge.setBackgroundResource(
-            if (palette.isOcean) R.drawable.bg_ocean_badge_cyan else R.drawable.bg_badge_glass
-        )
-        binding.pbLiveMicLevel.progressTintList = ColorStateList.valueOf(palette.mint)
-        binding.pbLiveMicLevel.progressBackgroundTintList = ColorStateList.valueOf(palette.surfaceHigh)
-        binding.scrollLiveTranscript.setBackgroundResource(palette.inputDrawableRes)
-        binding.tvLiveTranscript.setTextColor(palette.onSurfaceVariant)
+        binding.tvLiveGreeting.text = "Olá, ${manager.driverDisplayName}"
+        updateClockTemp(binding, timeFmt, vehicleState?.value)
 
-        if (palette.isOcean) {
-            binding.btnLiveOfflineFallback.setBackgroundResource(R.drawable.bg_ocean_pill_ghost)
-            binding.btnLiveOfflineFallback.setTextColor(palette.onSurface)
-            binding.btnLiveInterrupt.setBackgroundResource(R.drawable.bg_ocean_pill_ghost)
-            binding.btnLiveInterrupt.setTextColor(palette.onSurface)
-            binding.btnLiveClose.setBackgroundResource(R.drawable.bg_ocean_pill_cyan)
-            binding.btnLiveClose.setTextColor(palette.onPrimary)
-        }
-
-        val dialog = Dialog(activity).apply {
+        val dialog = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
             setContentView(binding.root)
-            window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            window?.setBackgroundDrawable(ColorDrawable(COLOR_ABYSS))
+            window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window?.setWindowAnimations(android.R.style.Animation_Dialog)
             setCanceledOnTouchOutside(false)
         }
 
+        // Subtle atmospheric animations (dot pulse, eq breathe, backdrop slow drift)
+        val dotPulse = ObjectAnimator.ofPropertyValuesHolder(
+            binding.viewLiveStatusDot,
+            PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0.35f),
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.32f),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.32f)
+        ).apply {
+            duration = 950L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = AccelerateDecelerateInterpolator()
+            start()
+        }
+
+        val eqPulse = ObjectAnimator.ofPropertyValuesHolder(
+            binding.ivLiveStateEq,
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.72f, 1.18f),
+            PropertyValuesHolder.ofFloat(View.ALPHA, 0.78f, 1f)
+        ).apply {
+            duration = 620L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = AccelerateDecelerateInterpolator()
+            start()
+        }
+
+        val backdropBreathe = ObjectAnimator.ofPropertyValuesHolder(
+            binding.ivLiveBackdrop,
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 1.0f, 1.045f),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 1.0f, 1.045f)
+        ).apply {
+            duration = 14_000L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = AccelerateDecelerateInterpolator()
+            start()
+        }
+
         val jobs = mutableListOf<Job>()
+        var hasBeenActive = false
+        var lastAssistantText = ""
+
+        // Initial MCP chip state
+        renderMcpChips(binding.liveMcpChipsRow, emptyList(), manager.mcpToolCount)
+
+        jobs += activity.lifecycleScope.launch {
+            while (isActive) {
+                updateClockTemp(binding, timeFmt, vehicleState?.value)
+                delay(15_000L)
+            }
+        }
+
+        if (vehicleState != null) {
+            jobs += activity.lifecycleScope.launch {
+                vehicleState.collectLatest { snap ->
+                    updateClockTemp(binding, timeFmt, snap)
+                }
+            }
+        }
 
         jobs += activity.lifecycleScope.launch {
             manager.state.collectLatest { st ->
-                binding.tvLiveState.text = st.displayLabelPt()
-                val dotColor = when (st) {
-                    GeminiLiveState.Listening -> palette.mint
-                    GeminiLiveState.Speaking -> palette.cyan
-                    GeminiLiveState.Thinking, is GeminiLiveState.ToolExecuting -> palette.secondary
-                    GeminiLiveState.Connecting -> palette.warning
-                    is GeminiLiveState.Error, is GeminiLiveState.FallbackOffline -> palette.error
-                    GeminiLiveState.Idle -> palette.outline
-                }
-                binding.viewLiveStatusDot.background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(dotColor)
-                }
-                binding.tvLiveState.setTextColor(dotColor)
-                binding.btnLiveInterrupt.isEnabled = st is GeminiLiveState.Speaking
+                if (st.isActive) hasBeenActive = true
+                applyVisualState(binding, st, eqPulse, manager.bootCountdownSec.value)
 
                 if (st is GeminiLiveState.FallbackOffline) {
                     dialog.dismiss()
                     onFallbackOffline(st.reason)
+                } else if (hasBeenActive && st is GeminiLiveState.Idle && dialog.isShowing) {
+                    dialog.dismiss()
+                }
+            }
+        }
+
+        jobs += activity.lifecycleScope.launch {
+            manager.bootCountdownSec.collectLatest { countdownSec ->
+                if (manager.state.value is GeminiLiveState.Listening) {
+                    applyVisualState(binding, GeminiLiveState.Listening, eqPulse, countdownSec)
                 }
             }
         }
 
         jobs += activity.lifecycleScope.launch {
             manager.micLevel.collectLatest { lvl ->
-                binding.pbLiveMicLevel.progress = (lvl * 100f).toInt().coerceIn(0, 100)
+                binding.horizonWaveView.setAudioLevel(lvl)
             }
         }
 
         jobs += activity.lifecycleScope.launch {
             manager.transcript.collectLatest { items ->
-                if (items.isNotEmpty()) {
-                    binding.tvLiveTranscript.text = items.joinToString("\n\n") { item ->
-                        when (item.role) {
-                            "user" -> "Você: ${item.text}"
-                            "assistant" -> "Gemini: ${item.text}"
-                            else -> "⚙ ${item.text}"
-                        }
+                val latestAssistant = items.lastOrNull { it.role == "assistant" }?.text?.trim().orEmpty()
+                val latestUser = items.lastOrNull { it.role == "user" }?.text?.trim().orEmpty()
+
+                if (latestAssistant.isNotEmpty()) {
+                    val quoted = if (latestAssistant.startsWith("“")) latestAssistant else "“$latestAssistant”"
+                    val isNewReply = lastAssistantText.isEmpty() || !latestAssistant.startsWith(lastAssistantText.take(12))
+                    lastAssistantText = latestAssistant
+                    binding.tvLiveHeroCaption.text = buildHighlightedCaption(quoted)
+                    if (isNewReply) {
+                        binding.tvLiveHeroCaption.animate().cancel()
+                        binding.tvLiveHeroCaption.alpha = 0.25f
+                        binding.tvLiveHeroCaption.translationY = 12f
+                        binding.tvLiveHeroCaption.animate()
+                            .alpha(1f)
+                            .translationY(0f)
+                            .setDuration(260L)
+                            .setInterpolator(DecelerateInterpolator())
+                            .start()
                     }
-                    binding.scrollLiveTranscript.post {
-                        binding.scrollLiveTranscript.fullScroll(android.view.View.FOCUS_DOWN)
-                    }
+                } else if (latestUser.isEmpty()) {
+                    binding.tvLiveHeroCaption.text = buildHighlightedCaption("“Como posso ajudar no Song Plus agora?”")
+                }
+
+                if (latestUser.isNotEmpty()) {
+                    binding.tvLiveUserCaption.text = "Você: “$latestUser”"
+                } else {
+                    binding.tvLiveUserCaption.text = "Fale naturalmente — você pode pedir várias ações seguidas sem tocar na tela."
                 }
             }
         }
 
-        binding.btnLiveInterrupt.setOnClickListener { manager.interruptAndListen() }
+        jobs += activity.lifecycleScope.launch {
+            manager.mcpAuditLog.collectLatest { entries ->
+                val sessionEntries = entries.filter {
+                    it.source == "gemini_live" && it.timestampMs >= sessionOpenedAtMs - 1_000L
+                }
+                renderMcpChips(binding.liveMcpChipsRow, sessionEntries.take(4), manager.mcpToolCount)
+            }
+        }
+
+        binding.pillLiveListening.setOnClickListener {
+            if (manager.state.value is GeminiLiveState.Speaking) {
+                manager.interruptAndListen()
+            }
+        }
+        binding.btnLiveInterrupt.setOnClickListener {
+            if (manager.state.value is GeminiLiveState.Speaking) {
+                manager.interruptAndListen()
+            }
+        }
         binding.btnLiveOfflineFallback.setOnClickListener {
             manager.stopSession()
             dialog.dismiss()
@@ -126,7 +243,18 @@ object GeminiLiveDialog {
             dialog.dismiss()
         }
 
+        // Smooth entrance animation
+        binding.liveTopBar.alpha = 0f
+        binding.liveTopBar.translationY = -14f
+        binding.liveTopBar.animate().alpha(1f).translationY(0f).setDuration(300L).start()
+        binding.liveCaptionContainer.alpha = 0f
+        binding.liveCaptionContainer.translationY = 18f
+        binding.liveCaptionContainer.animate().alpha(1f).translationY(0f).setStartDelay(60L).setDuration(340L).start()
+
         dialog.setOnDismissListener {
+            dotPulse.cancel()
+            eqPulse.cancel()
+            backdropBreathe.cancel()
             jobs.forEach { it.cancel() }
             if (manager.isSessionActive()) {
                 manager.stopSession()
@@ -134,11 +262,248 @@ object GeminiLiveDialog {
         }
 
         dialog.show()
-        val widthPx = (activity.resources.displayMetrics.widthPixels * 0.56f).toInt()
-            .coerceIn(520, 820)
-        dialog.window?.setLayout(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
+        // Re-assert fullscreen dimensions on DiLink 3.0 after show()
+        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        @Suppress("DEPRECATION")
+        dialog.window?.decorView?.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            )
 
-        manager.startSession()
+        if (bootMode) {
+            val prefs = AppPrefs(activity)
+            val bootCtx = GeminiBootRoutineEvaluator.buildCurrentContext(
+                context = activity,
+                prefs = prefs,
+                snapshot = vehicleState?.value ?: VehicleSnapshot()
+            )
+            val decision = GeminiBootRoutineEvaluator.evaluate(bootCtx)
+            manager.startSession(
+                bootMode = true,
+                bootPrompt = decision.bootTurnPrompt,
+                bootSilenceTimeoutSec = prefs.geminiLiveBootSilenceSec,
+                bootSystemAddendum = decision.systemContextAddendum
+            )
+        } else {
+            manager.startSession()
+        }
         return dialog
+    }
+
+    /**
+     * Populates a [DialogGeminiLiveBinding] with sample or static state for visual tests.
+     */
+    internal fun bindVisualPreview(
+        binding: DialogGeminiLiveBinding,
+        state: GeminiLiveState,
+        heroCaption: String,
+        userCaption: String,
+        driverName: String,
+        clockTemp: String,
+        chips: List<McpAuditEntry>,
+        totalToolsCount: Int = 16
+    ) {
+        binding.tvLiveGreeting.text = "Olá, $driverName"
+        binding.tvLiveClockTemp.text = clockTemp
+        binding.tvLiveHeroCaption.text = buildHighlightedCaption(heroCaption)
+        binding.tvLiveUserCaption.text = userCaption
+        applyVisualState(binding, state, null)
+        renderMcpChips(binding.liveMcpChipsRow, chips, totalToolsCount)
+        binding.horizonWaveView.setStaticPreview(
+            phase = if (state is GeminiLiveState.Speaking) 1.6f else 0.72f,
+            amp = if (state is GeminiLiveState.Speaking) 1.3f else 0.92f
+        )
+    }
+
+    private fun applyVisualState(
+        binding: DialogGeminiLiveBinding,
+        st: GeminiLiveState,
+        eqPulse: ObjectAnimator?,
+        bootCountdownSec: Int? = null
+    ) {
+        val speaking = st is GeminiLiveState.Speaking
+        val accentColor = when (st) {
+            GeminiLiveState.Listening -> COLOR_MINT
+            GeminiLiveState.Speaking -> COLOR_AURORA
+            GeminiLiveState.Thinking, is GeminiLiveState.ToolExecuting, GeminiLiveState.Connecting -> COLOR_AMBER
+            is GeminiLiveState.Error, is GeminiLiveState.FallbackOffline -> COLOR_CORAL
+            GeminiLiveState.Idle -> COLOR_MUTED
+        }
+
+        val stateText = if (st is GeminiLiveState.Listening && bootCountdownSec != null && bootCountdownSec > 0) {
+            "Ouvindo… (fecha em ${bootCountdownSec}s se não falar)"
+        } else {
+            st.displayLabelPt()
+        }
+        binding.tvLiveState.text = stateText.uppercase(Locale("pt", "BR"))
+        binding.tvLiveState.setTextColor(accentColor)
+        binding.ivLiveStateEq.setColorFilter(accentColor)
+        binding.viewLiveStatusDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(accentColor)
+        }
+
+        val density = binding.root.resources.displayMetrics.density
+        if (speaking) {
+            binding.pillLiveListening.background = null
+            binding.pillLiveListening.setTextColor(COLOR_MUTED)
+            binding.pillLiveListening.setTypeface(null, Typeface.NORMAL)
+
+            binding.pillLiveSpeaking.background = pillDrawable(COLOR_AURORA, Color.TRANSPARENT, density)
+            binding.pillLiveSpeaking.setTextColor(COLOR_ABYSS)
+            binding.pillLiveSpeaking.setTypeface(null, Typeface.BOLD)
+        } else {
+            binding.pillLiveListening.background = pillDrawable(COLOR_MINT, Color.TRANSPARENT, density)
+            binding.pillLiveListening.setTextColor(COLOR_ABYSS)
+            binding.pillLiveListening.setTypeface(null, Typeface.BOLD)
+
+            binding.pillLiveSpeaking.background = null
+            binding.pillLiveSpeaking.setTextColor(COLOR_MUTED)
+            binding.pillLiveSpeaking.setTypeface(null, Typeface.NORMAL)
+        }
+
+        binding.btnLiveInterrupt.isEnabled = speaking
+        binding.btnLiveInterrupt.alpha = if (speaking) 1f else 0.55f
+
+        val waveMode = when (st) {
+            GeminiLiveState.Listening -> HorizonWaveView.WaveMode.LISTENING
+            GeminiLiveState.Speaking -> HorizonWaveView.WaveMode.SPEAKING
+            GeminiLiveState.Connecting, GeminiLiveState.Thinking, is GeminiLiveState.ToolExecuting ->
+                HorizonWaveView.WaveMode.THINKING
+            is GeminiLiveState.Error, is GeminiLiveState.FallbackOffline -> HorizonWaveView.WaveMode.ERROR
+            GeminiLiveState.Idle -> HorizonWaveView.WaveMode.CALM
+        }
+        binding.horizonWaveView.setWaveMode(waveMode)
+        eqPulse?.duration = if (speaking) 340L else 620L
+    }
+
+    private fun updateClockTemp(
+        binding: DialogGeminiLiveBinding,
+        timeFmt: SimpleDateFormat,
+        snapshot: VehicleSnapshot?
+    ) {
+        val clock = timeFmt.format(Date())
+        val temp = snapshot?.outsideTempC?.let { "$it°C" } ?: "--°C"
+        binding.tvLiveClockTemp.text = "$clock · $temp"
+    }
+
+    private fun renderMcpChips(
+        container: LinearLayout,
+        entries: List<McpAuditEntry>,
+        totalToolCount: Int
+    ) {
+        val ctx = container.context
+        val density = ctx.resources.displayMetrics.density
+        container.removeAllViews()
+
+        entries.forEachIndexed { idx, entry ->
+            val label = formatChipLabel(entry)
+            val (borderColor, textColor) = when {
+                !entry.success -> COLOR_BORDER_CORAL to COLOR_CORAL
+                idx % 2 == 0 -> COLOR_BORDER_AURORA to COLOR_AURORA
+                else -> COLOR_BORDER_MINT to COLOR_MINT
+            }
+            val prefix = if (entry.success) "✓ " else "! "
+            container.addView(buildChipView(ctx, "$prefix$label", borderColor, textColor, density, isFirst = idx == 0))
+        }
+
+        val readyText = if (totalToolCount > 0) "$totalToolCount tools MCP prontas" else "MCP pronto"
+        container.addView(
+            buildChipView(
+                ctx = ctx,
+                text = readyText,
+                borderColor = COLOR_BORDER_SUBTLE,
+                textColor = COLOR_INK,
+                density = density,
+                isFirst = entries.isEmpty()
+            )
+        )
+    }
+
+    private fun buildChipView(
+        ctx: Context,
+        text: String,
+        borderColor: Int,
+        textColor: Int,
+        density: Float,
+        isFirst: Boolean
+    ): TextView = TextView(ctx).apply {
+        this.text = text
+        setTextColor(textColor)
+        textSize = 11.5f
+        typeface = Typeface.MONOSPACE
+        maxLines = 1
+        background = pillDrawable(COLOR_GLASS, borderColor, density)
+        val padH = (14f * density).toInt()
+        val padV = (6f * density).toInt()
+        setPadding(padH, padV, padH, padV)
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            if (!isFirst) marginStart = (8f * density).toInt()
+        }
+    }
+
+    private fun pillDrawable(fill: Int, stroke: Int, density: Float): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 999f * density
+            setColor(fill)
+            if (stroke != Color.TRANSPARENT) {
+                setStroke((1f * density).toInt().coerceAtLeast(1), stroke)
+            }
+        }
+
+    private fun formatChipLabel(entry: McpAuditEntry): String {
+        val rawSummary = entry.resultSummary.trim()
+        if (rawSummary.isNotEmpty() && rawSummary.length <= 26) {
+            return rawSummary
+        }
+        val friendlyTool = when (entry.toolName) {
+            "vehicle_get_status" -> "Status"
+            "vehicle_get_autonomy" -> "Autonomia"
+            "climate_control" -> "Clima"
+            "seats_control" -> "Bancos"
+            "windows_control" -> "Vidros"
+            "doors_control" -> "Portas"
+            "trunk_control" -> "Porta-malas"
+            "sunroof_control" -> "Teto solar"
+            "drive_mode_control" -> "Modo condução"
+            "waze_navigate" -> "Waze"
+            "youtube_search_music" -> "YouTube"
+            else -> entry.toolName.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
+        }
+        return if (rawSummary.isNotEmpty()) {
+            "$friendlyTool · ${rawSummary.take(18).trim()}…"
+        } else {
+            friendlyTool
+        }
+    }
+
+    internal fun buildHighlightedCaption(text: String): CharSequence {
+        val sb = SpannableStringBuilder(text)
+
+        KEYWORD_HIGHLIGHT_REGEX.findAll(text).forEach { match ->
+            sb.setSpan(
+                ForegroundColorSpan(COLOR_MINT),
+                match.range.first,
+                match.range.last + 1,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+
+        NUMERIC_HIGHLIGHT_REGEX.findAll(text).forEach { match ->
+            // Numbers + units take aurora cyan priority (e.g. "887 km", "15%", "22°C")
+            sb.setSpan(
+                ForegroundColorSpan(COLOR_AURORA),
+                match.range.first,
+                match.range.last + 1,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        return sb
     }
 }

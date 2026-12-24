@@ -136,10 +136,23 @@ object InstalledAppsCatalog {
         val pkg = packageName.trim()
         if (pkg.isBlank()) return ""
         val pm = context.packageManager
-        return runCatching {
+        val resolved = runCatching {
             val info = pm.getApplicationInfo(pkg, 0)
-            pm.getApplicationLabel(info).toString().ifBlank { pkg }
-        }.getOrDefault(pkg)
+            pm.getApplicationLabel(info).toString().ifBlank { "" }
+        }.getOrDefault("")
+        if (resolved.isNotBlank() && resolved != pkg) return resolved
+        return knownFriendlyLabel(pkg) ?: pkg
+    }
+
+    private fun knownFriendlyLabel(pkg: String): String? = when (pkg) {
+        "com.waze" -> "Waze"
+        "com.google.android.youtube" -> "YouTube"
+        "app.revanced.android.youtube" -> "YouTube ReVanced"
+        "app.morphe.android.youtube" -> "YouTube Morphe"
+        "com.spotify.music" -> "Spotify"
+        "com.google.android.apps.maps" -> "Google Maps"
+        "com.netflix.mediaclient" -> "Netflix"
+        else -> null
     }
 
     /**

@@ -26,7 +26,8 @@ class BydVehicleController(
     private val adb: LocalAdbClient,
     private val prefs: AppPrefs,
     private val stateStore: VehicleStateStore = VehicleStateStore(),
-    val autoservice: BydAutoserviceBridge = BydAutoserviceBridge(adb, prefs)
+    val autoservice: BydAutoserviceBridge = BydAutoserviceBridge(adb, prefs, writeLogger = BydWriteLogger(prefs)),
+    val writeLogger: BydWriteLogger = autoservice.writeLogger ?: BydWriteLogger(prefs)
 ) {
 
     var onActionFeedback: ((VehicleAction, AutomationReport, br.com.songplus.companion.data.VehicleSnapshot) -> Unit)? = null
@@ -381,7 +382,7 @@ class BydVehicleController(
             previousDriveMode = prevSnapshot.driveMode
         )
         if (writes.isNotEmpty()) {
-            val batch = autoservice.executeWriteBatch(writes)
+            val batch = autoservice.executeWriteBatch(writes, actionLabel = action.key)
             if (!batch.accepted) {
                 // Only fall back to key_eco_sport_state when autoservice did not confirm the drive mode write
                 val settingsFallback = driveModeGlobalSettingCmd(action)
@@ -469,7 +470,7 @@ class BydVehicleController(
             alreadyDualZone = wasDualZone
         )
         if (writes.isNotEmpty()) {
-            val batch = autoservice.executeWriteBatch(writes)
+            val batch = autoservice.executeWriteBatch(writes, actionLabel = cmd.prefKey)
             if (!batch.accepted) {
                 revertClimateState(prevSnapshot)
             }
@@ -951,6 +952,11 @@ class BydVehicleController(
 
         sb.appendLine("=== Matriz de Capacidades (Song Plus DM-i 2024) ===")
         sb.appendLine(SongPlus2024Capabilities.formatReport())
+        sb.appendLine()
+
+        sb.appendLine("=== Últimos Retornos de Escrita (autoservice 6) ===")
+        sb.appendLine(writeLogger.statusSummary())
+        sb.appendLine(writeLogger.formatRecentReport(15))
         sb.appendLine()
 
         sb.appendLine("=== BYDAuto SDK Reflection (Feature IDs por Grupo) ===")

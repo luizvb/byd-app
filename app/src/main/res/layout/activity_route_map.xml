@@ -423,11 +423,11 @@
                             style="@style/TextAppearance.SongPlus.DisplayNumeric"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
+                            android:layout_marginTop="4dp"
                             android:ellipsize="end"
                             android:text="--"
                             android:textColor="@color/ocean_ink"
-                            android:textSize="30sp"
+                            android:textSize="26sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -446,7 +446,7 @@
                             android:id="@+id/vPointDivider"
                             android:layout_width="match_parent"
                             android:layout_height="1dp"
-                            android:layout_marginVertical="11dp"
+                            android:layout_marginVertical="7dp"
                             android:background="@color/ocean_surface_pill" />
 
                         <LinearLayout
@@ -508,7 +508,7 @@
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="9dp"
+                            android:layout_marginTop="6dp"
                             android:orientation="horizontal">
 
                             <LinearLayout
@@ -650,7 +650,7 @@
                         <ScrollView
                             android:layout_width="match_parent"
                             android:layout_height="0dp"
-                            android:layout_marginTop="10dp"
+                            android:layout_marginTop="6dp"
                             android:layout_weight="1"
                             android:fillViewport="true"
                             android:scrollbars="none">
@@ -840,16 +840,16 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Obsidian Bottom Full-Width Elevation & Consumption Profile Chart (104dp) -->
+            <!-- Shared Bottom Full-Width Elevation & Consumption Profile Chart (82dp) -->
             <LinearLayout
                 android:id="@+id/obsidianProfileCard"
                 android:layout_width="match_parent"
-                android:layout_height="104dp"
-                android:layout_marginTop="12dp"
+                android:layout_height="82dp"
+                android:layout_marginTop="8dp"
                 android:background="@drawable/bg_luxury_card"
                 android:orientation="vertical"
                 android:paddingHorizontal="14dp"
-                android:paddingVertical="10dp"
+                android:paddingVertical="7dp"
                 android:visibility="gone">
 
                 <LinearLayout

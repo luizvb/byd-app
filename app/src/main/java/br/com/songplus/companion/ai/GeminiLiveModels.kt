@@ -43,7 +43,7 @@ sealed class GeminiLiveState {
         Listening -> "Ouvindo… fale naturalmente"
         Thinking -> "Pensando…"
         is ToolExecuting -> "Executando: ${toolNames.joinToString(", ")}"
-        Speaking -> "Falando… (fale p/ interromper)"
+        Speaking -> "Falando… (microfone pausado)"
         is FallbackOffline -> "Modo offline: $reason"
         is Error -> "Erro: $message"
     }
@@ -57,7 +57,7 @@ data class GeminiTranscriptItem(
 
 object GeminiLivePromptBuilder {
 
-    fun buildSystemInstruction(): String = buildString {
+    fun buildSystemInstruction(bootAddendum: String? = null): String = buildString {
         appendLine("Você é o assistente de voz automotivo do BYD Song Plus DM-i 2024 (Brasil, bateria Blade 18.3 kWh, DiLink 3.0).")
         appendLine("Responda SEMPRE em português brasileiro natural, de forma curta, direta e segura para quem está dirigindo (idealmente 1 a 2 frases).")
         appendLine("Esta é uma conversa contínua mãos-livres: o motorista pode pedir várias ações em uma única frase ou em sequência sem tocar na tela.")
@@ -65,7 +65,13 @@ object GeminiLivePromptBuilder {
         appendLine("Quando o usuário perguntar sobre status, autonomia, pneus, temperatura, viagens, recargas ou câmeras, consulte as tools MCP antes de responder — nunca invente números.")
         appendLine("Se uma tool retornar `requiresConfirmation: true` (destravar portas ou abrir/fechar porta-malas), NÃO execute de novo automaticamente: pergunte claramente ao motorista se ele confirma e só rechame com `confirmed: true` após confirmação explícita.")
         appendLine("Se uma tool retornar erro técnico, explique o motivo de forma breve e educada.")
+        appendLine("Para pedidos de navegação, endereço ou rota, use `waze_navigate` passando apenas `query` (nunca invente latitude/longitude). Não prometa abrir favoritos como Casa/Trabalho salvo no Waze sem endereço.")
+        appendLine("Para pedidos de música, artista, playlist ou vídeo, use `youtube_search_music` (padrão YouTube ReVanced; use `app: \"music\"` somente se o motorista pedir YouTube Music). Se o retorno indicar `launchMode: \"action_search\"`, `\"view_results\"` ou `\"overlay_web\"`, diga apenas que abriu a busca/resultados (não afirme que já está tocando).")
+        appendLine("Após disparar música no YouTube ReVanced com sucesso, dê uma confirmação bem curta (1 frase), pois a sessão de voz será encerrada logo em seguida para liberar o áudio do carro.")
         appendLine("Se o motorista pedir uma funcionalidade que este veículo NÃO possui, diga honestamente que o Song Plus DM-i 2024 Brasil não tem esse recurso.")
+        if (!bootAddendum.isNullOrBlank()) {
+            append(bootAddendum)
+        }
         appendLine()
         appendLine("Referência oficial do veículo:")
         append(SongPlus2024Capabilities.formatReport())

@@ -86,6 +86,18 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("official_home_enabled", false)
         set(value) = prefs.edit().putBoolean("official_home_enabled", value).apply()
 
+    /**
+     * Opens the Cockpit (LauncherActivity) automatically on multimedia boot, wake (STR / screen on),
+     * and when Accessibility reconnects. When never explicitly set, inherits from active Home mode.
+     */
+    var autoOpenCockpitOnBoot: Boolean
+        get() = if (prefs.contains("auto_open_cockpit_on_boot")) {
+            prefs.getBoolean("auto_open_cockpit_on_boot", false)
+        } else {
+            officialHomeEnabled || homeButtonInterceptEnabled
+        }
+        set(value) = prefs.edit().putBoolean("auto_open_cockpit_on_boot", value).apply()
+
     // --- Custom Android bottom navigation bar replacement ---
     var customNavBarEnabled: Boolean
         get() = prefs.getBoolean("custom_nav_bar_enabled", false)
@@ -679,6 +691,29 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("gemini_live_fallback_offline", true)
         set(value) = prefs.edit().putBoolean("gemini_live_fallback_offline", value).apply()
 
+    /** Auto-open Gemini Live greeting HUD when the car boots (requires geminiLiveEnabled + API key). */
+    var geminiLiveBootGreetingEnabled: Boolean
+        get() = prefs.getBoolean("gemini_live_boot_greeting_enabled", true)
+        set(value) = prefs.edit().putBoolean("gemini_live_boot_greeting_enabled", value).apply()
+
+    /** Post-greeting silence auto-close timeout in seconds (default: 3s). */
+    var geminiLiveBootSilenceSec: Int
+        get() = prefs.getInt("gemini_live_boot_silence_sec", 3).coerceIn(2, 30)
+        set(value) = prefs.edit().putInt("gemini_live_boot_silence_sec", value.coerceIn(2, 30)).apply()
+
+    /** Morning office destination for Tue/Wed/Thu 06:00–07:00 auto-navigation. */
+    var geminiLiveWorkDestination: String
+        get() = prefs.getString("gemini_live_work_destination", "Google Office Vila Olímpia, São Paulo")
+            ?.trim().takeUnless { it.isNullOrBlank() } ?: "Google Office Vila Olímpia, São Paulo"
+        set(value) = prefs.edit()
+            .putString("gemini_live_work_destination", value.trim().ifBlank { "Google Office Vila Olímpia, São Paulo" })
+            .apply()
+
+    /** Home address used for afternoon return from Vila Olímpia (optional). */
+    var geminiLiveHomeDestination: String
+        get() = prefs.getString("gemini_live_home_destination", "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString("gemini_live_home_destination", value.trim()).apply()
+
     var mcpHttpEnabled: Boolean
         get() = prefs.getBoolean("mcp_http_enabled", false)
         set(value) = prefs.edit().putBoolean("mcp_http_enabled", value).apply()
@@ -696,10 +731,40 @@ class AppPrefs(context: Context) {
     val activeCockpitTheme: CockpitTheme
         get() = CockpitTheme.fromKey(cockpitTheme)
 
+    // --- Remote write diagnostics (Google Apps Script / Sheets) ---
+    var debugWriteLogEnabled: Boolean
+        get() = prefs.getBoolean("debug_write_log_enabled", false)
+        set(value) = prefs.edit().putBoolean("debug_write_log_enabled", value).apply()
+
+    var debugSheetUrl: String
+        get() = prefs.getString("debug_sheet_url", "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString("debug_sheet_url", value.trim()).apply()
+
+    var debugSheetToken: String
+        get() = prefs.getString("debug_sheet_token", "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString("debug_sheet_token", value.trim()).apply()
+
+    // --- Floating overlay persisted coordinates (Int.MIN_VALUE = auto safe default) ---
+    var overlayQuickX: Int
+        get() = prefs.getInt("overlay_quick_x", Int.MIN_VALUE)
+        set(value) = prefs.edit().putInt("overlay_quick_x", value).apply()
+
+    var overlayQuickY: Int
+        get() = prefs.getInt("overlay_quick_y", Int.MIN_VALUE)
+        set(value) = prefs.edit().putInt("overlay_quick_y", value).apply()
+
+    var overlayTelemetryX: Int
+        get() = prefs.getInt("overlay_telemetry_x", Int.MIN_VALUE)
+        set(value) = prefs.edit().putInt("overlay_telemetry_x", value).apply()
+
+    var overlayTelemetryY: Int
+        get() = prefs.getInt("overlay_telemetry_y", Int.MIN_VALUE)
+        set(value) = prefs.edit().putInt("overlay_telemetry_y", value).apply()
+
     // --- Backup helpers ---
     fun exportRawMap(): JSONObject {
         val obj = JSONObject()
-        val sensitiveKeys = setOf("gemini_api_key", "remote_api_token", "telegram_bot_token", "mqtt_password")
+        val sensitiveKeys = setOf("gemini_api_key", "remote_api_token", "telegram_bot_token", "mqtt_password", "debug_sheet_token")
         prefs.all.forEach { (k, v) ->
             if (k in sensitiveKeys) return@forEach
             when (v) {
@@ -716,7 +781,8 @@ class AppPrefs(context: Context) {
             "gemini_api_key" to prefs.getString("gemini_api_key", null),
             "remote_api_token" to prefs.getString("remote_api_token", null),
             "telegram_bot_token" to prefs.getString("telegram_bot_token", null),
-            "mqtt_password" to prefs.getString("mqtt_password", null)
+            "mqtt_password" to prefs.getString("mqtt_password", null),
+            "debug_sheet_token" to prefs.getString("debug_sheet_token", null)
         )
         val editor = prefs.edit().clear()
         val keys = obj.keys()

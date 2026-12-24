@@ -57,6 +57,10 @@ class ScreenshotRenderTest {
         renderAndSave(oceanActivity, 1280, 720, "launcher_ocean_climate.png")
         assertTrue("launcher_ocean_climate.png missing or tiny", File(outDir, "launcher_ocean_climate.png").length() > 4096)
 
+        oceanActivity.findViewById<View>(R.id.btnOceanNavWidgets).performClick()
+        renderAndSave(oceanActivity, 1280, 720, "launcher_ocean_widgets.png")
+        assertTrue("launcher_ocean_widgets.png missing or tiny", File(outDir, "launcher_ocean_widgets.png").length() > 4096)
+
         // Switch to secondary Obsidian Detailed theme for legacy/detailed views
         prefs.cockpitTheme = CockpitTheme.OBSIDIAN_DETAILED.key
         val controller = Robolectric.buildActivity(LauncherActivity::class.java).setup()

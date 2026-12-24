@@ -10,6 +10,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.launcher.LauncherActivity
+import br.com.songplus.companion.launcher.OfficialHomeManager
 
 /**
  * BYD DiLink 3.0 Home-button safety net AND host for the replacement Android bottom navigation bar
@@ -45,7 +46,47 @@ class SongPlusAccessibilityService : AccessibilityService() {
         @Volatile
         var onForegroundPackageChanged: ((String) -> Unit)? = null
 
+        @Volatile
+        private var lastAutoOpenMs: Long = 0L
+
+        private const val AUTO_OPEN_DEBOUNCE_MS = 2_000L
+
         fun isServiceRunning(): Boolean = activeInstance != null
+
+        /**
+         * Avoids yanking the user out of Android Settings immediately after manually toggling
+         * Accessibility ON, while still opening the Cockpit on boot/reconnect or from stock Home.
+         */
+        fun shouldLaunchOnServiceConnect(
+            prefs: AppPrefs,
+            foregroundPackage: String,
+            nowMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            if (!OfficialHomeManager.canAutoOpenCockpitNow(prefs, nowMs)) return false
+            if (prefs.autoLaunchSplitOnBoot && foregroundPackage.isEmpty()) return false
+            return foregroundPackage.isEmpty() || foregroundPackage in STOCK_HOME_PACKAGES
+        }
+
+        /**
+         * Starts [LauncherActivity] using the privileged AccessibilityService context so Android 10
+         * background activity start restrictions (BAL) do not block opening the Cockpit on boot/wake.
+         */
+        fun launchCockpitIfAllowed(
+            prefs: AppPrefs,
+            force: Boolean = false,
+            nowMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            val service = activeInstance ?: return false
+            if (!force && !OfficialHomeManager.canAutoOpenCockpitNow(prefs, nowMs)) return false
+            if (!force && nowMs - lastAutoOpenMs < AUTO_OPEN_DEBOUNCE_MS) return false
+            lastAutoOpenMs = nowMs
+            val intent = OfficialHomeManager.createLaunchCockpitIntent(service)
+            return runCatching { service.startActivity(intent) }.isSuccess
+        }
+
+        fun resetAutoOpenDebounceForTests() {
+            lastAutoOpenMs = 0L
+        }
 
         fun performSystemGlobalAction(action: Int): Boolean =
             activeInstance?.performGlobalAction(action) ?: false
@@ -90,6 +131,12 @@ class SongPlusAccessibilityService : AccessibilityService() {
         prefs = AppPrefs(this)
         activeInstance = this
         mainHandler.post { onConnectionChanged?.invoke(true) }
+        mainHandler.postDelayed({
+            if (activeInstance !== this) return@postDelayed
+            if (shouldLaunchOnServiceConnect(prefs, currentForegroundPackage)) {
+                launchCockpitIfAllowed(prefs)
+            }
+        }, 800L)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {

@@ -272,7 +272,7 @@ object SongPlus2024Capabilities {
             namePt = "Recursos nativos Android 10 / DiLink 3.0",
             category = CapabilityCategory.HEAD_UNIT,
             status = VerificationStatus.HEAD_UNIT_NATIVE,
-            notes = "Tela dividida livre (Freeform Mode 5), Bass Booster & EQ, botão Home via Acessibilidade, perfis de software do motorista, overlays flutuantes, viagens automáticas D→P, mapa de rotas GPS, dashcam/sentinela (Camera2/USB externa), CarPlay/Android Auto (tela principal), Web App local, MQTT/HA, Telegram, backup JSON, OTA e voz PT-BR."
+            notes = "Tela dividida livre (Freeform Mode 5), Bass Booster & EQ, botão Home via Acessibilidade, perfis de software do motorista, overlays flutuantes, viagens automáticas D→P, mapa de rotas GPS, dashcam/sentinela (Camera2/USB externa), CarPlay/Android Auto (tela principal), Web App local, MQTT/HA, Telegram, backup JSON, OTA, voz PT-BR e Gemini Live (incluindo navegação Waze e busca no YouTube ReVanced)."
         )
     )
 

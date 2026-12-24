@@ -39,7 +39,7 @@ object AppToast {
         val radiusPx = (if (palette.isOcean) ObsidianTokens.RADIUS_FULL_DP else ObsidianTokens.RADIUS_CONTROL_DP) * density
         val padH = (20f * density).toInt()
         val padV = (9f * density).toInt()
-        val bottomMargin = (20f * density).toInt()
+        val topMargin = (76f * density).toInt()
 
         view.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -56,8 +56,9 @@ object AppToast {
         if (params is FrameLayout.LayoutParams) {
             params.width = ViewGroup.LayoutParams.WRAP_CONTENT
             params.height = ViewGroup.LayoutParams.WRAP_CONTENT
-            params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            params.bottomMargin = bottomMargin
+            params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            params.topMargin = topMargin
+            params.bottomMargin = 0
             view.layoutParams = params
         }
 

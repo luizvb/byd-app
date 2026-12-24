@@ -113,6 +113,21 @@ object OfficialHomeManager {
     fun createRequestDefaultHomeIntent(context: Context): Intent =
         Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
 
+    fun createLaunchCockpitIntent(context: Context): Intent =
+        Intent(context, LauncherActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            )
+        }
+
+    fun buildLaunchCockpitAdbCommand(): String =
+        "am start -n $LAUNCHER_COMPONENT"
+
+    fun canAutoOpenCockpitNow(prefs: AppPrefs, nowMs: Long = System.currentTimeMillis()): Boolean =
+        prefs.autoOpenCockpitOnBoot && nowMs >= prefs.pauseHomeInterceptUntilMs
+
     /**
      * Builds the safe ADB commands that append [SongPlusAccessibilityService] to Android's
      * `enabled_accessibility_services` without clobbering existing services (Yoldas, DashArc,
@@ -144,6 +159,7 @@ object OfficialHomeManager {
         if (!currentA11y.isSuccess) {
             prefs.officialHomeEnabled = true
             prefs.homeButtonInterceptEnabled = true
+            prefs.autoOpenCockpitOnBoot = true
             prefs.pauseHomeInterceptUntilMs = 0L
             return if (alreadyActiveInSystem) {
                 HomeOperationResult(
@@ -174,6 +190,7 @@ object OfficialHomeManager {
         return if (allSucceeded || alreadyActiveInSystem) {
             prefs.officialHomeEnabled = true
             prefs.homeButtonInterceptEnabled = true
+            prefs.autoOpenCockpitOnBoot = true
             prefs.pauseHomeInterceptUntilMs = 0L
             HomeOperationResult(
                 success = true,
@@ -201,6 +218,7 @@ object OfficialHomeManager {
         // without disabling AccessibilityService (so the Obsidian NavBar keeps working if enabled).
         prefs.officialHomeEnabled = false
         prefs.homeButtonInterceptEnabled = false
+        prefs.autoOpenCockpitOnBoot = false
         prefs.pauseHomeInterceptUntilMs = System.currentTimeMillis() + 30_000L
 
         return HomeOperationResult(

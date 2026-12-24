@@ -15,8 +15,10 @@ class BootReceiver : BroadcastReceiver() {
             action == "com.htc.intent.action.QUICKBOOT_POWERON"
         ) {
             val prefs = AppPrefs(context)
-            if (prefs.autoApplyOnBoot ||
+            if (prefs.autoOpenCockpitOnBoot ||
+                prefs.autoApplyOnBoot ||
                 prefs.autoLaunchSplitOnBoot ||
+                (prefs.geminiLiveEnabled && prefs.geminiLiveBootGreetingEnabled) ||
                 prefs.eqEnabled ||
                 prefs.officialHomeEnabled ||
                 prefs.customNavBarEnabled ||

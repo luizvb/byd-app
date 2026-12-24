@@ -2,9 +2,14 @@ package br.com.songplus.companion
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import br.com.songplus.companion.ai.AudioChannelGate
+import br.com.songplus.companion.ai.BootContext
+import br.com.songplus.companion.ai.GeminiBootRoutineEvaluator
 import br.com.songplus.companion.ai.GeminiLiveConfig
 import br.com.songplus.companion.ai.GeminiLivePromptBuilder
 import br.com.songplus.companion.ai.GeminiLiveProtocol
+import br.com.songplus.companion.ai.ThermalAdvice
+import java.util.Calendar
 import br.com.songplus.companion.camera.DashcamSentryManager
 import br.com.songplus.companion.connected.WebDashboardServer
 import br.com.songplus.companion.data.AppPrefs
@@ -105,6 +110,150 @@ class GeminiLiveProtocolTest {
         val intEvents = GeminiLiveProtocol.parseServerMessage(interruptedJson)
         assertTrue(intEvents.any { it is GeminiLiveProtocol.ServerEvent.Interrupted })
         assertTrue(intEvents.any { it is GeminiLiveProtocol.ServerEvent.OutputTranscript && it.text == "Ajustando o" })
+
+        val streamEnd = JSONObject(GeminiLiveProtocol.buildAudioStreamEndMessage())
+        assertTrue(streamEnd.getJSONObject("realtimeInput").getBoolean("audioStreamEnd"))
+    }
+
+    @Test
+    fun audioChannelGate_separatesTxAndRxThroughPlaybackAndEchoTail() {
+        var nowMs = 1_000L
+        val gate = AudioChannelGate(
+            echoTailMs = 650L,
+            interruptTailMs = 250L,
+            turnSafetyTimeoutMs = 4_000L,
+            clockMs = { nowMs }
+        )
+
+        // Initially open
+        assertFalse(gate.isMicGated())
+        assertEquals(0L, gate.remainingGateMs())
+
+        // First 100 ms PCM24k chunk (4800 bytes) closes gate
+        assertTrue(gate.onOutputPcmQueued(4_800))
+        assertTrue(gate.isMicGated())
+
+        // Second chunk during active turn does not report a new close transition
+        nowMs = 1_040L
+        assertFalse(gate.onOutputPcmQueued(4_800))
+        assertTrue(gate.isMicGated())
+
+        // Stays gated during network jitter gap mid-turn
+        nowMs = 2_500L
+        assertTrue(gate.isMicGated())
+
+        // New chunk at 2500 (100 ms -> ends at 2600, echo tail ends at 3250)
+        assertFalse(gate.onOutputPcmQueued(4_800))
+        nowMs = 2_550L
+        val remainingAfterTurn = gate.onTurnComplete()
+        assertEquals(700L, remainingAfterTurn)
+        assertTrue(gate.isMicGated())
+
+        // Still gated just before echo tail ends
+        nowMs = 3_249L
+        assertTrue(gate.isMicGated())
+
+        // Opens exactly once speaker buffer + echo tail finishes
+        nowMs = 3_250L
+        assertFalse(gate.isMicGated())
+        assertEquals(0L, gate.remainingGateMs())
+
+        // Interrupt flushes queued duration down to short click-guard tail
+        assertTrue(gate.onOutputPcmQueued(48_000)) // 1000 ms queued
+        assertEquals(250L, gate.onPlaybackInterrupted())
+        nowMs += 249L
+        assertTrue(gate.isMicGated())
+        nowMs += 1L
+        assertFalse(gate.isMicGated())
+
+        // Safety valve prevents mic from getting stuck if turnComplete never arrives
+        assertTrue(gate.onOutputPcmQueued(4_800))
+        nowMs += 4_000L
+        assertFalse(gate.isMicGated())
+    }
+
+    @Test
+    fun bootRoutineEvaluator_handlesOfficeMorningAfternoonReturnAndThermalAdvice() {
+        // 1. Wednesday 06:30 away from office + hot cabin -> auto navigate Google Office Vila Olímpia & suggest A/C
+        val morning = GeminiBootRoutineEvaluator.evaluate(
+            BootContext(
+                driverName = "Luiz e Gabi",
+                dayOfWeek = Calendar.WEDNESDAY,
+                hourOfDay = 6,
+                minuteOfHour = 30,
+                outsideTempC = 28,
+                cabinTempC = 29,
+                acOn = false,
+                acTargetTempC = 22,
+                latitude = -23.5505,
+                longitude = -46.6333
+            )
+        )
+        assertTrue(morning.shouldAutoNavigateWork)
+        assertFalse(morning.shouldAutoNavigateHome)
+        assertEquals("Google Office Vila Olímpia, São Paulo", morning.suggestedNavigationQuery)
+        assertEquals(ThermalAdvice.HOT_SUGGEST_COOL, morning.thermalAdvice)
+        assertTrue(morning.bootTurnPrompt.contains("Bem-vindo, Luiz!"))
+        assertTrue(morning.bootTurnPrompt.contains("waze_navigate"))
+
+        // 2. Monday 06:30 -> does NOT auto-navigate to office
+        val monday = GeminiBootRoutineEvaluator.evaluate(
+            BootContext(
+                driverName = "Luiz",
+                dayOfWeek = Calendar.MONDAY,
+                hourOfDay = 6,
+                minuteOfHour = 30,
+                outsideTempC = 22,
+                cabinTempC = 22,
+                acOn = false,
+                acTargetTempC = 22
+            )
+        )
+        assertFalse(monday.shouldAutoNavigateWork)
+        assertEquals(ThermalAdvice.COMFORTABLE, monday.thermalAdvice)
+
+        // 3. Afternoon 18:15 at Google Faria Lima / Vila Olímpia with home configured + very hot cabin
+        val afternoonHome = GeminiBootRoutineEvaluator.evaluate(
+            BootContext(
+                driverName = "Luiz",
+                dayOfWeek = Calendar.THURSDAY,
+                hourOfDay = 18,
+                minuteOfHour = 15,
+                outsideTempC = 33,
+                cabinTempC = 36,
+                acOn = false,
+                acTargetTempC = 22,
+                latitude = -23.5869,
+                longitude = -46.6817,
+                homeDestination = "Rua Exemplo, 123, São Paulo"
+            )
+        )
+        assertTrue(afternoonHome.isAtOfficeArea)
+        assertTrue(afternoonHome.shouldAutoNavigateHome)
+        assertFalse(afternoonHome.askForHomeAddress)
+        assertEquals("Rua Exemplo, 123, São Paulo", afternoonHome.suggestedNavigationQuery)
+        assertEquals(ThermalAdvice.VERY_HOT_SUGGEST_MAX, afternoonHome.thermalAdvice)
+        assertEquals(17, afternoonHome.suggestedAcTempC)
+
+        // 4. Afternoon at Vila Olímpia WITHOUT home saved -> asks instead of inventing address
+        val afternoonNoHome = GeminiBootRoutineEvaluator.evaluate(
+            BootContext(
+                driverName = "Luiz",
+                dayOfWeek = Calendar.TUESDAY,
+                hourOfDay = 17,
+                minuteOfHour = 30,
+                outsideTempC = 25,
+                cabinTempC = 25,
+                acOn = true,
+                acTargetTempC = 22,
+                latitude = -23.5955,
+                longitude = -46.6875,
+                homeDestination = ""
+            )
+        )
+        assertTrue(afternoonNoHome.isAtOfficeArea)
+        assertFalse(afternoonNoHome.shouldAutoNavigateHome)
+        assertTrue(afternoonNoHome.askForHomeAddress)
     }
 
     @Test

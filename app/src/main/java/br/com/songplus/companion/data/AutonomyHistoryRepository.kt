@@ -115,6 +115,7 @@ class AutonomyHistoryRepository(private val rootDir: File) {
     constructor(context: Context) : this(File(context.filesDir, "autonomy"))
 
     private val storageFile: File get() = File(rootDir, "autonomy_history.json")
+    private var cachedSamples: MutableList<AutonomySample>? = null
 
     init {
         if (!rootDir.exists()) rootDir.mkdirs()
@@ -270,18 +271,25 @@ class AutonomyHistoryRepository(private val rootDir: File) {
     }
 
     private fun loadAllInternal(): MutableList<AutonomySample> {
-        if (!storageFile.exists()) return mutableListOf()
-        return runCatching {
-            val arr = JSONArray(storageFile.readText(Charsets.UTF_8))
-            MutableList(arr.length()) { AutonomySample.fromJson(arr.getJSONObject(it)) }
-                .sortedBy { it.timestampMs }
-                .toMutableList()
-        }.getOrElse { mutableListOf() }
+        cachedSamples?.let { return it.toMutableList() }
+        val loaded = if (!storageFile.exists()) {
+            mutableListOf()
+        } else {
+            runCatching {
+                val arr = JSONArray(storageFile.readText(Charsets.UTF_8))
+                MutableList(arr.length()) { AutonomySample.fromJson(arr.getJSONObject(it)) }
+                    .sortedBy { it.timestampMs }
+                    .toMutableList()
+            }.getOrElse { mutableListOf() }
+        }
+        cachedSamples = loaded.toMutableList()
+        return loaded
     }
 
     private fun saveTrimmed(samples: List<AutonomySample>) {
         if (!rootDir.exists()) rootDir.mkdirs()
         val trimmed = if (samples.size > MAX_SAMPLES) samples.takeLast(MAX_SAMPLES) else samples
+        cachedSamples = trimmed.toMutableList()
         val arr = JSONArray()
         trimmed.forEach { arr.put(it.toJson()) }
         storageFile.writeText(arr.toString(), Charsets.UTF_8)

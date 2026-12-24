@@ -226,8 +226,11 @@ internal class SharedClimateSeatsEngine(
         refs.btnDefrostRear.setBackgroundResource(if (s.acRearDefrost) R.drawable.bg_seg_warm_active else R.drawable.bg_stage_pill)
         refs.btnDefrostRear.setTextColor(if (s.acRearDefrost) ObsidianTokens.ON_SECONDARY else ObsidianTokens.ON_SURFACE)
 
+        refs.btnAirPurifier.setBackgroundResource(
+            if (s.acAirPurifier) R.drawable.bg_seg_active else R.drawable.bg_stage_pill
+        )
         refs.btnAirPurifier.setTextColor(
-            if (s.acAirPurifier) ObsidianTokens.PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT
+            if (s.acAirPurifier) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE
         )
 
         styleObsidianSeatRow(driverVentButtons, s.seatVentLevel, isCool = true)
@@ -316,8 +319,11 @@ internal class SharedClimateSeatsEngine(
         styleOceanToggleBtn(refs.btnDefrostFront, s.acFrontDefrost)
         styleOceanToggleBtn(refs.btnDefrostRear, s.acRearDefrost)
 
+        refs.btnAirPurifier.setBackgroundResource(
+            if (s.acAirPurifier) R.drawable.bg_ocean_pill_mint else R.drawable.bg_ocean_pill_ghost
+        )
         refs.btnAirPurifier.setTextColor(
-            if (s.acAirPurifier) ObsidianTokens.OCEAN_MINT else ObsidianTokens.OCEAN_MUTED
+            if (s.acAirPurifier) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_INK
         )
     }
 

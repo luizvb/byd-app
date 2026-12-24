@@ -119,6 +119,7 @@ class OfficialHomeAndNavBarTest {
         assertTrue(result.success)
         assertTrue(prefs.officialHomeEnabled)
         assertTrue(prefs.homeButtonInterceptEnabled)
+        assertTrue(prefs.autoOpenCockpitOnBoot)
 
         val putA11yCmd = fakeAdb.commands.firstOrNull {
             it.startsWith("settings put secure enabled_accessibility_services")
@@ -136,13 +137,92 @@ class OfficialHomeAndNavBarTest {
     fun restoreStockBydHomeViaAdb_clearsFlagsAndPausesIntercept() = runTest {
         prefs.officialHomeEnabled = true
         prefs.homeButtonInterceptEnabled = true
+        prefs.autoOpenCockpitOnBoot = true
 
         val fakeAdb = FakeAdbClient(context)
         val result = OfficialHomeManager.restoreStockBydHomeViaAdb(context, fakeAdb, prefs)
         assertTrue(result.success)
         assertFalse(prefs.officialHomeEnabled)
         assertFalse(prefs.homeButtonInterceptEnabled)
+        assertFalse(prefs.autoOpenCockpitOnBoot)
         assertTrue(prefs.pauseHomeInterceptUntilMs > System.currentTimeMillis())
+    }
+
+    @Test
+    fun autoOpenCockpitOnBoot_inheritsHomeModeRespectsPauseAndLaunchRules() {
+        // Unset auto_open_cockpit_on_boot inherits from officialHomeEnabled / homeButtonInterceptEnabled
+        assertFalse(prefs.autoOpenCockpitOnBoot)
+        prefs.homeButtonInterceptEnabled = true
+        assertTrue(prefs.autoOpenCockpitOnBoot)
+        assertTrue(OfficialHomeManager.canAutoOpenCockpitNow(prefs, nowMs = 1_000L))
+
+        // Explicit false overrides Home mode inheritance
+        prefs.autoOpenCockpitOnBoot = false
+        assertFalse(prefs.autoOpenCockpitOnBoot)
+        assertFalse(OfficialHomeManager.canAutoOpenCockpitNow(prefs, nowMs = 1_000L))
+
+        // Explicit true respects pauseHomeInterceptUntilMs
+        prefs.autoOpenCockpitOnBoot = true
+        prefs.pauseHomeInterceptUntilMs = 5_000L
+        assertFalse(OfficialHomeManager.canAutoOpenCockpitNow(prefs, nowMs = 4_999L))
+        assertTrue(OfficialHomeManager.canAutoOpenCockpitNow(prefs, nowMs = 5_000L))
+
+        // Accessibility reconnect rule skips Android Settings and respects autoLaunchSplitOnBoot
+        prefs.pauseHomeInterceptUntilMs = 0L
+        assertTrue(SongPlusAccessibilityService.shouldLaunchOnServiceConnect(prefs, "", 10_000L))
+        assertTrue(
+            SongPlusAccessibilityService.shouldLaunchOnServiceConnect(prefs, "com.byd.wallpaperhome", 10_000L)
+        )
+        assertFalse(
+            SongPlusAccessibilityService.shouldLaunchOnServiceConnect(prefs, "com.android.settings", 10_000L)
+        )
+        prefs.autoLaunchSplitOnBoot = true
+        assertFalse(SongPlusAccessibilityService.shouldLaunchOnServiceConnect(prefs, "", 10_000L))
+        assertTrue(
+            SongPlusAccessibilityService.shouldLaunchOnServiceConnect(prefs, "com.byd.wallpaperhome", 10_000L)
+        )
+
+        assertEquals(
+            "am start -n br.com.songplus.companion/br.com.songplus.companion.launcher.LauncherActivity",
+            OfficialHomeManager.buildLaunchCockpitAdbCommand()
+        )
+        val launchIntent = OfficialHomeManager.createLaunchCockpitIntent(context)
+        assertEquals(LauncherActivity::class.java.name, launchIntent.component?.className)
+    }
+
+    @Test
+    fun bootReceiver_startsCompanionServiceWhenOnlyAutoOpenCockpitEnabled() {
+        prefs.autoOpenCockpitOnBoot = true
+        val shadowApp = org.robolectric.Shadows.shadowOf(context as android.app.Application)
+        shadowApp.clearStartedServices()
+
+        val receiver = br.com.songplus.companion.receiver.BootReceiver()
+        receiver.onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+
+        val started = shadowApp.nextStartedService
+        assertEquals(
+            br.com.songplus.companion.service.CompanionService::class.java.name,
+            started?.component?.className
+        )
+        assertEquals(
+            br.com.songplus.companion.service.CompanionService.ACTION_BOOT_AUTOMATION,
+            started?.action
+        )
+    }
+
+    @Test
+    fun settingsSwitch_autoOpenCockpitPersistsPreference() {
+        prefs.autoOpenCockpitOnBoot = false
+        val controller = Robolectric.buildActivity(br.com.songplus.companion.ui.MainActivity::class.java).setup()
+        val activity = controller.get()
+        val toggle = activity.findViewById<com.google.android.material.switchmaterial.SwitchMaterial>(
+            R.id.switchAutoOpenCockpit
+        )
+        assertFalse(toggle.isChecked)
+        toggle.performClick()
+        assertTrue(prefs.autoOpenCockpitOnBoot)
+        toggle.performClick()
+        assertFalse(prefs.autoOpenCockpitOnBoot)
     }
 
     @Test

@@ -88,7 +88,7 @@ class MainActivity : AppCompatActivity() {
     ) { granted ->
         val svc = companionService
         if (granted && svc != null) {
-            GeminiLiveDialog.show(this, svc.geminiLiveManager) { reason ->
+            GeminiLiveDialog.show(this, svc.geminiLiveManager, svc.stateStore.state) { reason ->
                 toast(reason)
             }
         } else {
@@ -384,7 +384,7 @@ class MainActivity : AppCompatActivity() {
             val svc = companionService
             if (prefs.geminiLiveEnabled && svc != null) {
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    GeminiLiveDialog.show(this, svc.geminiLiveManager) { reason -> toast(reason) }
+                    GeminiLiveDialog.show(this, svc.geminiLiveManager, svc.stateStore.state) { reason -> toast(reason) }
                 } else {
                     recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
@@ -563,8 +563,11 @@ class MainActivity : AppCompatActivity() {
             val a11yActive = SongPlusAccessibilityService.isEnabledInSettings(this)
             binding.btnEnableHomeAdb.text = if (a11yActive) "Casa Ativa ✓" else "Ativar Casa"
 
+            binding.switchAutoOpenCockpit.isChecked = prefs.autoOpenCockpitOnBoot
             binding.switchCustomNavBar.isChecked = prefs.customNavBarEnabled
             binding.switchHideSystemNavBar.isChecked = prefs.hideSystemNavBarViaAdb
+            binding.switchHideSystemNavBar.isEnabled = prefs.customNavBarEnabled
+            binding.switchHideSystemNavBar.alpha = if (prefs.customNavBarEnabled) 1f else 0.45f
             refreshHomeAndNavStatus()
             refreshThemeSelectionUi()
 
@@ -599,6 +602,7 @@ class MainActivity : AppCompatActivity() {
             binding.tvBassLevel.text = "Bass Boost: ${prefs.bassBoostStrength / 10}%"
             binding.tvLoudnessLevel.text =
                 "Ganho de Volume (Loudness): ${"%.1f".format(prefs.loudnessGainMb / 100.0)} dB"
+            rebuildEqBandSliders()
 
             binding.switchTtsEnabled.isChecked = prefs.ttsEnabled
             binding.switchTtsCache.isChecked = prefs.ttsCacheEnabled
@@ -705,8 +709,25 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        binding.switchAutoOpenCockpit.setOnCheckedChangeListener { _, checked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            prefs.autoOpenCockpitOnBoot = checked
+            refreshHomeAndNavStatus()
+            val msg = when {
+                checked && prefs.autoLaunchSplitOnBoot ->
+                    "Auto-abrir ativo (no boot o Split tem prioridade enquanto 'Abrir split no boot' estiver ligado)."
+                checked ->
+                    "Cockpit abrirá automaticamente ao ligar ou acordar a multimídia."
+                else ->
+                    "Abertura automática do Cockpit desativada."
+            }
+            toast(msg)
+        }
+
         binding.switchCustomNavBar.setOnCheckedChangeListener { _, checked ->
             if (isSyncingUi) return@setOnCheckedChangeListener
+            binding.switchHideSystemNavBar.isEnabled = checked
+            binding.switchHideSystemNavBar.alpha = if (checked) 1f else 0.45f
             val svc = companionService
             if (svc == null) {
                 prefs.customNavBarEnabled = checked
@@ -783,7 +804,8 @@ class MainActivity : AppCompatActivity() {
         }
         val barLabel = companionService?.customNavBarOverlay?.getStatusLabel()
             ?: if (prefs.customNavBarEnabled) "Ativa (aguardando serviço)" else "Desativada"
-        binding.tvHomeAndNavStatus.text = "Home: $homeLabel · Acessibilidade: $a11yLabel\nBarra inferior: $barLabel (${prefs.systemNavBarHideMode})"
+        val autoOpenLabel = if (prefs.autoOpenCockpitOnBoot) "ativada" else "desativada"
+        binding.tvHomeAndNavStatus.text = "Home: $homeLabel · Acessibilidade: $a11yLabel\nAuto-abrir ao ligar: $autoOpenLabel · Barra inferior: $barLabel (${prefs.systemNavBarHideMode})"
     }
 
     private fun openAccessibilitySettingsFallback() {
@@ -1021,6 +1043,15 @@ class MainActivity : AppCompatActivity() {
         binding.btnCfgModeSport.setOnClickListener {
             applyQuickAction(VehicleAction.DRIVE_MODE_SPORT) {
                 prefs.driveMode = "Sport"
+                prefs.ecoModeEnabled = false
+                isSyncingUi = true
+                binding.switchEco.isChecked = false
+                isSyncingUi = false
+            }
+        }
+        binding.btnCfgModeSnow.setOnClickListener {
+            applyQuickAction(VehicleAction.DRIVE_MODE_SNOW) {
+                prefs.driveMode = "Neve"
                 prefs.ecoModeEnabled = false
                 isSyncingUi = true
                 binding.switchEco.isChecked = false
@@ -1347,9 +1378,12 @@ class MainActivity : AppCompatActivity() {
         cameraStatusJob = lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 svc.dashcamEngine.status.collectLatest { status ->
+                    val ptBr = java.util.Locale("pt", "BR")
                     val count = svc.dashcamManager.listClips().size
                     val mb = svc.dashcamManager.totalStorageBytes() / (1024.0 * 1024.0)
-                    binding.tvCameraStatus.text = "$status · $count clipe(s) (${"%.1f".format(mb)} MB)"
+                    val quota = prefs.dashcamMaxStorageMb
+                    val overFlag = if (mb > quota) " ⚠" else ""
+                    binding.tvCameraStatus.text = "$status · $count clipe(s) (${"%.1f".format(ptBr, mb)} / $quota MB)$overFlag"
                 }
             }
         }
@@ -1437,12 +1471,19 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
+        val ptBr = java.util.Locale("pt", "BR")
+        val usedMb = mgr.totalStorageBytes() / (1024.0 * 1024.0)
         ObsidianDialogs.showOptionList(
             context = this,
             title = "Clipes salvos (${clips.size})",
-            subtitle = "Toque em um vídeo para reproduzir, compartilhar ou gerenciar",
+            subtitle = "Uso: ${"%.1f".format(ptBr, usedMb)} / ${prefs.dashcamMaxStorageMb} MB · Toque para gerenciar",
             options = options,
-            cancelText = "Fechar"
+            cancelText = "Fechar",
+            neutralText = "Limpar loop",
+            onNeutral = {
+                val pruned = mgr.pruneOldClips()
+                toast(if (pruned > 0) "$pruned clipe(s) de loop removido(s) (Sentinela preservado)." else "Dentro da quota (${prefs.dashcamMaxStorageMb} MB).")
+            }
         ) { which ->
             val clip = clips[which]
             val actionOptions = buildList {
@@ -1986,26 +2027,71 @@ class MainActivity : AppCompatActivity() {
         val container = binding.eqBandsContainer
         container.removeAllViews()
         val bands = companionService?.audioManager?.getBands().orEmpty()
+        val dp: (Int) -> Int = { HmiUiUtils.dp(this, it) }
+
         if (bands.isEmpty()) {
-            container.addView(TextView(this).apply {
-                text = "Equalizador aguardando serviço de áudio..."
-                textSize = 12f
-                setTextColor(p.onSurfaceVariant)
-            })
+            val previewFreqs = listOf("31 Hz", "62 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz")
+            val grid = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                isBaselineAligned = false
+            }
+            val leftCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val rightCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            previewFreqs.forEachIndexed { idx, freq ->
+                val savedMb = prefs.getBandLevel(idx, 0)
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(3), 0, dp(3))
+                    addView(TextView(this@MainActivity).apply {
+                        text = "$freq"
+                        setTextColor(p.onSurfaceVariant)
+                        typeface = HmiFonts.MONO_MEDIUM
+                        textSize = 11.5f
+                    }, LinearLayout.LayoutParams(dp(58), ViewGroup.LayoutParams.WRAP_CONTENT))
+                    addView(TextView(this@MainActivity).apply {
+                        text = "${"%.1f".format(savedMb / 100.0)} dB"
+                        setTextColor(p.cyan)
+                        typeface = HmiFonts.MONO_REGULAR
+                        fontFeatureSettings = "tnum"
+                        textSize = 11f
+                    })
+                    addView(TextView(this@MainActivity).apply {
+                        text = " · aguardando DSP"
+                        setTextColor(p.outline)
+                        textSize = 10.5f
+                    })
+                }
+                if (idx < 5) leftCol.addView(row) else rightCol.addView(row)
+            }
+            grid.addView(leftCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(16) })
+            grid.addView(rightCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            container.addView(grid)
             return
         }
 
-        for (band in bands) {
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            isBaselineAligned = false
+        }
+        val leftCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val rightCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val splitIdx = (bands.size + 1) / 2
+
+        bands.forEachIndexed { i, band ->
             val range = (band.maxMb - band.minMb).coerceAtLeast(1)
             val freqLabel = if (band.centerFreqHz >= 1000) "${band.centerFreqHz / 1000} kHz" else "${band.centerFreqHz} Hz"
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(2), 0, dp(4))
+            }
             val label = TextView(this).apply {
                 text = "$freqLabel: ${"%.1f".format(band.currentMb / 100.0)} dB"
                 setTextColor(p.onSurface)
                 typeface = HmiFonts.MONO_REGULAR
                 fontFeatureSettings = "tnum"
-                textSize = 12f
+                textSize = 11.5f
             }
-
             val seek = SeekBar(this).apply {
                 max = range
                 progress = (band.currentMb - band.minMb).coerceIn(0, range)
@@ -2027,10 +2113,13 @@ class MainActivity : AppCompatActivity() {
                     override fun onStopTrackingTouch(seekBar: SeekBar?) {}
                 })
             }
-
-            container.addView(label)
-            container.addView(seek)
+            cell.addView(label)
+            cell.addView(seek)
+            if (i < splitIdx) leftCol.addView(cell) else rightCol.addView(cell)
         }
+        grid.addView(leftCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(16) })
+        grid.addView(rightCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        container.addView(grid)
     }
 
     private fun setupGeminiLiveAndMcpControls() {
@@ -2106,9 +2195,11 @@ class MainActivity : AppCompatActivity() {
         val hasKey = prefs.geminiApiKey.isNotBlank()
         val keyTxt = if (hasKey) "API Key OK" else "Sem API Key"
         val timeoutTxt = if (prefs.geminiLiveIdleTimeoutSec == 0) "Contínuo (sem timeout)" else "${prefs.geminiLiveIdleTimeoutSec}s silêncio"
+        val bootTxt = if (prefs.geminiLiveBootGreetingEnabled) "Boot ON (${prefs.geminiLiveBootSilenceSec}s)" else "Boot OFF"
         val mcpEndpoint = companionService?.let { "${it.getLocalServerUrl().trimEnd('/')}/mcp" } ?: "http://<IP>:${prefs.webServerPort}/mcp"
         val mcpTxt = if (prefs.mcpHttpEnabled) "MCP HTTP ON ($mcpEndpoint)" else "MCP HTTP OFF (somente in-process)"
-        binding.tvGeminiLiveMcpStatus.text = "$keyTxt · ${prefs.geminiLiveModel} · Voz ${prefs.geminiLiveVoice} · $timeoutTxt\n$mcpTxt"
+        val friendlyModel = prefs.geminiLiveModel.removePrefix("models/")
+        binding.tvGeminiLiveMcpStatus.text = "$keyTxt · $friendlyModel · Voz ${prefs.geminiLiveVoice} · $timeoutTxt · $bootTxt\n$mcpTxt"
     }
 
     private fun showGeminiLiveConfigDialog() {
@@ -2137,6 +2228,29 @@ class MainActivity : AppCompatActivity() {
             prefs.geminiLiveIdleTimeoutSec.toString(),
             InputType.TYPE_CLASS_NUMBER
         )
+        val swBootGreeting = androidx.appcompat.widget.SwitchCompat(this).apply {
+            text = "Saudação automática ao ligar o carro"
+            setTextColor(palette().onSurface)
+            textSize = 13.5f
+            isChecked = prefs.geminiLiveBootGreetingEnabled
+            setPadding(0, HmiUiUtils.dp(this@MainActivity, 8), 0, HmiUiUtils.dp(this@MainActivity, 4))
+        }
+        val etBootSilence = ObsidianDialogs.styledInput(
+            this,
+            "Ex.: 3 segundos",
+            prefs.geminiLiveBootSilenceSec.toString(),
+            InputType.TYPE_CLASS_NUMBER
+        )
+        val etWorkDest = ObsidianDialogs.styledInput(
+            this,
+            "Google Office Vila Olímpia, São Paulo",
+            prefs.geminiLiveWorkDestination
+        )
+        val etHomeDest = ObsidianDialogs.styledInput(
+            this,
+            "Ex.: Rua ..., São Paulo (retorno à tarde)",
+            prefs.geminiLiveHomeDestination
+        )
 
         listOf(
             "GEMINI API KEY (COMPARTILHADA COM TTS)" to etApiKey,
@@ -2147,21 +2261,38 @@ class MainActivity : AppCompatActivity() {
             layout.addView(ObsidianDialogs.styledLabel(this, label))
             layout.addView(input)
         }
+        layout.addView(swBootGreeting)
+        listOf(
+            "SILÊNCIO PÓS-SAUDAÇÃO (SEG · PADRÃO 3S)" to etBootSilence,
+            "ESCRITÓRIO (TER–QUI 06H–07H)" to etWorkDest,
+            "ENDEREÇO DE CASA (RETORNO VILA OLÍMPIA)" to etHomeDest
+        ).forEach { (label, input) ->
+            layout.addView(ObsidianDialogs.styledLabel(this, label))
+            layout.addView(input)
+        }
+
+        val scroll = android.widget.ScrollView(this).apply {
+            addView(layout)
+        }
 
         ObsidianDialogs.showCustom(
             context = this,
             title = "Configurar Gemini Live",
-            subtitle = "Assistente de voz bidirecional em tempo real",
-            content = layout,
+            subtitle = "Assistente de voz bidirecional e rotina ao ligar",
+            content = scroll,
             positiveText = "Salvar",
             negativeText = "Cancelar",
-            widthFraction = 0.56f,
-            maxWidthDp = 620
+            widthFraction = 0.58f,
+            maxWidthDp = 640
         ) {
             prefs.geminiApiKey = etApiKey.text.toString()
             prefs.geminiLiveModel = etModel.text.toString()
             prefs.geminiLiveVoice = etVoice.text.toString()
             etTimeout.text.toString().toIntOrNull()?.let { prefs.geminiLiveIdleTimeoutSec = it }
+            prefs.geminiLiveBootGreetingEnabled = swBootGreeting.isChecked
+            etBootSilence.text.toString().toIntOrNull()?.let { prefs.geminiLiveBootSilenceSec = it }
+            prefs.geminiLiveWorkDestination = etWorkDest.text.toString()
+            prefs.geminiLiveHomeDestination = etHomeDest.text.toString()
             if (binding.etGeminiApiKey.text?.toString() != prefs.geminiApiKey) {
                 binding.etGeminiApiKey.setText(prefs.geminiApiKey)
             }
@@ -2186,6 +2317,155 @@ class MainActivity : AppCompatActivity() {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("BYD Diagnostics", text))
                 toast("Saída copiada!")
+            }
+        }
+
+        binding.btnWriteLogSheets.setOnClickListener {
+            showWriteLogSheetsDialog()
+        }
+    }
+
+    private fun showWriteLogSheetsDialog() {
+        val svc = companionService ?: return
+        val logger = svc.vehicleController.writeLogger
+        val p = palette()
+
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val swEnabled = SwitchMaterial(this).apply {
+            text = "Enviar retornos autoservice 6 para Google Sheets"
+            isChecked = prefs.debugWriteLogEnabled
+            setTextColor(p.onSurface)
+            textSize = 14f
+        }
+        layout.addView(swEnabled)
+
+        val etUrl = ObsidianDialogs.styledInput(
+            this,
+            "https://script.google.com/macros/s/.../exec",
+            prefs.debugSheetUrl,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        )
+        val etToken = ObsidianDialogs.styledInput(
+            this,
+            "Token opcional (mesmo definido no Apps Script)",
+            prefs.debugSheetToken,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        )
+        layout.addView(ObsidianDialogs.styledLabel(this, "URL DO WEB APP (GOOGLE APPS SCRIPT)"))
+        layout.addView(etUrl)
+        layout.addView(ObsidianDialogs.styledLabel(this, "TOKEN SECRETO (OPCIONAL)"))
+        layout.addView(etToken)
+
+        val tvStatus = TextView(this).apply {
+            text = logger.statusSummary()
+            setTextColor(p.onSurfaceVariant)
+            textSize = 12f
+            setPadding(0, HmiUiUtils.dp(this@MainActivity, 10), 0, HmiUiUtils.dp(this@MainActivity, 6))
+        }
+        layout.addView(tvStatus)
+
+        val actionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val btnTest = MaterialButton(this).apply {
+            text = "Testar Ping"
+            isAllCaps = false
+            setOnClickListener {
+                prefs.debugWriteLogEnabled = swEnabled.isChecked
+                prefs.debugSheetUrl = etUrl.text?.toString().orEmpty()
+                prefs.debugSheetToken = etToken.text?.toString().orEmpty()
+                tvStatus.text = "Enviando ping para o Google Sheets..."
+                lifecycleScope.launch {
+                    val res = logger.sendTestPing()
+                    res.fold(
+                        onSuccess = { msg ->
+                            tvStatus.text = "$msg\n${logger.statusSummary()}"
+                            toast(msg)
+                        },
+                        onFailure = { err ->
+                            val msg = "Erro: ${err.message}"
+                            tvStatus.text = "$msg\n${logger.statusSummary()}"
+                            toast(msg)
+                        }
+                    )
+                }
+            }
+        }
+        val btnFlush = MaterialButton(this).apply {
+            text = "Enviar Fila"
+            isAllCaps = false
+            setOnClickListener {
+                prefs.debugWriteLogEnabled = swEnabled.isChecked
+                prefs.debugSheetUrl = etUrl.text?.toString().orEmpty()
+                prefs.debugSheetToken = etToken.text?.toString().orEmpty()
+                tvStatus.text = "Enviando logs pendentes..."
+                lifecycleScope.launch {
+                    val res = logger.flushPending()
+                    res.fold(
+                        onSuccess = { count ->
+                            val msg = if (count > 0) "$count log(s) enviado(s)!" else "Fila vazia."
+                            tvStatus.text = "$msg\n${logger.statusSummary()}"
+                            toast(msg)
+                        },
+                        onFailure = { err ->
+                            val msg = "Erro: ${err.message}"
+                            tvStatus.text = "$msg\n${logger.statusSummary()}"
+                            toast(msg)
+                        }
+                    )
+                }
+            }
+        }
+        val btnShowLogs = MaterialButton(this).apply {
+            text = "Ver Local"
+            isAllCaps = false
+            setOnClickListener {
+                binding.tvDiagnosticsOutput.text = buildString {
+                    appendLine("=== Log de Escritas (autoservice 6) ===")
+                    appendLine(logger.statusSummary())
+                    appendLine(logger.formatRecentReport(30))
+                }.trim()
+                toast("Logs carregados na saída de Diagnóstico.")
+            }
+        }
+        listOf(btnTest, btnFlush, btnShowLogs).forEachIndexed { i, b ->
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                HmiUiUtils.dp(this, 40)
+            ).apply {
+                if (i > 0) marginStart = HmiUiUtils.dp(this@MainActivity, 8)
+            }
+            actionsRow.addView(b, lp)
+        }
+        layout.addView(actionsRow)
+
+        ObsidianDialogs.showCustom(
+            context = this,
+            title = "Log de Escritas · Google Sheets",
+            subtitle = "Envia exitCode, Parcel bruto e read-back via Apps Script",
+            content = layout,
+            positiveText = "Salvar",
+            negativeText = "Fechar",
+            widthFraction = 0.62f,
+            maxWidthDp = 680
+        ) {
+            prefs.debugWriteLogEnabled = swEnabled.isChecked
+            prefs.debugSheetUrl = etUrl.text?.toString().orEmpty()
+            prefs.debugSheetToken = etToken.text?.toString().orEmpty()
+            toast(
+                if (prefs.debugWriteLogEnabled && prefs.debugSheetUrl.isNotBlank()) {
+                    "Log remoto ativado! Clique nos botões do carro para coletar."
+                } else {
+                    "Preferências de log salvas."
+                }
+            )
+            lifecycleScope.launch {
+                if (logger.isRemoteEnabled() && logger.pendingCount() > 0) {
+                    logger.flushPending()
+                }
             }
         }
     }
@@ -2307,7 +2587,7 @@ class MainActivity : AppCompatActivity() {
             R.id.btnCfgSplitNative, R.id.btnCfgSplitOverlay, R.id.btnCfgSplitFreeform,
             R.id.btnCfgLaneOff, R.id.btnCfgLaneWarn, R.id.btnCfgLaneKeep, R.id.btnCfgLaneNormal, R.id.btnCfgLaneSport,
             R.id.btnCfgBrakeNormal, R.id.btnCfgBrakeSport,
-            R.id.btnCfgModeEco, R.id.btnCfgModeNormal, R.id.btnCfgModeSport,
+            R.id.btnCfgModeEco, R.id.btnCfgModeNormal, R.id.btnCfgModeSport, R.id.btnCfgModeSnow,
             R.id.btnEqFlat, R.id.btnEqBass, R.id.btnEqVocal, R.id.btnEqRock,
             R.id.tvActiveThemeBadge, R.id.tvThemeOceanBadge, R.id.tvThemeObsidianBadge,
             R.id.tvSplitEngineBadge
@@ -2523,6 +2803,7 @@ class MainActivity : AppCompatActivity() {
         styleCyanPill(binding.btnCfgModeEco, driveMode.equals("Eco", ignoreCase = true))
         styleCyanPill(binding.btnCfgModeNormal, driveMode.equals("Normal", ignoreCase = true))
         styleCyanPill(binding.btnCfgModeSport, driveMode.equals("Sport", ignoreCase = true))
+        styleCyanPill(binding.btnCfgModeSnow, driveMode.equals("Neve", ignoreCase = true) || driveMode.equals("Snow", ignoreCase = true))
 
         val splitMode = prefs.splitMode
         styleSplitSegPill(

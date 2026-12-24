@@ -87,37 +87,31 @@
                                 android:textSize="10.5sp"
                                 android:textStyle="bold" />
 
-                            <LinearLayout
-                                android:id="@+id/btnOceanParkedGearStatus"
+                            <TextView
+                                android:id="@+id/tvOceanStatusTpms"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:clickable="true"
                                 android:focusable="true"
-                                android:gravity="center_vertical"
-                                android:orientation="horizontal">
-
-                                <TextView
-                                    android:id="@+id/tvOceanStatusTpms"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:fontFamily="monospace"
-                                    android:fontFeatureSettings="tnum"
-                                    android:maxLines="1"
-                                    android:text="TPMS 2,47 bar"
-                                    android:textColor="@color/ocean_muted"
-                                    android:textSize="11sp" />
-                            </LinearLayout>
+                                android:fontFamily="monospace"
+                                android:fontFeatureSettings="tnum"
+                                android:maxLines="1"
+                                android:paddingHorizontal="6dp"
+                                android:paddingVertical="4dp"
+                                android:text="TPMS 2,47 bar"
+                                android:textColor="@color/ocean_muted"
+                                android:textSize="11sp" />
 
                             <ImageView
                                 android:id="@+id/btnOceanAutonomyExpand"
-                                android:layout_width="26dp"
-                                android:layout_height="26dp"
-                                android:layout_marginStart="8dp"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginStart="6dp"
                                 android:background="@drawable/bg_ocean_pill_ghost"
                                 android:clickable="true"
                                 android:contentDescription="Recolher detalhes de autonomia e assistência"
                                 android:focusable="true"
-                                android:padding="4dp"
+                                android:padding="7dp"
                                 android:rotation="180"
                                 android:src="@drawable/ic_arrow_down"
                                 android:tint="@color/ocean_cyan" />
@@ -350,7 +344,7 @@
 
                             <LinearLayout
                                 android:layout_width="match_parent"
-                                android:layout_height="34dp"
+                                android:layout_height="40dp"
                                 android:layout_marginTop="5dp"
                                 android:background="@drawable/bg_ocean_seg_track"
                                 android:orientation="horizontal"
@@ -425,7 +419,7 @@
 
                             <LinearLayout
                                 android:layout_width="match_parent"
-                                android:layout_height="36dp"
+                                android:layout_height="40dp"
                                 android:layout_marginTop="5dp"
                                 android:baselineAligned="false"
                                 android:orientation="horizontal">
@@ -511,10 +505,56 @@
                         android:layout_height="1dp"
                         android:layout_weight="1" />
 
-                    <!-- Top-Center: Shared Canonical 5-Tab Spatial Pill Nav -->
-                    <include
-                        android:id="@+id/oceanNavPill"
-                        layout="@layout/view_ocean_nav_pill" />
+                    <!-- Top-Center: Shared Canonical 5-Tab Spatial Pill Nav + Quick Profile/Voice Pill -->
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <include
+                            android:id="@+id/oceanNavPill"
+                            layout="@layout/view_ocean_nav_pill" />
+
+                        <LinearLayout
+                            android:id="@+id/oceanParkedQuickPill"
+                            android:layout_width="wrap_content"
+                            android:layout_height="@dimen/ocean_header_height"
+                            android:layout_marginStart="8dp"
+                            android:background="@drawable/bg_ocean_glass_pill"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingHorizontal="6dp">
+
+                            <TextView
+                                android:id="@+id/btnOceanParkedProfile"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:background="@drawable/bg_ocean_pill_ghost"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:fontFeatureSettings="tnum"
+                                android:gravity="center"
+                                android:paddingHorizontal="10dp"
+                                android:text="P1"
+                                android:textColor="@color/ocean_ink"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+
+                            <ImageView
+                                android:id="@+id/btnOceanParkedVoice"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_marginStart="4dp"
+                                android:background="@drawable/bg_ocean_pill_ghost"
+                                android:clickable="true"
+                                android:contentDescription="Comando de voz PT-BR"
+                                android:focusable="true"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_mic"
+                                android:tint="@color/ocean_cyan" />
+                        </LinearLayout>
+                    </LinearLayout>
 
                     <View
                         android:layout_width="0dp"
@@ -545,6 +585,24 @@
                                 android:text="PROPULSÃO DM-I"
                                 android:textColor="@color/ocean_mint"
                                 android:textSize="10.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/btnOceanParkedGearStatus"
+                                android:layout_width="wrap_content"
+                                android:layout_height="24dp"
+                                android:layout_marginEnd="8dp"
+                                android:background="@drawable/bg_ocean_badge_cyan"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:fontFamily="monospace"
+                                android:fontFeatureSettings="tnum"
+                                android:gravity="center"
+                                android:maxLines="1"
+                                android:paddingHorizontal="8dp"
+                                android:text="P · Estrada"
+                                android:textColor="@color/ocean_cyan"
+                                android:textSize="10sp"
                                 android:textStyle="bold" />
 
                             <TextView
@@ -1046,7 +1104,7 @@
                                 android:focusable="true"
                                 android:gravity="center"
                                 android:maxLines="1"
-                                android:text="Regen Alta"
+                                android:text="Regen Alto"
                                 android:textColor="@color/ocean_deep"
                                 android:textSize="13sp"
                                 android:textStyle="bold" />
@@ -2619,7 +2677,7 @@
                         android:background="@drawable/bg_btn_secondary_obsidian"
                         android:gravity="center"
                         android:paddingHorizontal="12dp"
-                        android:text="Zerar viagem"
+                        android:text="Gerenciar"
                         android:textColor="@color/obsidian_on_surface"
                         android:textSize="11.5sp"
                         android:textStyle="bold" />

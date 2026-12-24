@@ -46,7 +46,13 @@ class VehicleMcpServerTest {
         SongPlusMcpTools.registerAll(
             server = server,
             stateStore = store,
-            vehicleController = controller
+            vehicleController = controller,
+            onNavigateWaze = { query, _, _, _ ->
+                br.com.songplus.companion.mcp.McpToolResult.ok("Waze: ${query ?: "home"}")
+            },
+            onSearchYouTubeMusic = { query, app, _ ->
+                br.com.songplus.companion.mcp.McpToolResult.ok("YouTube ($app): $query")
+            }
         )
         return server to store
     }
@@ -67,7 +73,7 @@ class VehicleMcpServerTest {
 
         val listRaw = server.handleJsonRpc("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
         val toolsArr = JSONObject(listRaw!!).getJSONObject("result").getJSONArray("tools")
-        assertEquals(16, toolsArr.length())
+        assertEquals(18, toolsArr.length())
 
         val names = (0 until toolsArr.length()).map { toolsArr.getJSONObject(it).getString("name") }
         assertEquals(names.size, names.toSet().size) // no duplicates
@@ -143,6 +149,23 @@ class VehicleMcpServerTest {
         )
         assertTrue(adasOff.contentJson.optString("code") != "REQUIRES_PARK")
 
+        // Waze navigation and YouTube ReVanced search do NOT require Park or confirmation
+        val wazeRes = server.callTool(
+            name = "waze_navigate",
+            arguments = JSONObject().put("query", "Shopping Iguatemi"),
+            source = "gemini_live"
+        )
+        assertFalse(wazeRes.isError)
+        assertFalse(wazeRes.contentJson.optBoolean("requiresConfirmation", false))
+
+        val ytRes = server.callTool(
+            name = "youtube_search_music",
+            arguments = JSONObject().put("query", "Legião Urbana"),
+            source = "gemini_live"
+        )
+        assertFalse(ytRes.isError)
+        assertFalse(ytRes.contentJson.optBoolean("requiresConfirmation", false))
+
         assertTrue(server.auditLog.value.isNotEmpty())
     }
 
@@ -188,7 +211,19 @@ class VehicleMcpServerTest {
     fun geminiSchemaConverter_uppercasesTypesAndDropsAdditionalProperties() {
         val (server, _) = buildServer()
         val decls = server.listGeminiFunctionDeclarations()
-        assertEquals(16, decls.length())
+        assertEquals(18, decls.length())
+
+        val waze = (0 until decls.length())
+            .map { decls.getJSONObject(it) }
+            .first { it.getString("name") == "waze_navigate" }
+        assertEquals("NUMBER", waze.getJSONObject("parameters").getJSONObject("properties").getJSONObject("latitude").getString("type"))
+        assertFalse(waze.getJSONObject("parameters").has("additionalProperties"))
+
+        val youtube = (0 until decls.length())
+            .map { decls.getJSONObject(it) }
+            .first { it.getString("name") == "youtube_search_music" }
+        assertEquals("STRING", youtube.getJSONObject("parameters").getJSONObject("properties").getJSONObject("query").getString("type"))
+        assertFalse(youtube.getJSONObject("parameters").has("additionalProperties"))
 
         val climate = (0 until decls.length())
             .map { decls.getJSONObject(it) }

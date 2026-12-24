@@ -76,6 +76,7 @@ class CompanionService : Service() {
         const val EXTRA_OPEN_TRIP_SUMMARY = "extra_open_trip_summary"
         const val EXTRA_OPEN_CLIMATE = "extra_open_climate"
         const val EXTRA_OPEN_WIDGETS = "extra_open_widgets"
+        const val EXTRA_OPEN_GEMINI_LIVE_BOOT = "extra_open_gemini_live_boot"
         private const val CHANNEL_ID = "song_plus_companion_channel"
         private const val TRIP_CHANNEL_ID = "song_plus_trip_summary_channel"
         private const val NOTIFICATION_ID = 1001
@@ -92,6 +93,7 @@ class CompanionService : Service() {
     private var adbMonitorJob: Job? = null
     private var telemetryPollJob: Job? = null
     private var cloudSyncJob: Job? = null
+    private var wakeLaunchJob: Job? = null
     private val adbCheckTrigger = Channel<Unit>(Channel.CONFLATED)
     private val telemetryTrigger = Channel<Unit>(Channel.CONFLATED)
     private val foregroundActivities = AtomicInteger(0)
@@ -100,10 +102,28 @@ class CompanionService : Service() {
     private var autoConnectTriedWhileOpen = false
 
     @Volatile
+    private var pendingBootCockpitOpen = false
+
+    @Volatile
+    private var lastWakeLaunchMs = 0L
+
+    @Volatile
     private var lastFullPollMs: Long = 0L
 
     @Volatile
     private var forceNextFullPoll: Boolean = false
+
+    private val _pendingBootVoiceGreeting = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val pendingBootVoiceGreeting: kotlinx.coroutines.flow.StateFlow<Boolean> =
+        _pendingBootVoiceGreeting
+
+    fun consumePendingBootVoiceGreeting(): Boolean {
+        val pending = _pendingBootVoiceGreeting.value
+        if (pending) {
+            _pendingBootVoiceGreeting.value = false
+        }
+        return pending
+    }
 
     lateinit var prefs: AppPrefs
         private set
@@ -145,6 +165,8 @@ class CompanionService : Service() {
         private set
     lateinit var geminiLiveManager: GeminiLiveSessionManager
         private set
+    lateinit var externalAppNavigator: br.com.songplus.companion.extras.ExternalAppNavigator
+        private set
     lateinit var dashcamManager: DashcamSentryManager
         private set
     lateinit var dashcamEngine: DashcamCaptureEngine
@@ -179,6 +201,22 @@ class CompanionService : Service() {
                 }
                 android.media.audiofx.AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION -> {
                     audioManager.detachSession(sessionId)
+                }
+            }
+        }
+    }
+
+    private val screenWakeReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (action != Intent.ACTION_SCREEN_ON && action != Intent.ACTION_USER_PRESENT) return
+            if (!OfficialHomeManager.canAutoOpenCockpitNow(prefs)) return
+            wakeLaunchJob?.cancel()
+            wakeLaunchJob = serviceScope.launch {
+                // Allow DiLink 3.0 display & accessibility to finish waking from ACC standby (STR)
+                delay(1_200L)
+                if (!isAnyActivityInForeground()) {
+                    launchCockpitFromBackground("screen_wake")
                 }
             }
         }
@@ -294,6 +332,13 @@ class CompanionService : Service() {
             requireConfirmationProvider = { prefs.mcpRequireSensitiveConfirmation },
             isVehicleInParkProvider = { vehicleController.isLikelyInPark() }
         )
+        externalAppNavigator = br.com.songplus.companion.extras.ExternalAppNavigator(
+            context = this,
+            adb = adbClient,
+            prefs = prefs,
+            splitManager = splitManager,
+            overlayManager = overlayManager
+        )
         SongPlusMcpTools.registerAll(
             server = mcpServer,
             stateStore = stateStore,
@@ -311,7 +356,39 @@ class CompanionService : Service() {
                 val saved = dashcamEngine.saveManualEventClip()
                 if (saved != null) "Evento protegido: ${saved.name}" else "Nenhum clipe ativo para proteger."
             },
-            onRefreshTelemetry = { refreshLiveTelemetryNow(priority = true) }
+            onRefreshTelemetry = { refreshLiveTelemetryNow(priority = true) },
+            onNavigateWaze = { query, lat, lon, navigate ->
+                val res = externalAppNavigator.navigateWaze(
+                    query = query,
+                    latitude = lat,
+                    longitude = lon,
+                    navigate = navigate
+                )
+                val payload = org.json.JSONObject()
+                    .put("packageName", res.packageName)
+                    .put("launchMode", res.launchMode)
+                if (res.success) {
+                    br.com.songplus.companion.mcp.McpToolResult.ok(res.message, payload)
+                } else {
+                    br.com.songplus.companion.mcp.McpToolResult.error(res.message, res.errorCode ?: "WAZE_FAILED", payload)
+                }
+            },
+            onSearchYouTubeMusic = { query, app, autoplay ->
+                val res = externalAppNavigator.searchYouTubeMusic(
+                    query = query,
+                    appPreference = app,
+                    autoplay = autoplay,
+                    preferOverlay = true
+                )
+                val payload = org.json.JSONObject()
+                    .put("packageName", res.packageName)
+                    .put("launchMode", res.launchMode)
+                if (res.success) {
+                    br.com.songplus.companion.mcp.McpToolResult.ok(res.message, payload)
+                } else {
+                    br.com.songplus.companion.mcp.McpToolResult.error(res.message, res.errorCode ?: "YOUTUBE_FAILED", payload)
+                }
+            }
         )
         geminiLiveManager = GeminiLiveSessionManager(
             context = this,
@@ -388,6 +465,12 @@ class CompanionService : Service() {
         }
         runCatching { registerReceiver(audioSessionReceiver, audioFilter) }
 
+        val wakeFilter = android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        runCatching { registerReceiver(screenWakeReceiver, wakeFilter) }
+
         if (prefs.webServerEnabled) {
             webServer.start(prefs.webServerPort)
         }
@@ -409,6 +492,7 @@ class CompanionService : Service() {
 
     fun onActivityForeground() {
         foregroundActivities.incrementAndGet()
+        pendingBootCockpitOpen = false
         overlayManager.hideTripSummaryOverlay()
         requestTelemetryRefreshIfStale(maxAgeMs = 2_000L)
     }
@@ -577,9 +661,18 @@ class CompanionService : Service() {
                     // Immediately fetch live autonomy & button states upon ADB connection
                     requestTelemetryRefreshNow()
                     grantCameraPermissionsViaAdb()
+                    ensureStandbyResilienceViaAdb()
                     if (prefs.customNavBarEnabled && prefs.hideSystemNavBarViaAdb) {
                         serviceScope.launch {
                             SystemNavBarController.applyHideSystemNavBar(adbClient, prefs)
+                        }
+                    }
+                    if (pendingBootCockpitOpen && !prefs.autoLaunchSplitOnBoot && !isAnyActivityInForeground()) {
+                        serviceScope.launch {
+                            delay(400L)
+                            if (pendingBootCockpitOpen && !isAnyActivityInForeground()) {
+                                launchCockpitFromBackground("adb_boot_connect")
+                            }
                         }
                     }
                 }
@@ -1026,6 +1119,15 @@ class CompanionService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_BOOT_AUTOMATION) {
+            if (prefs.autoOpenCockpitOnBoot && !prefs.autoLaunchSplitOnBoot) {
+                pendingBootCockpitOpen = true
+                serviceScope.launch {
+                    delay(2_500L)
+                    if (pendingBootCockpitOpen && !isAnyActivityInForeground()) {
+                        launchCockpitFromBackground("boot")
+                    }
+                }
+            }
             serviceScope.launch {
                 // Give DiLink 3.0 head unit time to finish initializing ADB and services after ignition
                 delay(8000)
@@ -1048,6 +1150,8 @@ class CompanionService : Service() {
                     } else {
                         splitManager.launchCustomSplit()
                     }
+                } else if (pendingBootCockpitOpen && !isAnyActivityInForeground()) {
+                    launchCockpitFromBackground("boot_retry")
                 }
                 audioManager.applyAllFromPrefs()
                 if (prefs.eqEnabled) {
@@ -1059,9 +1163,81 @@ class CompanionService : Service() {
                 if (prefs.customNavBarEnabled) {
                     syncCustomNavBar(applySystemHide = prefs.hideSystemNavBarViaAdb)
                 }
+                if (prefs.geminiLiveEnabled &&
+                    prefs.geminiLiveBootGreetingEnabled &&
+                    prefs.geminiApiKey.isNotBlank() &&
+                    !geminiLiveManager.isSessionActive()
+                ) {
+                    _pendingBootVoiceGreeting.value = true
+                    if (!isAnyActivityInForeground()) {
+                        launchCockpitFromBackground("boot_voice")
+                    }
+                }
             }
         }
         return START_STICKY
+    }
+
+    /**
+     * Reduces chance of BYD DiLink 3.0 killing the service or dropping Accessibility during ACC standby.
+     */
+    private fun ensureStandbyResilienceViaAdb() {
+        serviceScope.launch(Dispatchers.IO) {
+            runCatching {
+                adbClient.shell(
+                    "dumpsys deviceidle whitelist +$packageName",
+                    prefs.adbHost,
+                    prefs.adbPort
+                )
+            }
+            val wantsHomeOrAutoOpen = prefs.autoOpenCockpitOnBoot ||
+                prefs.officialHomeEnabled ||
+                prefs.homeButtonInterceptEnabled
+            if (wantsHomeOrAutoOpen && !SongPlusAccessibilityService.isEnabledInSettings(this@CompanionService)) {
+                runCatching { enableHomeAccessibilityViaAdb() }
+            }
+        }
+    }
+
+    /**
+     * Opens the Cockpit ([LauncherActivity]) safely across Android 10 background launch limits:
+     * 1) Privileged AccessibilityService context
+     * 2) Direct startActivity when SYSTEM_ALERT_WINDOW is granted
+     * 3) Local ADB `am start` fallback
+     */
+    private suspend fun launchCockpitFromBackground(reason: String): Boolean {
+        val now = System.currentTimeMillis()
+        if (!OfficialHomeManager.canAutoOpenCockpitNow(prefs, now)) return false
+        if (now - lastWakeLaunchMs < 2_000L) return false
+        lastWakeLaunchMs = now
+
+        if (SongPlusAccessibilityService.launchCockpitIfAllowed(prefs, nowMs = now)) {
+            return true
+        }
+
+        if (overlayManager.canDrawOverlays()) {
+            val started = runCatching {
+                startActivity(OfficialHomeManager.createLaunchCockpitIntent(this))
+            }.isSuccess
+            if (started) {
+                return true
+            }
+        }
+
+        if (adbClient.isConnected()) {
+            val res = withContext(Dispatchers.IO) {
+                adbClient.shell(
+                    OfficialHomeManager.buildLaunchCockpitAdbCommand(),
+                    prefs.adbHost,
+                    prefs.adbPort
+                )
+            }
+            if (res.isSuccess) {
+                pendingBootCockpitOpen = false
+                return true
+            }
+        }
+        return false
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -1158,7 +1334,9 @@ class CompanionService : Service() {
         cloudSyncJob?.cancel()
         telemetryPollJob?.cancel()
         adbMonitorJob?.cancel()
+        wakeLaunchJob?.cancel()
         runCatching { unregisterReceiver(audioSessionReceiver) }
+        runCatching { unregisterReceiver(screenWakeReceiver) }
         routeTracker.release()
         dashcamEngine.release()
         webServer.stop()

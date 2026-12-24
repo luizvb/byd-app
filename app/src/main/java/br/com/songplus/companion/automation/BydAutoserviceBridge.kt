@@ -2,7 +2,11 @@ package br.com.songplus.companion.automation
 
 import br.com.songplus.companion.adb.LocalAdbClient
 import br.com.songplus.companion.data.AppPrefs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.lang.reflect.Modifier
 import kotlin.math.abs
 
@@ -87,7 +91,8 @@ data class LiveTelemetryReading(
 class BydAutoserviceBridge(
     private val adb: LocalAdbClient,
     private val prefs: AppPrefs,
-    private val fidTableOverride: Map<String, Int>? = null
+    private val fidTableOverride: Map<String, Int>? = null,
+    val writeLogger: BydWriteLogger? = null
 ) {
     companion object {
         // Universal BYD invalid-reading sentinels (255 is NOT here because 255 kPa / 255 km are valid;
@@ -523,6 +528,8 @@ class BydAutoserviceBridge(
     private val lksSensSportVal: Int by lazy {
         reflectDeviceInt("android.hardware.bydauto.adas.BYDAutoADASDevice", "LKS_SENSITIVITY_STANDARD", LKS_SENS_SPORT)
     }
+
+    private val probeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
     private var cachedProtocol: String? = null
@@ -1627,22 +1634,69 @@ class BydAutoserviceBridge(
      * roundtrip when possible, and verifies ambiguous BYD replies (such as `-1` or
      * `AC_COMMAND_TIMEOUT = -2147482646`, which DiLink 3.0 frequently returns even when the ECU
      * applied the command) by reading back the live vehicle state.
+     *
+     * Every write attempt (exitCode, raw Parcel output, stderr, parsed rc, and read-back result)
+     * is recorded in [writeLogger] when provided.
      */
-    suspend fun executeWriteBatch(writes: List<BydFeatureWrite>): WriteBatchResult {
+    suspend fun executeWriteBatch(
+        writes: List<BydFeatureWrite>,
+        actionLabel: String = ""
+    ): WriteBatchResult {
         if (writes.isEmpty()) return WriteBatchResult(false, "nenhum FID mapeado")
 
+        val startedMs = System.currentTimeMillis()
+        val mode = if (writes.size == 1) "single" else "batch"
+        val fw = cachedProtocol.orEmpty()
+
         // Step 1: Execute all writes in 1 priority shell roundtrip
-        val rawReplies: List<Pair<Boolean, Int?>> = if (writes.size == 1) {
+        val rawExitCode: Int
+        val rawStdoutFull: String
+        val rawStderrFull: String
+        val perStepRawOut: List<String>
+        val perStepNotes: List<String>
+        val rawReplies: List<Pair<Boolean, Int?>>
+
+        if (writes.size == 1) {
             val w = writes[0]
             val res = adb.shellPriority(
                 "service call autoservice 6 i32 ${w.deviceType} i32 ${w.featureId} i32 ${w.value}",
                 prefs.adbHost,
                 prefs.adbPort
             )
+            val durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(0L)
+            rawExitCode = res.exitCode
+            rawStdoutFull = res.output
+            rawStderrFull = res.error
             if (!res.isSuccess) {
+                writeLogger?.record(
+                    BydWriteLogEntry(
+                        timestampMs = startedMs,
+                        firmware = fw,
+                        actionLabel = actionLabel,
+                        mode = mode,
+                        batchSize = 1,
+                        batchIndex = 0,
+                        deviceType = w.deviceType,
+                        featureId = w.featureId,
+                        fieldName = w.fieldName,
+                        value = w.value,
+                        optional = w.optional,
+                        exitCode = res.exitCode,
+                        rawStdout = res.output,
+                        rawStderr = res.error,
+                        parsedAccepted = false,
+                        finalAccepted = false,
+                        readbackFid = w.verifyReadFid,
+                        readbackExpected = w.verifyExpectedValues.joinToString(","),
+                        durationMs = durationMs,
+                        notes = "adb_nonzero_exit"
+                    )
+                )
                 return WriteBatchResult(false, "ADB offline/erro (${res.error.ifBlank { res.output }})")
             }
-            listOf(parseWriteReply(res.output))
+            perStepRawOut = listOf(res.output)
+            perStepNotes = listOf("")
+            rawReplies = listOf(parseWriteReply(res.output))
         } else {
             val script = buildString {
                 writes.forEachIndexed { idx, w ->
@@ -1655,25 +1709,62 @@ class BydAutoserviceBridge(
                 }
             }
             val res = adb.shellPriority(script, prefs.adbHost, prefs.adbPort)
+            val durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(0L)
+            rawExitCode = res.exitCode
+            rawStdoutFull = res.output
+            rawStderrFull = res.error
             if (!res.isSuccess) {
+                writeLogger?.recordAll(
+                    writes.mapIndexed { idx, w ->
+                        BydWriteLogEntry(
+                            timestampMs = startedMs,
+                            firmware = fw,
+                            actionLabel = actionLabel,
+                            mode = mode,
+                            batchSize = writes.size,
+                            batchIndex = idx,
+                            deviceType = w.deviceType,
+                            featureId = w.featureId,
+                            fieldName = w.fieldName,
+                            value = w.value,
+                            optional = w.optional,
+                            exitCode = res.exitCode,
+                            rawStdout = res.output,
+                            rawStderr = res.error,
+                            parsedAccepted = false,
+                            finalAccepted = false,
+                            readbackFid = w.verifyReadFid,
+                            readbackExpected = w.verifyExpectedValues.joinToString(","),
+                            durationMs = durationMs,
+                            notes = "batch_adb_nonzero_exit"
+                        )
+                    }
+                )
                 return WriteBatchResult(false, "ADB offline/erro (${res.error.ifBlank { res.output }})")
             }
             val sections = parseBatchSections(res.output)
             if (sections.isNotEmpty()) {
-                writes.indices.map { idx ->
+                perStepRawOut = writes.indices.map { idx -> sections["W$idx"].orEmpty() }
+                perStepNotes = writes.indices.map { idx -> if (sections.containsKey("W$idx")) "" else "missing_section_W$idx" }
+                rawReplies = writes.indices.map { idx ->
                     val sec = sections["W$idx"]
                     if (sec != null) parseWriteReply(sec) else (false to null)
                 }
             } else {
                 // Compatibility fallback for simple test mocks that don't execute `echo @@W<i>`
                 val fallbackReply = parseWriteReply(res.output)
-                List(writes.size) { fallbackReply }
+                perStepRawOut = List(writes.size) { res.output }
+                perStepNotes = List(writes.size) { "missing_batch_markers" }
+                rawReplies = List(writes.size) { fallbackReply }
             }
         }
 
         val outcomes = rawReplies.map { it.first }.toMutableList()
         val rcs = rawReplies.map { it.second }
         val confirmedByReadback = BooleanArray(writes.size)
+        val readbackValues = arrayOfNulls<Int>(writes.size)
+        val readbackRaws = Array(writes.size) { "" }
+        val readbackDelays = LongArray(writes.size)
 
         // Step 2: Read-back verification for ambiguous replies (e.g. A/C returning -1 / TIMEOUT even though applied!)
         val pendingVerifyIndices = writes.indices.filter { idx ->
@@ -1684,10 +1775,16 @@ class BydAutoserviceBridge(
         }
         if (pendingVerifyIndices.isNotEmpty()) {
             delay(READBACK_VERIFY_DELAY_MS)
-            val verifyValues: Map<Int, Int?> = if (pendingVerifyIndices.size == 1) {
+            val verifyRawMap: Map<Int, Pair<String, Int?>> = if (pendingVerifyIndices.size == 1) {
                 val idx = pendingVerifyIndices[0]
                 val w = writes[idx]
-                mapOf(idx to getIntPriority(w.deviceType, w.verifyReadFid!!))
+                val vRes = adb.shellPriority(
+                    "service call autoservice 5 i32 ${w.deviceType} i32 ${w.verifyReadFid}",
+                    prefs.adbHost,
+                    prefs.adbPort
+                )
+                val parsed = if (vRes.isSuccess) parseParcelInt(vRes.output) else null
+                mapOf(idx to (vRes.output.ifBlank { vRes.error } to parsed))
             } else {
                 val vScript = pendingVerifyIndices.joinToString("; ") { idx ->
                     val w = writes[idx]
@@ -1697,22 +1794,121 @@ class BydAutoserviceBridge(
                 if (vRes.isSuccess) {
                     val vSecs = parseBatchSections(vRes.output)
                     if (vSecs.isNotEmpty()) {
-                        pendingVerifyIndices.associateWith { idx -> vSecs["V$idx"]?.let { parseParcelInt(it) } }
+                        pendingVerifyIndices.associateWith { idx ->
+                            val raw = vSecs["V$idx"].orEmpty()
+                            raw to (if (raw.isNotEmpty()) parseParcelInt(raw) else null)
+                        }
                     } else {
                         pendingVerifyIndices.associateWith { idx ->
                             val w = writes[idx]
-                            getIntPriority(w.deviceType, w.verifyReadFid!!)
+                            val singleRes = adb.shellPriority(
+                                "service call autoservice 5 i32 ${w.deviceType} i32 ${w.verifyReadFid}",
+                                prefs.adbHost,
+                                prefs.adbPort
+                            )
+                            val parsed = if (singleRes.isSuccess) parseParcelInt(singleRes.output) else null
+                            singleRes.output.ifBlank { singleRes.error } to parsed
                         }
                     }
                 } else {
-                    emptyMap()
+                    pendingVerifyIndices.associateWith { (vRes.error.ifBlank { vRes.output }) to null }
                 }
             }
             for (idx in pendingVerifyIndices) {
-                val actual = verifyValues[idx]
+                val (rawRb, actual) = verifyRawMap[idx] ?: ("" to null)
+                readbackRaws[idx] = rawRb
+                readbackValues[idx] = actual
+                readbackDelays[idx] = READBACK_VERIFY_DELAY_MS
                 if (actual != null && actual in writes[idx].verifyExpectedValues) {
                     outcomes[idx] = true
                     confirmedByReadback[idx] = true
+                }
+            }
+        }
+
+        val totalDurationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(0L)
+
+        // Step 2b: Emit raw write telemetry to in-memory ring buffer & optional Apps Script Sheet
+        if (writeLogger != null) {
+            val entries = writes.indices.map { idx ->
+                val w = writes[idx]
+                BydWriteLogEntry(
+                    timestampMs = startedMs,
+                    firmware = fw,
+                    actionLabel = actionLabel,
+                    mode = mode,
+                    batchSize = writes.size,
+                    batchIndex = idx,
+                    deviceType = w.deviceType,
+                    featureId = w.featureId,
+                    fieldName = w.fieldName,
+                    value = w.value,
+                    optional = w.optional,
+                    exitCode = rawExitCode,
+                    rawStdout = perStepRawOut[idx].ifBlank { rawStdoutFull },
+                    rawStderr = rawStderrFull,
+                    parsedAccepted = rawReplies[idx].first,
+                    parsedRc = rcs[idx],
+                    finalAccepted = outcomes[idx],
+                    confirmedByReadback = confirmedByReadback[idx],
+                    readbackFid = w.verifyReadFid,
+                    readbackExpected = w.verifyExpectedValues.joinToString(","),
+                    readbackRaw = readbackRaws[idx],
+                    readbackValue = readbackValues[idx],
+                    readbackDelayMs = readbackDelays[idx],
+                    durationMs = totalDurationMs,
+                    notes = perStepNotes[idx]
+                )
+            }
+            writeLogger.recordAll(entries)
+
+            // When remote logging is active, schedule a non-blocking +600ms read-back probe
+            // for any rejected write that has a read-back FID (including hard rejections & slow ECUs)
+            if (writeLogger.isRemoteEnabled()) {
+                val probeTargets = writes.indices.filter { idx -> !outcomes[idx] && writes[idx].verifyReadFid != null }
+                if (probeTargets.isNotEmpty()) {
+                    probeScope.launch {
+                        delay(600L)
+                        for (idx in probeTargets) {
+                            val w = writes[idx]
+                            val pRes = adb.shellBackground(
+                                "service call autoservice 5 i32 ${w.deviceType} i32 ${w.verifyReadFid}",
+                                prefs.adbHost,
+                                prefs.adbPort
+                            )
+                            val pVal = if (pRes.isSuccess) parseParcelInt(pRes.output) else null
+                            val lateMatch = pVal != null && pVal in w.verifyExpectedValues
+                            writeLogger.record(
+                                BydWriteLogEntry(
+                                    timestampMs = System.currentTimeMillis(),
+                                    firmware = cachedProtocol.orEmpty(),
+                                    actionLabel = actionLabel,
+                                    mode = "probe_600ms",
+                                    batchSize = writes.size,
+                                    batchIndex = idx,
+                                    deviceType = w.deviceType,
+                                    featureId = w.featureId,
+                                    fieldName = w.fieldName,
+                                    value = w.value,
+                                    optional = w.optional,
+                                    exitCode = pRes.exitCode,
+                                    rawStdout = perStepRawOut[idx],
+                                    rawStderr = pRes.error,
+                                    parsedAccepted = rawReplies[idx].first,
+                                    parsedRc = rcs[idx],
+                                    finalAccepted = lateMatch,
+                                    confirmedByReadback = lateMatch,
+                                    readbackFid = w.verifyReadFid,
+                                    readbackExpected = w.verifyExpectedValues.joinToString(","),
+                                    readbackRaw = pRes.output,
+                                    readbackValue = pVal,
+                                    readbackDelayMs = READBACK_VERIFY_DELAY_MS + 600L,
+                                    durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(0L),
+                                    notes = if (lateMatch) "applied_late_after_write" else "still_mismatched_600ms"
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }

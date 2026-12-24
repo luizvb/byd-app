@@ -60,6 +60,8 @@ class LauncherWidgetAdapter(
         fun getTripTotals(): TripTotals?
         fun getSplitPresets(): List<SplitPreset>
         fun getClipsCount(): Int
+        fun getClipsStorageMb(): Double = 0.0
+        fun onOpenClips() {}
     }
 
     private val ptBr = Locale("pt", "BR")
@@ -231,7 +233,8 @@ class LauncherWidgetAdapter(
 
     private fun bindDriveModes(p: HmiPalette, container: LinearLayout, badgeView: TextView): Pair<String, Int> {
         fun brakeLabel(): String = if (prefs.brakeFeel.equals("Sport", ignoreCase = true)) "Sport" else "Normal"
-        val status = infoText("Dir: ${prefs.steeringFeel} · Freio: ${brakeLabel()}", p.onSurfaceVariant)
+        fun steerLabel(): String = if (prefs.steeringFeel.equals("Sport", ignoreCase = true)) "Sport" else "Conforto"
+        val status = infoText("Dir: ${steerLabel()} · Freio: ${brakeLabel()}", p.onSurfaceVariant)
         val kpi = kpiRow(p, prefs.driveMode, driveModeColor(p, prefs.driveMode), "modo ativo")
         val kpiVal = kpi.getChildAt(0) as? TextView
         container.addView(kpi)
@@ -247,11 +250,13 @@ class LauncherWidgetAdapter(
                 stylePillBtn(p, btn, m.equals(activeMode, ignoreCase = true))
             }
         }
-        listOf(
+        val modeOptions = listOf(
             "Eco" to VehicleAction.DRIVE_MODE_ECO,
             "Normal" to VehicleAction.DRIVE_MODE_NORMAL,
-            "Sport" to VehicleAction.DRIVE_MODE_SPORT
-        ).forEachIndexed { idx, (mode, action) ->
+            "Sport" to VehicleAction.DRIVE_MODE_SPORT,
+            "Neve" to VehicleAction.DRIVE_MODE_SNOW
+        )
+        modeOptions.forEachIndexed { idx, (mode, action) ->
             val btn = pillButton(p, mode, primary = mode.equals(prefs.driveMode, ignoreCase = true)) {
                 prefs.driveMode = mode
                 prefs.ecoModeEnabled = (mode == "Eco")
@@ -259,13 +264,13 @@ class LauncherWidgetAdapter(
                 kpiVal?.text = mode
                 kpiVal?.setTextColor(c)
                 applyBadge(badgeView, mode.uppercase(ptBr), c)
-                status.text = "Dir: ${prefs.steeringFeel} · Freio: ${brakeLabel()}"
+                status.text = "Dir: ${steerLabel()} · Freio: ${brakeLabel()}"
                 updateModeStyles(mode)
                 callbacks.onVehicleAction(action)
             }
             modeButtons.add(mode to btn)
             val lp = LinearLayout.LayoutParams(0, dp(36), 1f).apply {
-                if (idx < 2) marginEnd = dp(6)
+                if (idx < modeOptions.lastIndex) marginEnd = dp(4)
             }
             row.addView(btn, lp)
         }
@@ -284,7 +289,7 @@ class LauncherWidgetAdapter(
         listOf("Normal" to VehicleAction.BRAKE_COMFORT, "Sport" to VehicleAction.BRAKE_SPORT).forEachIndexed { idx, (feel, action) ->
             val btn = pillButton(p, "Freio $feel", primary = feel.equals(brakeLabel(), ignoreCase = true)) {
                 prefs.brakeFeel = feel
-                status.text = "Dir: ${prefs.steeringFeel} · Freio: $feel"
+                status.text = "Dir: ${steerLabel()} · Freio: $feel"
                 updateBrakeStyles(feel)
                 callbacks.onVehicleAction(action)
             }
@@ -390,8 +395,13 @@ class LauncherWidgetAdapter(
                 if (active) p.mint else p.secondary
             )
         }
+        val tpmsLine = if (prefs.showTpmsBar) {
+            "TPMS: ${s.tpmsBar.joinToString(" / ") { "%.2f".format(ptBr, it) }} bar"
+        } else {
+            "TPMS: ${s.tpmsPsi.joinToString("/")} PSI"
+        }
         container.addView(kpiRow(p, "${s.socPercent}%", p.cyan, "SoC · Ext ${s.outsideTempC}°C"))
-        container.addView(infoMono("TPMS: ${s.tpmsPsi.joinToString("/")} PSI", p.onSurfaceVariant))
+        container.addView(infoMono(tpmsLine, p.onSurfaceVariant))
         container.addView(switchRow(p, "Ponto Cego (BSD)", prefs.blindSpotEnabled) {
             prefs.blindSpotEnabled = it
             refreshBadge()
@@ -493,7 +503,7 @@ class LauncherWidgetAdapter(
                 unit = "· ${s.climateShortLabel()} · $cycleShort"
             )
         )
-        container.addView(infoText("Bancos: ${s.seatShortLabel()}", p.onSurfaceVariant))
+        container.addView(infoText("Bancos: ${if (s.hasAnySeatActive()) s.seatShortLabel() else "Desligados"}", p.onSurfaceVariant))
         container.addView(switchRow(p, "Hot Day Start (≥ ${prefs.hotDayTempThresholdC}°C: A/C Max + fresta)", prefs.hotDayStartEnabled) {
             prefs.hotDayStartEnabled = it
         })
@@ -550,9 +560,16 @@ class LauncherWidgetAdapter(
 
     private fun bindSentryDashcam(p: HmiPalette, container: LinearLayout, badgeView: TextView): Pair<String, Int> {
         val clips = callbacks.getClipsCount()
-        container.addView(kpiRow(p, "$clips clipes", p.onSurface, "gravados localmente"))
+        val storageMb = callbacks.getClipsStorageMb()
+        val overQuota = storageMb > prefs.dashcamMaxStorageMb.toDouble()
+        val storageTxt = "${"%.1f".format(ptBr, storageMb)} MB"
+        container.addView(kpiRow(p, "$clips clipes", if (overQuota) p.warning else p.onSurface, "· $storageTxt"))
         container.addView(
-            infoText("Corte automático de segurança em SoC ≤ ${prefs.sentryMinBatteryPercent}%", p.onSurfaceVariant)
+            infoText(
+                if (overQuota) "Acima da quota (${prefs.dashcamMaxStorageMb} MB) · Corte SoC ≤ ${prefs.sentryMinBatteryPercent}%"
+                else "Corte automático de segurança em SoC ≤ ${prefs.sentryMinBatteryPercent}%",
+                if (overQuota) p.warning else p.onSurfaceVariant
+            )
         )
         container.addView(switchRow(p, "Modo Sentinela", prefs.sentryEnabled) {
             prefs.sentryEnabled = it
@@ -562,6 +579,9 @@ class LauncherWidgetAdapter(
                 if (it) p.mint else p.secondary
             )
             callbacks.onToggleSentry(it)
+        })
+        container.addView(compactOutlinedButton(p, "Abrir clipes") {
+            callbacks.onOpenClips()
         })
         return if (prefs.sentryEnabled) "ATIVO" to p.mint else "STANDBY" to p.secondary
     }
