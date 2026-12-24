@@ -83,17 +83,14 @@ data class VehicleStatus(
     val acOn: Boolean = false,
     val acAutoMode: Boolean = true,
     val acMaxCool: Boolean = false,
-    val acEcoMode: Boolean = false,
     val acDualZone: Boolean = false,
     val acTargetTempC: Int = 22,
     val acPassengerTempC: Int = 22,
     val acFanLevel: Int = 2,
-    val acWindMode: String = "FACE",
     val acCycleMode: String = "INTERNAL",
     val acFrontDefrost: Boolean = false,
     val acRearDefrost: Boolean = false,
     val acAirPurifier: Boolean = false,
-    val acAnion: Boolean = false,
     val seatVentLevel: Int = 0,
     val seatHeatLevel: Int = 0,
     val seatPassVentLevel: Int = 0,
@@ -184,17 +181,14 @@ data class VehicleStatus(
         put("acOn", acOn)
         put("acAutoMode", acAutoMode)
         put("acMaxCool", acMaxCool)
-        put("acEcoMode", acEcoMode)
         put("acDualZone", acDualZone)
         put("acTargetTempC", acTargetTempC)
         put("acPassengerTempC", acPassengerTempC)
         put("acFanLevel", acFanLevel)
-        put("acWindMode", acWindMode)
         put("acCycleMode", acCycleMode)
         put("acFrontDefrost", acFrontDefrost)
         put("acRearDefrost", acRearDefrost)
         put("acAirPurifier", acAirPurifier)
-        put("acAnion", acAnion)
         put("seatVentLevel", seatVentLevel)
         put("seatHeatLevel", seatHeatLevel)
         put("seatPassVentLevel", seatPassVentLevel)
@@ -266,17 +260,14 @@ data class VehicleStatus(
                 acOn = obj.optBoolean("acOn", false),
                 acAutoMode = obj.optBoolean("acAutoMode", true),
                 acMaxCool = obj.optBoolean("acMaxCool", false),
-                acEcoMode = obj.optBoolean("acEcoMode", false),
                 acDualZone = obj.optBoolean("acDualZone", false),
                 acTargetTempC = obj.optInt("acTargetTempC", 22),
                 acPassengerTempC = obj.optInt("acPassengerTempC", 22),
                 acFanLevel = obj.optInt("acFanLevel", 2),
-                acWindMode = obj.optString("acWindMode", "FACE"),
                 acCycleMode = obj.optString("acCycleMode", "INTERNAL"),
                 acFrontDefrost = obj.optBoolean("acFrontDefrost", false),
                 acRearDefrost = obj.optBoolean("acRearDefrost", false),
                 acAirPurifier = obj.optBoolean("acAirPurifier", false),
-                acAnion = obj.optBoolean("acAnion", false),
                 seatVentLevel = obj.optInt("seatVentLevel", 0),
                 seatHeatLevel = obj.optInt("seatHeatLevel", 0),
                 seatPassVentLevel = obj.optInt("seatPassVentLevel", 0),
@@ -511,15 +502,13 @@ data class HistoryParameters(
     val batteryNominalKwh: Float = 18.3f,
     val fuelTankCapacityLiters: Float = 60f,
     val gasPriceBrl: Float = 6.10f,
-    val acTariffBrl: Float = 0.85f,
-    val dcTariffBrl: Float = 2.20f
+    val acTariffBrl: Float = 0.85f
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("batteryNominalKwh", batteryNominalKwh.toDouble())
         put("fuelTankCapacityLiters", fuelTankCapacityLiters.toDouble())
         put("gasPriceBrl", gasPriceBrl.toDouble())
         put("acTariffBrl", acTariffBrl.toDouble())
-        put("dcTariffBrl", dcTariffBrl.toDouble())
     }
 
     companion object {
@@ -527,8 +516,7 @@ data class HistoryParameters(
             batteryNominalKwh = obj.optDouble("batteryNominalKwh", 18.3).toFloat(),
             fuelTankCapacityLiters = obj.optDouble("fuelTankCapacityLiters", 60.0).toFloat(),
             gasPriceBrl = obj.optDouble("gasPriceBrl", 6.10).toFloat(),
-            acTariffBrl = obj.optDouble("acTariffBrl", 0.85).toFloat(),
-            dcTariffBrl = obj.optDouble("dcTariffBrl", 2.20).toFloat()
+            acTariffBrl = obj.optDouble("acTariffBrl", 0.85).toFloat()
         )
     }
 }

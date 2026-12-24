@@ -210,21 +210,21 @@
                     android:text="AUTO" />
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnAcEco"
+                    android:id="@+id/btnAcSync"
                     style="@style/Widget.SongPlusMobile.Button.Secondary"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:text="Eco" />
+                    android:text="SYNC" />
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnAcSync"
+                    android:id="@+id/btnAcRecirc"
                     style="@style/Widget.SongPlusMobile.Button.Secondary"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="SYNC" />
+                    android:text="Recirc." />
             </LinearLayout>
 
             <LinearLayout
@@ -232,15 +232,6 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:orientation="horizontal">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnAcRecirc"
-                    style="@style/Widget.SongPlusMobile.Button.Secondary"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:text="Recirc." />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnAcDefrostFront"
@@ -256,32 +247,17 @@
                     style="@style/Widget.SongPlusMobile.Button.Secondary"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:text="Desemb. T" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:orientation="horizontal">
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnAcPurifier"
                     style="@style/Widget.SongPlusMobile.Button.Secondary"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:text="Purificador PM2.5" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnAcAnion"
-                    style="@style/Widget.SongPlusMobile.Button.Secondary"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Ionizador" />
+                    android:text="PM2.5" />
             </LinearLayout>
         </LinearLayout>
 

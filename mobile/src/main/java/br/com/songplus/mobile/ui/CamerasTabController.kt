@@ -129,7 +129,7 @@ class CamerasTabController(
         if (filtered.isEmpty()) {
             container.addView(TextView(ctx).apply {
                 text = "Nenhum clipe encontrado neste filtro."
-                setTextColor(Color.parseColor("#A9ABB2"))
+                setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
                 textSize = 12.5f
                 setPadding(8, 16, 8, 16)
             })
@@ -148,25 +148,25 @@ class CamerasTabController(
                 ).apply { bottomMargin = 12 }
             }
             val badge = if (clip.isSentry) "SENTINELA" else "LOOP"
-            val badgeColor = if (clip.isSentry) "#FFB95F" else "#38BDF8"
+            val badgeColor = if (clip.isSentry) ObsidianTokens.SECONDARY else ObsidianTokens.EV_CYAN
             card.addView(TextView(ctx).apply {
                 text = "$badge · ${dtFmt.format(Date(clip.timestampMs))} · ${clip.formattedSize()}"
-                setTextColor(Color.parseColor(badgeColor))
+                setTextColor(badgeColor)
                 textSize = 11.5f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             })
             card.addView(TextView(ctx).apply {
                 text = clip.name
-                setTextColor(Color.parseColor("#E1E2E9"))
+                setTextColor(ObsidianTokens.ON_SURFACE)
                 textSize = 12f
                 setPadding(0, 4, 0, 10)
             })
             val actions = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
             }
-            fun actionPill(label: String, color: String, onClick: () -> Unit): TextView = TextView(ctx).apply {
+            fun actionPill(label: String, color: Int, onClick: () -> Unit): TextView = TextView(ctx).apply {
                 text = label
-                setTextColor(Color.parseColor(color))
+                setTextColor(color)
                 textSize = 11.5f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setBackgroundResource(R.drawable.bg_pill_unselected)
@@ -177,12 +177,12 @@ class CamerasTabController(
                 ).apply { marginEnd = 10 }
                 setOnClickListener { onClick() }
             }
-            actions.addView(actionPill("Assistir", "#38BDF8") { onWatchClip(clip) })
-            actions.addView(actionPill("Exportar", "#E1E2E9") { onExportClip(clip) })
+            actions.addView(actionPill("Assistir", ObsidianTokens.EV_CYAN) { onWatchClip(clip) })
+            actions.addView(actionPill("Exportar", ObsidianTokens.ON_SURFACE) { onExportClip(clip) })
             if (!clip.isSentry) {
-                actions.addView(actionPill("Proteger", "#FFB95F") { onProtectClip(clip) })
+                actions.addView(actionPill("Proteger", ObsidianTokens.SECONDARY) { onProtectClip(clip) })
             }
-            actions.addView(actionPill("Excluir", "#FB7185") { onDeleteClip(clip) })
+            actions.addView(actionPill("Excluir", ObsidianTokens.ERROR) { onDeleteClip(clip) })
             card.addView(actions)
             container.addView(card)
         }

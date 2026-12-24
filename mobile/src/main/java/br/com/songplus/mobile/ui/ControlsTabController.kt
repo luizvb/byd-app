@@ -14,42 +14,40 @@ class ControlsTabController(
     private var drvHeat = 0
     private var passVent = 0
     private var passHeat = 0
-    private var acEco = false
     private var frontDef = false
     private var rearDef = false
     private var purifier = false
-    private var anion = false
     private var recircInternal = true
 
     init {
         binding.btnDrvTempMinus.setOnClickListener {
-            drvTemp = (drvTemp - 1).coerceIn(17, 30)
-            binding.tvDrvTempVal.text = "${drvTemp}°C"
+            drvTemp = (drvTemp - 1).coerceIn(MIN_TEMP_C, MAX_TEMP_C)
+            binding.tvDrvTempVal.text = formatTemp(drvTemp)
             onCommand("AC_TEMP_DRIVER_$drvTemp")
         }
         binding.btnDrvTempPlus.setOnClickListener {
-            drvTemp = (drvTemp + 1).coerceIn(17, 30)
-            binding.tvDrvTempVal.text = "${drvTemp}°C"
+            drvTemp = (drvTemp + 1).coerceIn(MIN_TEMP_C, MAX_TEMP_C)
+            binding.tvDrvTempVal.text = formatTemp(drvTemp)
             onCommand("AC_TEMP_DRIVER_$drvTemp")
         }
         binding.btnPassTempMinus.setOnClickListener {
-            passTemp = (passTemp - 1).coerceIn(17, 30)
-            binding.tvPassTempVal.text = "${passTemp}°C"
+            passTemp = (passTemp - 1).coerceIn(MIN_TEMP_C, MAX_TEMP_C)
+            binding.tvPassTempVal.text = formatTemp(passTemp)
             onCommand("AC_TEMP_PASSENGER_$passTemp")
         }
         binding.btnPassTempPlus.setOnClickListener {
-            passTemp = (passTemp + 1).coerceIn(17, 30)
-            binding.tvPassTempVal.text = "${passTemp}°C"
+            passTemp = (passTemp + 1).coerceIn(MIN_TEMP_C, MAX_TEMP_C)
+            binding.tvPassTempVal.text = formatTemp(passTemp)
             onCommand("AC_TEMP_PASSENGER_$passTemp")
         }
         binding.btnFanMinus.setOnClickListener {
-            fanLevel = (fanLevel - 1).coerceIn(1, 7)
-            binding.tvFanVal.text = "$fanLevel"
+            fanLevel = (fanLevel - 1).coerceIn(0, MAX_FAN_LEVEL)
+            binding.tvFanVal.text = formatFan(fanLevel)
             onCommand("AC_FAN_$fanLevel")
         }
         binding.btnFanPlus.setOnClickListener {
-            fanLevel = (fanLevel + 1).coerceIn(1, 7)
-            binding.tvFanVal.text = "$fanLevel"
+            fanLevel = (fanLevel + 1).coerceIn(0, MAX_FAN_LEVEL)
+            binding.tvFanVal.text = formatFan(fanLevel)
             onCommand("AC_FAN_$fanLevel")
         }
 
@@ -57,13 +55,11 @@ class ControlsTabController(
         binding.btnAcOff.setOnClickListener { onCommand("AC_OFF") }
         binding.btnAcMaxCool.setOnClickListener { onCommand("AC_MAX_COOL") }
         binding.btnAcAuto.setOnClickListener { onCommand("AC_AUTO_ON") }
-        binding.btnAcEco.setOnClickListener { onCommand(if (acEco) "AC_ECO_OFF" else "AC_ECO_ON") }
         binding.btnAcSync.setOnClickListener { onCommand("AC_SYNC_ON") }
         binding.btnAcRecirc.setOnClickListener { onCommand(if (recircInternal) "AC_CYCLE_EXTERNAL" else "AC_CYCLE_INTERNAL") }
         binding.btnAcDefrostFront.setOnClickListener { onCommand(if (frontDef) "AC_DEFROST_OFF" else "AC_DEFROST_ON") }
         binding.btnAcDefrostRear.setOnClickListener { onCommand(if (rearDef) "AC_DEFROST_REAR_OFF" else "AC_DEFROST_REAR_ON") }
         binding.btnAcPurifier.setOnClickListener { onCommand(if (purifier) "AC_PURIFIER_OFF" else "AC_PURIFIER_ON") }
-        binding.btnAcAnion.setOnClickListener { onCommand(if (anion) "AC_ANION_OFF" else "AC_ANION_ON") }
 
         binding.btnSeatDrvVent.setOnClickListener { onCommand("SEAT_VENT_DRIVER_${(drvVent + 1) % 3}") }
         binding.btnSeatDrvHeat.setOnClickListener { onCommand("SEAT_HEAT_DRIVER_${(drvHeat + 1) % 3}") }
@@ -111,30 +107,33 @@ class ControlsTabController(
 
     fun render(bundle: CarSyncBundle) {
         val s = bundle.status
-        drvTemp = s.acTargetTempC.coerceIn(17, 30)
-        passTemp = s.acPassengerTempC.coerceIn(17, 30)
-        fanLevel = s.acFanLevel.coerceIn(1, 7)
+        drvTemp = s.acTargetTempC.coerceIn(MIN_TEMP_C, MAX_TEMP_C)
+        passTemp = s.acPassengerTempC.coerceIn(MIN_TEMP_C, MAX_TEMP_C)
+        fanLevel = s.acFanLevel.coerceIn(0, MAX_FAN_LEVEL)
         drvVent = s.seatVentLevel
         drvHeat = s.seatHeatLevel
         passVent = s.seatPassVentLevel
         passHeat = s.seatPassHeatLevel
-        acEco = s.acEcoMode
         frontDef = s.acFrontDefrost
         rearDef = s.acRearDefrost
         purifier = s.acAirPurifier
-        anion = s.acAnion
         recircInternal = s.acCycleMode.equals("INTERNAL", ignoreCase = true)
 
         binding.tvCtrlClimateSummary.text = "Clima · ${s.climateSummary()}"
-        binding.tvDrvTempVal.text = "${drvTemp}°C"
-        binding.tvPassTempVal.text = "${passTemp}°C"
-        binding.tvFanVal.text = "$fanLevel"
-        binding.btnAcEco.text = if (acEco) "Eco ✓" else "Eco"
+        binding.tvDrvTempVal.text = formatTemp(drvTemp)
+        binding.tvPassTempVal.text = formatTemp(passTemp)
+        binding.tvFanVal.text = formatFan(fanLevel)
+
+        MobileUiUtils.styleControlButton(binding.btnAcOn, s.acOn, cyan = true)
+        MobileUiUtils.styleControlButton(binding.btnAcOff, !s.acOn)
+        MobileUiUtils.styleControlButton(binding.btnAcMaxCool, s.acMaxCool, cyan = true)
+        MobileUiUtils.styleControlButton(binding.btnAcAuto, s.acAutoMode && s.acOn)
+        MobileUiUtils.styleControlButton(binding.btnAcSync, !s.acDualZone)
         binding.btnAcRecirc.text = if (recircInternal) "Interno" else "Externo"
-        binding.btnAcDefrostFront.text = if (frontDef) "Desemb. D ✓" else "Desemb. D"
-        binding.btnAcDefrostRear.text = if (rearDef) "Desemb. T ✓" else "Desemb. T"
-        binding.btnAcPurifier.text = if (purifier) "PM2.5 ✓" else "PM2.5"
-        binding.btnAcAnion.text = if (anion) "Ioniz. ✓" else "Ioniz."
+        MobileUiUtils.styleControlButton(binding.btnAcRecirc, recircInternal)
+        MobileUiUtils.styleControlButton(binding.btnAcDefrostFront, frontDef, cyan = true)
+        MobileUiUtils.styleControlButton(binding.btnAcDefrostRear, rearDef, cyan = true)
+        MobileUiUtils.styleControlButton(binding.btnAcPurifier, purifier)
 
         binding.tvCtrlSeatsSummary.text =
             "Bancos · Mot V$drvVent/A$drvHeat · Pas V$passVent/A$passHeat"
@@ -142,29 +141,54 @@ class ControlsTabController(
         binding.btnSeatDrvHeat.text = "Mot A$drvHeat"
         binding.btnSeatPassVent.text = "Pas V$passVent"
         binding.btnSeatPassHeat.text = "Pas A$passHeat"
+        MobileUiUtils.styleControlButton(binding.btnSeatDrvVent, drvVent > 0, cyan = true)
+        MobileUiUtils.styleControlButton(binding.btnSeatDrvHeat, drvHeat > 0)
+        MobileUiUtils.styleControlButton(binding.btnSeatPassVent, passVent > 0, cyan = true)
+        MobileUiUtils.styleControlButton(binding.btnSeatPassHeat, passHeat > 0)
 
-        binding.btnModeEco.text = if (s.driveMode.equals("Eco", true)) "Eco ✓" else "Eco"
-        binding.btnModeNormal.text = if (s.driveMode.equals("Normal", true)) "Normal ✓" else "Normal"
-        binding.btnModeSport.text = if (s.driveMode.equals("Sport", true)) "Sport ✓" else "Sport"
-        binding.btnModeSnow.text = if (s.driveMode.equals("Neve", true)) "Neve ✓" else "Neve"
-        binding.btnEvMode.text = if (s.evHevMode.equals("EV", true)) "EV ✓" else "EV"
-        binding.btnHevMode.text = if (s.evHevMode.equals("HEV", true)) "HEV ✓" else "HEV"
-        binding.btnSocOff.text = if (s.socTargetPercent == 0) "Auto ✓" else "Auto"
-        binding.btnSoc30.text = if (s.socTargetPercent == 30) "30% ✓" else "30%"
-        binding.btnSoc50.text = if (s.socTargetPercent == 50) "50% ✓" else "50%"
-        binding.btnSoc70.text = if (s.socTargetPercent == 70) "70% ✓" else "70%"
-        binding.btnRegenHigh.text = if (s.highRegen) "Regen+ ✓" else "Regen+"
-        binding.btnRegenStd.text = if (!s.highRegen) "Regen- ✓" else "Regen-"
-        binding.btnBrakeNormal.text = if (!s.brakeFeel.equals("Sport", true)) "Freio N ✓" else "Freio N"
-        binding.btnBrakeSport.text = if (s.brakeFeel.equals("Sport", true)) "Freio S ✓" else "Freio S"
-        binding.btnSteerComfort.text = if (!s.steeringFeel.equals("Sport", true)) "Dir. C ✓" else "Dir. C"
-        binding.btnSteerSport.text = if (s.steeringFeel.equals("Sport", true)) "Dir. S ✓" else "Dir. S"
-        binding.btnLaneOff.text = if (s.laneAssistMode.equals("Off", true)) "Off ✓" else "Off"
-        binding.btnLaneWarn.text = if (s.laneAssistMode.equals("Avisos", true)) "Avisos ✓" else "Avisos"
-        binding.btnLaneKeep.text = if (s.laneAssistMode.equals("Manutencao", true)) "Manut. ✓" else "Manut."
+        MobileUiUtils.styleControlButton(binding.btnModeEco, s.driveMode.equals("Eco", true), cyan = true)
+        MobileUiUtils.styleControlButton(binding.btnModeNormal, s.driveMode.equals("Normal", true), cyan = true)
+        MobileUiUtils.styleControlButton(binding.btnModeSport, s.driveMode.equals("Sport", true), cyan = true)
+        MobileUiUtils.styleControlButton(binding.btnModeSnow, s.driveMode.equals("Neve", true), cyan = true)
+        MobileUiUtils.styleControlButton(binding.btnEvMode, s.evHevMode.equals("EV", true))
+        MobileUiUtils.styleControlButton(binding.btnHevMode, s.evHevMode.equals("HEV", true))
+        MobileUiUtils.styleControlButton(binding.btnSocOff, s.socTargetPercent == 0, cyan = true)
+        MobileUiUtils.styleControlButton(binding.btnSoc30, s.socTargetPercent == 30, cyan = true)
+        MobileUiUtils.styleControlButton(binding.btnSoc50, s.socTargetPercent == 50, cyan = true)
+        MobileUiUtils.styleControlButton(binding.btnSoc70, s.socTargetPercent == 70, cyan = true)
+        MobileUiUtils.styleControlButton(binding.btnRegenHigh, s.highRegen)
+        MobileUiUtils.styleControlButton(binding.btnRegenStd, !s.highRegen)
+        MobileUiUtils.styleControlButton(binding.btnBrakeNormal, !s.brakeFeel.equals("Sport", true))
+        MobileUiUtils.styleControlButton(binding.btnBrakeSport, s.brakeFeel.equals("Sport", true))
+        MobileUiUtils.styleControlButton(binding.btnSteerComfort, !s.steeringFeel.equals("Sport", true))
+        MobileUiUtils.styleControlButton(binding.btnSteerSport, s.steeringFeel.equals("Sport", true))
+        MobileUiUtils.styleControlButton(binding.btnLaneOff, s.laneAssistMode.equals("Off", true))
+        MobileUiUtils.styleControlButton(binding.btnLaneWarn, s.laneAssistMode.equals("Avisos", true))
+        MobileUiUtils.styleControlButton(
+            binding.btnLaneKeep,
+            s.laneAssistMode.equals("Manutencao", true) || s.laneAssistMode.equals("Manutenção", true)
+        )
+
+        MobileUiUtils.styleControlButton(binding.btnDoorsLock, s.doorsLocked)
+        MobileUiUtils.styleControlButton(binding.btnDoorsUnlock, !s.doorsLocked)
+        MobileUiUtils.styleControlButton(binding.btnTrunkToggle, s.trunkOpen)
     }
 
     fun showFeedback(message: String) {
         binding.tvControlFeedback.text = message
+    }
+
+    private fun formatTemp(tempC: Int): String = when {
+        tempC <= MIN_TEMP_C -> "LO"
+        tempC >= MAX_TEMP_C -> "HI"
+        else -> "${tempC}°C"
+    }
+
+    private fun formatFan(level: Int): String = if (level <= 0) "Off" else "$level"
+
+    companion object {
+        const val MIN_TEMP_C = 17
+        const val MAX_TEMP_C = 33
+        const val MAX_FAN_LEVEL = 7
     }
 }

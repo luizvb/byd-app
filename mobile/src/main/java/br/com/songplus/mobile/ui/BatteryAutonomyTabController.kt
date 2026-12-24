@@ -140,7 +140,7 @@ class BatteryAutonomyTabController(
             val ptBr = Locale("pt", "BR")
             val dt = SimpleDateFormat("dd/MM HH:mm", ptBr).format(Date(last.timestampMs))
             binding.tvChartSelection.text =
-                "${filtered.size} amostra(s) · Última $dt · SoC ${last.socPercent}% · Total ${last.totalRangeKm} km"
+                "${filtered.size} amostra(s) · Última $dt · SoC\u00A0${last.socPercent}% · Total\u00A0${last.totalRangeKm}\u00A0km"
         }
     }
 
@@ -154,7 +154,7 @@ class BatteryAutonomyTabController(
         fun addEmpty(msg: String) {
             container.addView(TextView(ctx).apply {
                 text = msg
-                setTextColor(Color.parseColor("#A9ABB2"))
+                setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
                 textSize = 12.5f
                 setPadding(8, 20, 8, 20)
             })
@@ -173,13 +173,13 @@ class BatteryAutonomyTabController(
             }
             card.addView(TextView(ctx).apply {
                 text = if (badge != null) "$title  ·  $badge" else title
-                setTextColor(Color.parseColor("#E1E2E9"))
+                setTextColor(ObsidianTokens.ON_SURFACE)
                 textSize = 13f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             })
             card.addView(TextView(ctx).apply {
                 text = subtitle
-                setTextColor(Color.parseColor("#A9ABB2"))
+                setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
                 textSize = 11.5f
                 setPadding(0, 4, 0, 0)
             })

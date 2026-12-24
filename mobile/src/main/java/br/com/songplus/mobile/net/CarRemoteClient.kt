@@ -408,8 +408,6 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
             upper == "AC_OFF" -> { updatedStatus = s.copy(acOn = false, acMaxCool = false); msg = "A/C desligado (Demo)" }
             upper == "AC_AUTO_ON" -> { updatedStatus = s.copy(acOn = true, acAutoMode = true); msg = "A/C modo AUTO ativo (Demo)" }
             upper == "AC_MAX_COOL" -> { updatedStatus = s.copy(acOn = true, acMaxCool = true, acTargetTempC = 17, acFanLevel = 7); msg = "A/C MAX COOL 17°C (Demo)" }
-            upper == "AC_ECO_ON" -> { updatedStatus = s.copy(acOn = true, acEcoMode = true); msg = "A/C modo Eco (Demo)" }
-            upper == "AC_ECO_OFF" -> { updatedStatus = s.copy(acEcoMode = false); msg = "A/C Eco desligado (Demo)" }
             upper == "AC_CYCLE_INTERNAL" -> { updatedStatus = s.copy(acCycleMode = "INTERNAL"); msg = "Recirculação interna (Demo)" }
             upper == "AC_CYCLE_EXTERNAL" -> { updatedStatus = s.copy(acCycleMode = "EXTERNAL"); msg = "Ar externo (Demo)" }
             upper == "AC_DEFROST_ON" -> { updatedStatus = s.copy(acFrontDefrost = true); msg = "Desembaçador dianteiro ON (Demo)" }
@@ -418,23 +416,21 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
             upper == "AC_DEFROST_REAR_OFF" -> { updatedStatus = s.copy(acRearDefrost = false); msg = "Desembaçador traseiro OFF (Demo)" }
             upper == "AC_PURIFIER_ON" -> { updatedStatus = s.copy(acAirPurifier = true); msg = "Purificador PM2.5 ON (Demo)" }
             upper == "AC_PURIFIER_OFF" -> { updatedStatus = s.copy(acAirPurifier = false); msg = "Purificador PM2.5 OFF (Demo)" }
-            upper == "AC_ANION_ON" -> { updatedStatus = s.copy(acAnion = true); msg = "Ionizador ON (Demo)" }
-            upper == "AC_ANION_OFF" -> { updatedStatus = s.copy(acAnion = false); msg = "Ionizador OFF (Demo)" }
             upper == "AC_SYNC_ON" -> { updatedStatus = s.copy(acDualZone = false, acPassengerTempC = s.acTargetTempC); msg = "Zonas sincronizadas (Demo)" }
             upper.startsWith("AC_TEMP_DRIVER_") -> {
-                val t = upper.removePrefix("AC_TEMP_DRIVER_").toIntOrNull()?.coerceIn(17, 30) ?: s.acTargetTempC
+                val t = upper.removePrefix("AC_TEMP_DRIVER_").toIntOrNull()?.coerceIn(17, 33) ?: s.acTargetTempC
                 updatedStatus = s.copy(acOn = true, acMaxCool = false, acTargetTempC = t, acPassengerTempC = if (!s.acDualZone) t else s.acPassengerTempC)
-                msg = "Temp. Motorista ${t}°C (Demo)"
+                msg = "Temp. Motorista ${if (t <= 17) "LO" else if (t >= 33) "HI" else "${t}°C"} (Demo)"
             }
             upper.startsWith("AC_TEMP_PASSENGER_") -> {
-                val t = upper.removePrefix("AC_TEMP_PASSENGER_").toIntOrNull()?.coerceIn(17, 30) ?: s.acPassengerTempC
+                val t = upper.removePrefix("AC_TEMP_PASSENGER_").toIntOrNull()?.coerceIn(17, 33) ?: s.acPassengerTempC
                 updatedStatus = s.copy(acOn = true, acDualZone = true, acPassengerTempC = t)
-                msg = "Temp. Passageiro ${t}°C (Demo)"
+                msg = "Temp. Passageiro ${if (t <= 17) "LO" else if (t >= 33) "HI" else "${t}°C"} (Demo)"
             }
             upper.startsWith("AC_FAN_") -> {
-                val f = upper.removePrefix("AC_FAN_").toIntOrNull()?.coerceIn(1, 7) ?: s.acFanLevel
-                updatedStatus = s.copy(acOn = true, acAutoMode = false, acFanLevel = f)
-                msg = "Ventilador nível $f (Demo)"
+                val f = upper.removePrefix("AC_FAN_").toIntOrNull()?.coerceIn(0, 7) ?: s.acFanLevel
+                updatedStatus = s.copy(acOn = f > 0, acAutoMode = if (f > 0) false else s.acAutoMode, acFanLevel = f)
+                msg = if (f == 0) "Ventilador desligado (Demo)" else "Ventilador nível $f (Demo)"
             }
             upper.startsWith("SEAT_VENT_DRIVER_") -> {
                 val lvl = upper.removePrefix("SEAT_VENT_DRIVER_").toIntOrNull()?.coerceIn(0, 2) ?: 0
