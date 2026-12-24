@@ -51,6 +51,7 @@ class SplitResizeOverlay(private val context: Context) {
         fun onSwapSides()
         fun onReplaceApp(slot: Int, packageName: String)
         fun onFullscreen(packageName: String)
+        fun onExitSplit()
         fun onDismissHandle()
     }
 
@@ -324,13 +325,16 @@ class SplitResizeOverlay(private val context: Context) {
     }
 
     private fun makeChip(text: String, active: Boolean = false, accent: Boolean = false, onClick: () -> Unit): TextView {
+        val isDanger = accent && text.startsWith("✕")
         val bg = when {
             active -> "#4EDEA3"
+            isDanger -> "#3B1822"
             accent -> "#162922"
             else -> "#272A30"
         }
         val fg = when {
             active -> "#003824"
+            isDanger -> "#FCA5A5"
             accent -> "#38BDF8"
             else -> "#E1E2E9"
         }
@@ -344,7 +348,8 @@ class SplitResizeOverlay(private val context: Context) {
             background = GradientDrawable().apply {
                 setColor(Color.parseColor(bg))
                 cornerRadius = dp(10).toFloat()
-                if (accent) setStroke(dp(1), Color.parseColor("#6638BDF8"))
+                if (isDanger) setStroke(dp(1), Color.parseColor("#80FCA5A5"))
+                else if (accent) setStroke(dp(1), Color.parseColor("#6638BDF8"))
             }
             setOnClickListener { onClick() }
         }
@@ -379,7 +384,17 @@ class SplitResizeOverlay(private val context: Context) {
                 setTypeface(typeface, Typeface.BOLD)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
-            addView(makeChip("Fechar") { hideToolbar() })
+            addView(
+                makeChip("✕ Sair do split", accent = true) {
+                    hideAll()
+                    callbacks?.onExitSplit()
+                },
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+            )
+            addView(makeChip("Ocultar") { hideToolbar() })
         }
         card.addView(header)
 

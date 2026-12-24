@@ -1048,6 +1048,7 @@ class LauncherActivity : AppCompatActivity() {
             onWidgets = { setActiveSection(HomeSection.WIDGETS) },
             onClimate = { openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC) },
             onMap = { HmiNavigator.navigate(this, HmiNavDestination.MAP) },
+            onSentry = { HmiNavigator.navigate(this, HmiNavDestination.SENTRY) },
             onSettings = { HmiNavigator.navigate(this, HmiNavDestination.SETTINGS) },
             onCockpitLongPress = { showThemeSelectorDialog() },
             onCockpitLongPressAnchor = { anchor -> showThemeSelectorDialog(anchor) }
@@ -1589,7 +1590,15 @@ class LauncherActivity : AppCompatActivity() {
         SplitDialogs.showSplitComposerDialog(
             context = this,
             prefs = prefs,
-            splitPresetRepo = splitPresetRepo
+            splitPresetRepo = splitPresetRepo,
+            isSplitActive = companionService?.splitManager?.hasActiveOrSuspendedSplit == true,
+            onExitSplit = {
+                val svc = companionService ?: return@showSplitComposerDialog
+                lifecycleScope.launch {
+                    val res = svc.splitManager.exitSplit()
+                    toast(res.message)
+                }
+            }
         ) { pkg1, pkg2, ratio, orientation ->
             prefs.app1Package = pkg1
             prefs.app2Package = pkg2
@@ -1614,6 +1623,7 @@ class LauncherActivity : AppCompatActivity() {
     private fun showSplitPresetsDialog() {
         val p = ObsidianTokens.palette(this)
         val presets = splitPresetRepo.loadAll()
+        val hasSplit = companionService?.splitManager?.hasActiveOrSuspendedSplit == true
         val options = mutableListOf<ObsidianDialogs.Option>()
         presets.forEach {
             val desc = when {
@@ -1631,6 +1641,14 @@ class LauncherActivity : AppCompatActivity() {
                 )
             )
         }
+        options.add(
+            ObsidianDialogs.Option(
+                title = "Fechar Split atual (Tela cheia)",
+                subtitle = "Encerra o Split Nativo/Overlay/Freeform imediatamente",
+                badge = if (hasSplit) "ATIVO" else "SAIR",
+                badgeColor = p.error
+            )
+        )
         options.add(
             ObsidianDialogs.Option(
                 title = "Modo do Split",
@@ -1674,9 +1692,16 @@ class LauncherActivity : AppCompatActivity() {
         ) { which ->
             when {
                 which < presets.size -> launchSplitPreset(presets[which])
-                which == presets.size -> showSplitModeChooserDialog()
-                which == presets.size + 1 -> openSplitComposer()
-                which == presets.size + 2 -> {
+                which == presets.size -> {
+                    val svc = companionService ?: return@showOptionList
+                    lifecycleScope.launch {
+                        val res = svc.splitManager.exitSplit()
+                        toast(res.message)
+                    }
+                }
+                which == presets.size + 1 -> showSplitModeChooserDialog()
+                which == presets.size + 2 -> openSplitComposer()
+                which == presets.size + 3 -> {
                     SplitDialogs.showCustomDimensionsDialog(context = this, prefs = prefs) {
                         renderHeroSnapshot(activeStateStore().current)
                         toast("Dimensões salvas! Toque em Split para abrir.")

@@ -403,6 +403,8 @@ object SplitDialogs {
         context: Context,
         prefs: AppPrefs,
         splitPresetRepo: SplitPresetRepository,
+        isSplitActive: Boolean = false,
+        onExitSplit: (() -> Unit)? = null,
         onLaunch: (pkg1: String, pkg2: String, ratio: Int, orientation: String) -> Unit
     ) {
         val p = ObsidianTokens.palette(context)
@@ -540,6 +542,18 @@ object SplitDialogs {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(2) })
 
+        val cbReverseFullscreen = CheckBox(context).apply {
+            text = "Câmera de ré em tela cheia 100% (volta ao split depois)"
+            isChecked = prefs.splitAutoFullscreenOnReverse
+            setTextColor(p.onSurfaceVariant)
+            buttonTintList = ColorStateList.valueOf(p.primary)
+            typeface = HmiFonts.SANS_REGULAR
+            textSize = 12f
+        }
+        root.addView(cbReverseFullscreen, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(2) })
+
         fun styleSeg(btn: TextView, active: Boolean) {
             btn.background = ObsidianTokens.surfaceDrawable(
                 fillColor = if (active) p.primary else p.surfaceLow,
@@ -664,9 +678,13 @@ object SplitDialogs {
         cbHideStatusBar.setOnCheckedChangeListener { _, checked ->
             prefs.splitHideStatusBar = checked
         }
+        cbReverseFullscreen.setOnCheckedChangeListener { _, checked ->
+            prefs.splitAutoFullscreenOnReverse = checked
+        }
 
         refresh()
 
+        val negativeLabel = if (isSplitActive && onExitSplit != null) "Fechar split atual" else "Cancelar"
         ObsidianDialogs.showCustom(
             context = context,
             title = "Split · Escolha Modo e Apps",
@@ -677,6 +695,7 @@ object SplitDialogs {
                 prefs.splitMode = selectedMode
                 prefs.splitResizeHandleEnabled = cbHandle.isChecked
                 prefs.splitHideStatusBar = cbHideStatusBar.isChecked
+                prefs.splitAutoFullscreenOnReverse = cbReverseFullscreen.isChecked
                 prefs.splitFreeformManualEnabled = useManualBounds
                 val l1 = InstalledAppsCatalog.getAppLabel(context, pkg1).take(12)
                 val l2 = InstalledAppsCatalog.getAppLabel(context, pkg2).take(12)
@@ -699,10 +718,12 @@ object SplitDialogs {
                 prefs.splitMode = selectedMode
                 prefs.splitResizeHandleEnabled = cbHandle.isChecked
                 prefs.splitHideStatusBar = cbHideStatusBar.isChecked
+                prefs.splitAutoFullscreenOnReverse = cbReverseFullscreen.isChecked
                 prefs.splitFreeformManualEnabled = useManualBounds
                 onLaunch(pkg1, pkg2, ratio, selectedOrientation)
             },
-            negativeText = "Cancelar",
+            negativeText = negativeLabel,
+            onNegative = if (isSplitActive && onExitSplit != null) ({ onExitSplit() }) else null,
             widthFraction = 0.68f,
             maxWidthDp = 760
         )

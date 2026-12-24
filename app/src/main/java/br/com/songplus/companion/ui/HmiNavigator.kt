@@ -12,8 +12,8 @@ import br.com.songplus.companion.launcher.LauncherActivity
 import br.com.songplus.companion.service.CompanionService
 
 /**
- * Single source of truth for moving between the 5 top-level HMI destinations
- * (Cockpit · Widgets · Clima · Mapa & Autonomia · Configurações).
+ * Single source of truth for moving between the 6 top-level HMI destinations
+ * (Cockpit · Widgets · Clima · Mapa & Autonomia · Sentry · Configurações).
  *
  * Every screen change (cross-activity or in-activity section swap) uses the SAME:
  *  - intent flags (CLEAR_TOP | SINGLE_TOP | REORDER_TO_FRONT → the back stack never grows),
@@ -33,6 +33,7 @@ object HmiNavigator {
             HmiNavDestination.WIDGETS,
             HmiNavDestination.CLIMATE -> LauncherActivity::class.java
             HmiNavDestination.MAP -> RouteMapActivity::class.java
+            HmiNavDestination.SENTRY -> SentryActivity::class.java
             HmiNavDestination.SETTINGS -> MainActivity::class.java
         }
         return Intent(context, target).apply {

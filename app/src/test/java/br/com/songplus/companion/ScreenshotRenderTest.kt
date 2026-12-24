@@ -7,13 +7,18 @@ import android.graphics.Canvas
 import android.view.View
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
+import br.com.songplus.companion.camera.DashcamSentryManager
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.CockpitTheme
 import br.com.songplus.companion.data.RoutePoint
 import br.com.songplus.companion.data.RouteRepository
 import br.com.songplus.companion.launcher.LauncherActivity
+import br.com.songplus.companion.ui.HmiNavDestination
+import br.com.songplus.companion.ui.HmiNavigator
 import br.com.songplus.companion.ui.MainActivity
 import br.com.songplus.companion.ui.RouteMapActivity
+import br.com.songplus.companion.ui.SentryActivity
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -202,6 +207,57 @@ class ScreenshotRenderTest {
 
         renderAndSave(activity, 1280, 720, "route_map_v2.png")
         assertTrue(File(outDir, "route_map_v2.png").length() > 4096)
+    }
+
+    @Test
+    fun renderSentryLiveAndRecordingsInBothThemes() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = AppPrefs(ctx)
+        val mgr = DashcamSentryManager(ctx, prefs)
+        val loopClip = mgr.createClip(isSentry = false, label = "avm", payloadBytes = ByteArray(1024 * 64) { 1 })
+        val sentryClip = mgr.createClip(isSentry = true, label = "avm_motion", payloadBytes = ByteArray(1024 * 128) { 2 })
+
+        // Verify HmiNavigator routes SENTRY directly to SentryActivity
+        assertEquals(
+            SentryActivity::class.java.name,
+            HmiNavigator.intentFor(ctx, HmiNavDestination.SENTRY).component?.className
+        )
+
+        try {
+            // 1. Ocean Translúcido — Live 2×2 cameras grid + analyzer
+            prefs.cockpitTheme = CockpitTheme.OCEAN_SPATIAL.key
+            val oceanSentry = Robolectric.buildActivity(SentryActivity::class.java, Intent()).setup().get()
+            renderAndSave(oceanSentry, 1280, 720, "sentry_ocean_live.png")
+            assertTrue(File(outDir, "sentry_ocean_live.png").length() > 4096)
+
+            // 2. Ocean Translúcido — Recordings library & inline player
+            oceanSentry.findViewById<View>(R.id.btnViewRecordings).performClick()
+            renderAndSave(oceanSentry, 1280, 720, "sentry_ocean_recordings.png")
+            assertTrue(File(outDir, "sentry_ocean_recordings.png").length() > 4096)
+
+            // 3. Obsidian Graphite — Live 2×2 cameras grid + analyzer
+            prefs.cockpitTheme = CockpitTheme.OBSIDIAN_DETAILED.key
+            val obsidianSentry = Robolectric.buildActivity(SentryActivity::class.java, Intent()).setup().get()
+            renderAndSave(obsidianSentry, 1280, 720, "sentry_obsidian_live.png")
+            assertTrue(File(outDir, "sentry_obsidian_live.png").length() > 4096)
+
+            // 4. Obsidian Graphite — Single camera focus view
+            obsidianSentry.findViewById<View>(R.id.btnCamModeFront).performClick()
+            renderAndSave(obsidianSentry, 1280, 720, "sentry_obsidian_focus.png")
+            assertTrue(File(outDir, "sentry_obsidian_focus.png").length() > 4096)
+
+            // Confirm no Park ("P") lock label / button is disabled
+            assertTrue(oceanSentry.findViewById<View>(R.id.switchSentryMode).isEnabled)
+            assertTrue(oceanSentry.findViewById<View>(R.id.switchDashcamLoop).isEnabled)
+            assertTrue(oceanSentry.findViewById<View>(R.id.btnSentrySaveEvent).isEnabled)
+            assertTrue(
+                oceanSentry.findViewById<TextView>(R.id.tvGearUnrestrictedBadge).text.toString()
+                    .contains("Livre em qualquer marcha")
+            )
+        } finally {
+            loopClip.delete()
+            sentryClip.delete()
+        }
     }
 
     private fun renderAndSave(activity: Activity, width: Int, height: Int, filename: String) {

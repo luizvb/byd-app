@@ -703,4 +703,241 @@ class FreeformSplitCustomTest {
         assertTrue(fakeAdb.commands.any { it.startsWith("am stack resize 3 ") })
         assertTrue(fakeAdb.commands.any { it.startsWith("am stack resize 4 ") })
     }
+
+    @Test
+    fun exitSplit_nativeMode_usesAdbNativeExitAndFallsBackToAccessibility() = runTest {
+        registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
+        registerLauncherApp("com.google.android.youtube", "com.google.android.youtube.HomeActivity")
+        prefs.splitMode = FreeformSplitManager.MODE_NATIVE
+        prefs.splitHideStatusBar = true
+
+        val fakeAdb = FakeAdb(context) { cmd ->
+            when {
+                cmd == "wm size" -> ShellResult(0, "Physical size: 1920x1080")
+                cmd.contains("AdbWindowTool native_dock") -> ShellResult(0, "OK_NATIVE_DOCK\nAPP1: com.waze#10")
+                cmd.contains("AdbWindowTool native_split") -> ShellResult(
+                    0,
+                    "OK_NATIVE_SPLIT\nAPP1: com.waze#10 stack#3 mode=split-screen-primary\nAPP2: com.google.android.youtube#11 stack#4 mode=split-screen-secondary"
+                )
+                cmd.contains("AdbWindowTool native_exit") -> ShellResult(0, "OK_NATIVE_EXIT\nEXIT: dismiss(true)=OK | remainingSplit=0")
+                else -> ShellResult(0, "ok")
+            }
+        }
+
+        val manager = FreeformSplitManager(context, fakeAdb, prefs)
+        val launchRes = manager.launchCustomSplit("com.waze", "com.google.android.youtube", ratioPercent = 65)
+        assertTrue(launchRes.success)
+        assertTrue(manager.hasActiveOrSuspendedSplit)
+
+        fakeAdb.commands.clear()
+        val exitRes = manager.exitSplit()
+        assertTrue(exitRes.success)
+        assertFalse(manager.hasActiveOrSuspendedSplit)
+        assertTrue(fakeAdb.commands.any { it.contains("AdbWindowTool native_exit com.waze") })
+        assertTrue(fakeAdb.commands.any { it == "wm overscan reset" })
+
+        // Fallback via Accessibility when ADB is offline
+        val actions = mutableListOf<Int>()
+        val offlineAdb = FakeAdb(context) { ShellResult(-1, "", "ADB offline") }
+        val offlineMgr = FreeformSplitManager(context, offlineAdb, prefs).apply {
+            accessibilityRunningProvider = { true }
+            accessibilityActionRunner = { action ->
+                actions.add(action)
+                true
+            }
+        }
+        val a11yExit = offlineMgr.exitSplit()
+        assertTrue(a11yExit.success)
+        assertEquals(listOf(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN), actions)
+    }
+
+    @Test
+    fun isLikelyReverseCameraPackage_matchesBydAvmAndRejectsOthers() {
+        assertTrue(FreeformSplitManager.isLikelyReverseCameraPackage("com.byd.avm"))
+        assertTrue(FreeformSplitManager.isLikelyReverseCameraPackage("com.byd.panorama"))
+        assertTrue(FreeformSplitManager.isLikelyReverseCameraPackage("com.byd.camera"))
+        assertTrue(FreeformSplitManager.isLikelyReverseCameraPackage("com.vendor.surroundview"))
+        assertFalse(FreeformSplitManager.isLikelyReverseCameraPackage("br.com.songplus.companion"))
+        assertFalse(FreeformSplitManager.isLikelyReverseCameraPackage("com.waze"))
+        assertFalse(FreeformSplitManager.isLikelyReverseCameraPackage("com.google.android.youtube"))
+    }
+
+    @Test
+    fun reverseGear_nativeSplit_exitsSplitForFullscreenCameraAndRestoresAfterLeavingReverse() = runTest {
+        registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
+        registerLauncherApp("com.google.android.youtube", "com.google.android.youtube.HomeActivity")
+        prefs.splitMode = FreeformSplitManager.MODE_NATIVE
+        prefs.splitAutoFullscreenOnReverse = true
+        prefs.splitHideStatusBar = true
+
+        val fakeAdb = FakeAdb(context) { cmd ->
+            when {
+                cmd == "wm size" -> ShellResult(0, "Physical size: 1920x1080")
+                cmd.contains("AdbWindowTool native_dock") -> ShellResult(0, "OK_NATIVE_DOCK\nAPP1: com.waze#10")
+                cmd.contains("AdbWindowTool native_split") -> ShellResult(
+                    0,
+                    "OK_NATIVE_SPLIT\nAPP1: com.waze#10 stack#3 mode=split-screen-primary\nAPP2: com.google.android.youtube#11 stack#4 mode=split-screen-secondary"
+                )
+                cmd.contains("AdbWindowTool native_exit") -> ShellResult(0, "OK_NATIVE_EXIT\nEXIT: ok | remainingSplit=0")
+                else -> ShellResult(0, "ok")
+            }
+        }
+
+        val manager = FreeformSplitManager(context, fakeAdb, prefs).apply {
+            reverseExitDebounceMs = 500L
+            reverseCameraMaxWaitAfterGearExitMs = 3_000L
+        }
+        val launchRes = manager.launchCustomSplit("com.waze", "com.google.android.youtube", ratioPercent = 70)
+        assertTrue(launchRes.success)
+
+        // Engaging reverse exits native split immediately and restores status bar overscan
+        fakeAdb.commands.clear()
+        manager.onGearChanged("R", foregroundPkg = "com.byd.avm", nowMs = 1_000L)
+        assertEquals(null, manager.activeSession)
+        assertTrue(manager.isReverseCameraSuspended)
+        assertTrue(fakeAdb.commands.any { it.contains("AdbWindowTool native_exit com.byd.avm") })
+        assertTrue(fakeAdb.commands.any { it == "wm overscan reset" })
+
+        // Shifting to D while camera is still open waits briefly (does NOT snap back immediately)
+        fakeAdb.commands.clear()
+        manager.onGearChanged("D", foregroundPkg = "com.byd.avm", nowMs = 2_000L)
+        assertTrue(manager.isReverseCameraSuspended)
+        assertFalse(manager.checkPendingReverseRestore(foregroundPkg = "com.byd.avm", nowMs = 2_600L))
+
+        // Camera leaves foreground after debounce -> restores exact previous native split (70/30)
+        assertTrue(manager.checkPendingReverseRestore(foregroundPkg = "com.waze", nowMs = 2_700L))
+        assertFalse(manager.isReverseCameraSuspended)
+        assertEquals("com.waze", manager.activeSession?.app1Pkg)
+        assertEquals("com.google.android.youtube", manager.activeSession?.app2Pkg)
+        assertEquals(70, manager.activeSession?.layout?.ratioPercent)
+        assertTrue(fakeAdb.commands.any { it.contains("AdbWindowTool native_split com.waze") })
+    }
+
+    @Test
+    fun reverseGear_overlaySplit_hidesAndRestoresOverlayWithoutRelaunch() = runTest {
+        registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
+        registerLauncherApp("com.google.android.youtube", "com.google.android.youtube.HomeActivity")
+        prefs.splitMode = FreeformSplitManager.MODE_OVERLAY
+        prefs.splitAutoFullscreenOnReverse = true
+
+        val fakeAdb = FakeAdb(context) { ShellResult(-1, "", "ADB offline") }
+        val launchedIntents = mutableListOf<Intent>()
+        val manager = FreeformSplitManager(context, fakeAdb, prefs).apply {
+            canDrawOverlaysProvider = { true }
+            localActivityLauncher = { intent -> launchedIntents.add(intent); true }
+            reverseExitDebounceMs = 300L
+        }
+
+        assertTrue(manager.launchCustomSplit("com.waze", "com.google.android.youtube", ratioPercent = 65).success)
+        assertEquals(1, launchedIntents.size)
+
+        // Camera enters foreground even before gear poll -> suspends overlay immediately
+        manager.onForegroundPackageChanged("com.byd.panorama")
+        assertEquals(null, manager.activeSession)
+        assertTrue(manager.isReverseCameraSuspended)
+
+        // Camera exits -> wait debounce -> overlay restores with zero extra activity launches
+        manager.onForegroundPackageChanged("com.waze")
+        assertTrue(manager.checkPendingReverseRestore(foregroundPkg = "com.waze", nowMs = System.currentTimeMillis() + 500L))
+        assertFalse(manager.isReverseCameraSuspended)
+        assertEquals(FreeformSplitManager.MODE_OVERLAY, manager.activeSession?.mode)
+        assertEquals(1, launchedIntents.size)
+    }
+
+    @Test
+    fun reverseGear_freeformSplit_hidesFreeformAndRestoresAfterExit() = runTest {
+        registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
+        registerLauncherApp("com.spotify.music", "com.spotify.music.MainActivity")
+        prefs.splitMode = FreeformSplitManager.MODE_FREEFORM
+        prefs.splitAutoFullscreenOnReverse = true
+
+        val fakeAdb = FakeAdb(context) { cmd ->
+            when {
+                cmd == "wm size" -> ShellResult(0, "Physical size: 1920x1080")
+                cmd.contains("AdbWindowTool split") -> ShellResult(0, "OK_SPLIT\nAPP1: ok\nAPP2: ok")
+                cmd.contains("AdbWindowTool hide_freeform") -> ShellResult(0, "OK_HIDE_FREEFORM\nHIDE: ok | remainingFreeform=0")
+                else -> ShellResult(0, "ok")
+            }
+        }
+        val manager = FreeformSplitManager(context, fakeAdb, prefs).apply {
+            reverseExitDebounceMs = 200L
+        }
+        assertTrue(manager.launchCustomSplit("com.waze", "com.spotify.music", ratioPercent = 60).success)
+
+        fakeAdb.commands.clear()
+        manager.onGearChanged("R", foregroundPkg = "com.byd.avm", nowMs = 1_000L)
+        assertTrue(manager.isReverseCameraSuspended)
+        assertTrue(fakeAdb.commands.any { it.contains("AdbWindowTool hide_freeform com.waze com.spotify.music com.byd.avm") })
+
+        fakeAdb.commands.clear()
+        manager.onGearChanged("P", foregroundPkg = "com.waze", nowMs = 1_500L)
+        assertTrue(manager.checkPendingReverseRestore(foregroundPkg = "com.waze", nowMs = 2_000L))
+        assertFalse(manager.isReverseCameraSuspended)
+        assertEquals(FreeformSplitManager.MODE_FREEFORM, manager.activeSession?.mode)
+        assertTrue(fakeAdb.commands.any { it.contains("AdbWindowTool split com.waze") })
+    }
+
+    @Test
+    fun reverseGear_manualExitDuringReverseCancelsAutoRestore() = runTest {
+        registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
+        registerLauncherApp("com.google.android.youtube", "com.google.android.youtube.HomeActivity")
+        prefs.splitMode = FreeformSplitManager.MODE_OVERLAY
+        prefs.splitAutoFullscreenOnReverse = true
+
+        val fakeAdb = FakeAdb(context) { ShellResult(-1, "", "ADB offline") }
+        val manager = FreeformSplitManager(context, fakeAdb, prefs).apply {
+            canDrawOverlaysProvider = { true }
+            localActivityLauncher = { true }
+            reverseExitDebounceMs = 100L
+        }
+        assertTrue(manager.launchCustomSplit("com.waze", "com.google.android.youtube").success)
+        manager.onGearChanged("R", foregroundPkg = "com.byd.avm", nowMs = 1_000L)
+        assertTrue(manager.isReverseCameraSuspended)
+
+        // User explicitly exits split while suspended
+        assertTrue(manager.exitSplit().success)
+        assertFalse(manager.isReverseCameraSuspended)
+        manager.onGearChanged("D", foregroundPkg = "com.waze", nowMs = 2_000L)
+        assertFalse(manager.checkPendingReverseRestore(foregroundPkg = "com.waze", nowMs = 3_000L))
+        assertEquals(null, manager.activeSession)
+    }
+
+    @Test
+    fun foregroundChange_clearsStaleNativeSessionWhenOsAlreadyExitedSplit() = runTest {
+        registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
+        registerLauncherApp("com.google.android.youtube", "com.google.android.youtube.HomeActivity")
+        prefs.splitMode = FreeformSplitManager.MODE_NATIVE
+        prefs.splitHideStatusBar = true
+
+        val fullscreenDump = """
+            Stack id=12 bounds=[0,0][1920,1080] displayId=0 userId=0
+              configuration={1.0 mWindowingMode=fullscreen}
+              taskId=10: com.waze/com.waze.FreeMapAppActivity bounds=[0,0][1920,1080]
+            Stack id=13 bounds=[0,0][1920,1080] displayId=0 userId=0
+              configuration={1.0 mWindowingMode=fullscreen}
+              taskId=11: com.google.android.youtube/com.google.android.youtube.HomeActivity bounds=[0,0][1920,1080]
+        """.trimIndent()
+
+        val fakeAdb = FakeAdb(context) { cmd ->
+            when {
+                cmd == "wm size" -> ShellResult(0, "Physical size: 1920x1080")
+                cmd.contains("AdbWindowTool native_dock") -> ShellResult(0, "OK_NATIVE_DOCK\nAPP1: com.waze#10")
+                cmd.contains("AdbWindowTool native_split") -> ShellResult(
+                    0,
+                    "OK_NATIVE_SPLIT\nAPP1: com.waze#10 stack#3 mode=split-screen-primary\nAPP2: com.google.android.youtube#11 stack#4 mode=split-screen-secondary"
+                )
+                cmd == "am stack list" -> ShellResult(0, fullscreenDump)
+                else -> ShellResult(0, "ok")
+            }
+        }
+
+        val manager = FreeformSplitManager(context, fakeAdb, prefs)
+        assertTrue(manager.launchCustomSplit("com.waze", "com.google.android.youtube").success)
+        assertTrue(manager.activeSession != null)
+
+        fakeAdb.commands.clear()
+        manager.onForegroundPackageChanged("com.waze")
+        assertEquals(null, manager.activeSession)
+        assertTrue(fakeAdb.commands.any { it == "wm overscan reset" })
+    }
 }

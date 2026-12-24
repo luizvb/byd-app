@@ -331,6 +331,16 @@
                                     android:maxLines="1"
                                     android:minHeight="44dp"
                                     android:text="Permissão Sobrepor" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnSplitCloseNow"
+                                    style="@style/Widget.SongPlus.Button.Ocean.Ghost"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="44dp"
+                                    android:layout_marginStart="10dp"
+                                    android:maxLines="1"
+                                    android:minHeight="44dp"
+                                    android:text="Fechar Split" />
                             </LinearLayout>
 
                             <TextView
@@ -449,6 +459,51 @@
 
                                 <com.google.android.material.switchmaterial.SwitchMaterial
                                     android:id="@+id/switchSplitAutoBoot"
+                                    style="@style/Widget.SongPlus.Switch.Ocean"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content" />
+                            </LinearLayout>
+
+                            <View
+                                android:layout_width="1dp"
+                                android:layout_height="40dp"
+                                android:layout_marginStart="12dp"
+                                android:background="@color/ocean_border_subtle" />
+
+                            <!-- Toggle 3: Câmera de ré em tela cheia -->
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="16dp"
+                                android:layout_weight="1"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <LinearLayout
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:orientation="vertical">
+
+                                    <TextView
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:text="Ré em tela cheia 100%"
+                                        android:textColor="@color/ocean_ink"
+                                        android:textSize="14sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:text="Sai do split na ré e volta depois"
+                                        android:textColor="@color/ocean_muted"
+                                        android:textSize="12sp" />
+                                </LinearLayout>
+
+                                <com.google.android.material.switchmaterial.SwitchMaterial
+                                    android:id="@+id/switchSplitReverseFullscreen"
                                     style="@style/Widget.SongPlus.Switch.Ocean"
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content" />

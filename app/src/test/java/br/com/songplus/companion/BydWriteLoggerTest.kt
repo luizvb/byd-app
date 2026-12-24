@@ -222,4 +222,47 @@ class BydWriteLoggerTest {
         assertTrue(body.contains("\"ok\":true"))
         assertTrue(echoSawGet)
     }
+
+    @Test
+    fun recordError_throttlesDuplicatesAndPersistsAcrossRestart() = runTest {
+        prefs.debugWriteLogEnabled = true
+        prefs.debugSheetUrl = "https://script.google.com/macros/s/test/exec"
+
+        val persistFile = java.io.File(context.cacheDir, "test_pending_logs_${System.nanoTime()}.json")
+        persistFile.delete()
+
+        val logger1 = BydWriteLogger(prefs) { _, _ -> 500 to "offline" }
+        logger1.attachPersistence(persistFile)
+        logger1.recordError(
+            actionLabel = "ADB_CONNECTION",
+            mode = "adb_error",
+            message = "connection reset",
+            throttleKey = "adb_reset",
+            throttleMs = 60_000L
+        )
+        // Duplicate within throttle window must be suppressed
+        logger1.recordError(
+            actionLabel = "ADB_CONNECTION",
+            mode = "adb_error",
+            message = "connection reset",
+            throttleKey = "adb_reset",
+            throttleMs = 60_000L
+        )
+        assertEquals(1, logger1.recentEntries(10).size)
+        assertTrue(persistFile.isFile)
+
+        // Simulate app restart loading persisted entries and flushing successfully
+        val flushedBodies = mutableListOf<String>()
+        val logger2 = BydWriteLogger(prefs) { _, body ->
+            flushedBodies.add(body)
+            200 to """{"ok":true,"appended":1}"""
+        }
+        logger2.attachPersistence(persistFile)
+        val flushRes = logger2.flushPending()
+        assertTrue(flushRes.isSuccess)
+        assertEquals(0, logger2.pendingCount())
+        assertTrue(flushedBodies.isNotEmpty() || logger2.sentCount >= 1)
+        assertFalse(persistFile.exists())
+        persistFile.delete()
+    }
 }

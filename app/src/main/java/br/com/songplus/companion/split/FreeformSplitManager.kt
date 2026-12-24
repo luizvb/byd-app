@@ -95,10 +95,37 @@ class FreeformSplitManager(
         private set
 
     @Volatile
+    var suspendedSplitForReverse: ActiveSplitSession? = null
+        private set
+
+    @Volatile
+    var isReverseCameraSuspended: Boolean = false
+        private set
+
+    val hasActiveOrSuspendedSplit: Boolean
+        get() = activeSession != null || suspendedSplitForReverse != null
+
+    @Volatile
+    private var reverseCameraPackage: String? = null
+
+    @Volatile
+    private var lastGear: String? = null
+
+    @Volatile
+    private var gearExitedReverseAtMs: Long = 0L
+
+    @Volatile
+    private var currentForegroundPkg: String = ""
+
+    @Volatile
     private var statusBarHiddenBySplit: Boolean = false
 
     @Volatile
     private var lastStickyReapplyMs: Long = 0L
+
+    // Testable timing hooks for reverse camera suspend/restore debounce
+    internal var reverseExitDebounceMs: Long = 1_200L
+    internal var reverseCameraMaxWaitAfterGearExitMs: Long = 6_000L
 
     var onSessionChanged: ((ActiveSplitSession?) -> Unit)? = null
 
@@ -445,12 +472,51 @@ class FreeformSplitManager(
             return ""
         }
 
+        fun buildWindowToolCommandNoArgs(
+            selfPackage: String,
+            action: String,
+            extraArgs: String = ""
+        ): String {
+            val suffix = if (extraArgs.isNotBlank()) " $extraArgs" else ""
+            return "APK=\$(pm path $selfPackage | head -n 1 | sed 's/package://'); " +
+                "CLASSPATH=\"\$APK\" app_process /system/bin " +
+                "br.com.songplus.companion.split.AdbWindowTool $action$suffix"
+        }
+
+        /**
+         * Identifies BYD DiLink surround-view / reverse camera packages so the app can exit split
+         * immediately when the camera appears (even before the next gear poll).
+         */
+        fun isLikelyReverseCameraPackage(pkg: String): Boolean {
+            val p = pkg.trim().lowercase()
+            if (p.isBlank() || p.startsWith("br.com.songplus.")) return false
+            return p == "com.byd.avm" ||
+                p.startsWith("com.byd.avm.") ||
+                p == "com.byd.panorama" ||
+                p.startsWith("com.byd.panorama.") ||
+                p == "com.byd.camera" ||
+                p.startsWith("com.byd.camera.") ||
+                p == "com.byd.rearcamera" ||
+                p == "com.byd.backcamera" ||
+                p == "com.byd.reversecamera" ||
+                p.contains("panorama") ||
+                p.contains("rearcamera") ||
+                p.contains("backcamera") ||
+                p.contains("reversecamera") ||
+                p.contains("surroundview") ||
+                p.contains("360camera") ||
+                p.endsWith(".avm") ||
+                p.contains(".avm.")
+        }
+
         fun isWindowToolResultOk(output: String, expectedAction: String): Boolean {
             val okToken = when (expectedAction) {
                 "resize" -> "OK_RESIZE"
                 "native_dock" -> "OK_NATIVE_DOCK"
                 "native_split" -> "OK_NATIVE_SPLIT"
                 "native_resize" -> "OK_NATIVE_RESIZE"
+                "native_exit" -> "OK_NATIVE_EXIT"
+                "hide_freeform" -> "OK_HIDE_FREEFORM"
                 "pip" -> "OK_PIP"
                 else -> "OK_SPLIT"
             }
@@ -511,6 +577,8 @@ class FreeformSplitManager(
         if (finalPkg1 == finalPkg2) {
             return@withLock SplitResult(false, "Escolha dois aplicativos diferentes para o split.")
         }
+
+        clearReverseSuspendStateLocked()
 
         return@withLock when (effectiveMode) {
             MODE_OVERLAY -> launchOverlaySplitLocked(
@@ -1187,10 +1255,18 @@ class FreeformSplitManager(
         val host = prefs.adbHost
         val port = prefs.adbPort
         val pkg = resolvePackageWithFallback(pkgRaw)
-        val prevMode = activeSession?.mode
+        val prevSession = activeSession ?: suspendedSplitForReverse
+        val prevMode = prevSession?.mode
+        val otherPkg = when {
+            prevSession == null -> null
+            prevSession.app1Pkg == pkg -> prevSession.app2Pkg
+            prevSession.app2Pkg == pkg -> prevSession.app1Pkg
+            else -> null
+        }
 
         // Clear session first so any floating overlay closes cleanly before maximizing
         activeSession = null
+        clearReverseSuspendStateLocked()
         restoreStatusBarIfHidden()
         onSessionChanged?.invoke(null)
 
@@ -1201,17 +1277,51 @@ class FreeformSplitManager(
             }
         }
 
+        val adbAvailable = adb.shell("echo ok", host, port).isSuccess
+        if (!adbAvailable) {
+            if (prevMode == MODE_NATIVE && accessibilityRunningProvider()) {
+                accessibilityActionRunner(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+                delay(250)
+            }
+            return@withLock if (launchAppLocally(pkg, adjacent = false)) {
+                SplitResult(true, "${label ?: labelOf(pkg)} em tela cheia.")
+            } else {
+                SplitResult(false, "ADB offline e não foi possível maximizar ${label ?: pkg}.")
+            }
+        }
+
         val comp = resolveComponentWithAdbFallback(pkg)
-        val toolCmd = buildWindowToolSingleCommand(context.packageName, "fullscreen", pkg)
+        val toolCmd = if (prevMode == MODE_NATIVE) {
+            buildWindowToolSingleCommand(context.packageName, "native_exit", pkg)
+        } else {
+            buildWindowToolSingleCommand(context.packageName, "fullscreen", pkg)
+        }
         val toolRes = adb.shell(toolCmd, host, port)
-        val okTool = toolRes.isSuccess && toolRes.output.contains("OK_FULLSCREEN")
+        val toolOut = joinShellOutput(toolRes)
+        val okTool = toolRes.isSuccess && (
+            toolOut.contains("OK_FULLSCREEN") || isWindowToolResultOk(toolOut, "native_exit")
+            )
+
+        // In freeform mode, ensure the other app does not stay floating on top of the maximized one
+        if (prevMode == MODE_FREEFORM && !otherPkg.isNullOrBlank()) {
+            val hideCmd = buildWindowToolCommandNoArgs(
+                context.packageName,
+                "hide_freeform",
+                "$otherPkg $otherPkg $pkg"
+            )
+            adb.shell(hideCmd, host, port)
+        }
 
         val finalOk: Boolean
         val msg: String
         if (okTool) {
             finalOk = true
-            msg = "${label ?: pkg} em tela cheia."
+            msg = "${label ?: labelOf(pkg)} em tela cheia."
         } else {
+            if (prevMode == MODE_NATIVE && accessibilityRunningProvider()) {
+                accessibilityActionRunner(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+                delay(200)
+            }
             val res = if (comp != null) {
                 adb.shell("am start --windowingMode 1 -f 0x10000000 -n ${escapeShellComponent(comp)}", host, port)
             } else {
@@ -1219,7 +1329,7 @@ class FreeformSplitManager(
             }
             if (res.isSuccess) {
                 finalOk = true
-                msg = "${label ?: pkg} aberto em tela cheia."
+                msg = "${label ?: labelOf(pkg)} aberto em tela cheia."
             } else if (launchAppLocally(pkg, adjacent = false)) {
                 finalOk = true
                 msg = "${label ?: labelOf(pkg)} aberto em tela cheia."
@@ -1229,6 +1339,94 @@ class FreeformSplitManager(
             }
         }
         SplitResult(finalOk, msg)
+    }
+
+    /**
+     * Cleanly exits the active (or reverse-suspended) split screen in one call.
+     * Also dismisses any OS-level native split even if [activeSession] is null.
+     */
+    suspend fun exitSplit(focusPkg: String? = null): SplitResult = mutex.withLock {
+        val host = prefs.adbHost
+        val port = prefs.adbPort
+        val current = activeSession ?: suspendedSplitForReverse
+        val prevMode = current?.mode ?: normalizeSplitMode(prefs.splitMode)
+        val targetFocus = focusPkg?.trim()?.takeIf { it.isNotBlank() } ?: current?.app1Pkg
+
+        activeSession = null
+        clearReverseSuspendStateLocked()
+        restoreStatusBarIfHidden()
+        onSessionChanged?.invoke(null)
+
+        if (prevMode == MODE_OVERLAY) {
+            if (focusPkg != null && focusPkg.isNotBlank()) {
+                launchAppLocally(resolvePackageWithFallback(focusPkg), adjacent = false)
+            }
+            return@withLock SplitResult(true, "Split fechado (overlay encerrado).")
+        }
+
+        val adbAvailable = adb.shell("echo ok", host, port).isSuccess
+        if (!adbAvailable) {
+            val toggled = if (accessibilityRunningProvider()) {
+                accessibilityActionRunner(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+            } else {
+                false
+            }
+            if (toggled) {
+                return@withLock SplitResult(true, "Split Nativo fechado via Acessibilidade.")
+            }
+            return@withLock SplitResult(
+                false,
+                "ADB offline e Acessibilidade indisponível para fechar o Split Nativo."
+            )
+        }
+
+        if (prevMode == MODE_FREEFORM && current != null) {
+            val focusArg = targetFocus ?: current.app1Pkg
+            val cmd = buildWindowToolCommandNoArgs(
+                context.packageName,
+                "hide_freeform",
+                "${current.app1Pkg} ${current.app2Pkg} $focusArg"
+            )
+            val res = adb.shell(cmd, host, port)
+            val ok = res.isSuccess && isWindowToolResultOk(joinShellOutput(res), "hide_freeform")
+            return@withLock if (ok) {
+                SplitResult(true, "Split Freeform fechado (${labelOf(focusArg)} em tela cheia).")
+            } else {
+                val fallbackRes = adb.shell(
+                    buildWindowToolSingleCommand(context.packageName, "fullscreen", focusArg),
+                    host,
+                    port
+                )
+                SplitResult(
+                    fallbackRes.isSuccess && fallbackRes.output.contains("OK_FULLSCREEN"),
+                    "Split Freeform encerrado."
+                )
+            }
+        }
+
+        // Native split exit (also handles OS-opened native splits where activeSession was null)
+        val cmd = if (!targetFocus.isNullOrBlank()) {
+            buildWindowToolSingleCommand(context.packageName, "native_exit", targetFocus)
+        } else {
+            buildWindowToolCommandNoArgs(context.packageName, "native_exit")
+        }
+        val res = adb.shell(cmd, host, port)
+        val out = joinShellOutput(res)
+        if (res.isSuccess && isWindowToolResultOk(out, "native_exit")) {
+            val focusNote = targetFocus?.let { " (${labelOf(it)} em tela cheia)" }.orEmpty()
+            return@withLock SplitResult(true, "Split Nativo fechado$focusNote.")
+        }
+
+        if (accessibilityRunningProvider() &&
+            accessibilityActionRunner(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+        ) {
+            return@withLock SplitResult(true, "Split Nativo fechado via Acessibilidade.")
+        }
+
+        SplitResult(
+            false,
+            "Não foi possível confirmar o fechamento do Split Nativo (${out.lines().firstOrNull() ?: "sem saída"})."
+        )
     }
 
     suspend fun tryPipApp(pkgRaw: String): SplitResult = mutex.withLock {
@@ -1255,22 +1453,240 @@ class FreeformSplitManager(
 
     fun clearActiveSession() {
         activeSession = null
+        suspendedSplitForReverse = null
+        isReverseCameraSuspended = false
+        reverseCameraPackage = null
+        gearExitedReverseAtMs = 0L
         onSessionChanged?.invoke(null)
     }
 
+    private fun clearReverseSuspendStateLocked() {
+        suspendedSplitForReverse = null
+        isReverseCameraSuspended = false
+        reverseCameraPackage = null
+        gearExitedReverseAtMs = 0L
+    }
+
     /**
-     * Watches foreground app transitions while a split session is active:
+     * Handles gear transitions so engaging Reverse (`R`) exits split mode immediately (giving the
+     * reverse/360° camera 100% fullscreen) and shifting out of `R` restores the exact previous split.
+     */
+    suspend fun onGearChanged(
+        gear: String?,
+        foregroundPkg: String = currentForegroundPkg,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val norm = gear?.trim()?.uppercase()?.takeIf { it.isNotBlank() } ?: return
+        val fg = foregroundPkg.trim()
+        if (fg.isNotBlank()) currentForegroundPkg = fg
+        val prevGear = lastGear
+        lastGear = norm
+
+        if (!prefs.splitAutoFullscreenOnReverse) return
+
+        if (norm == "R") {
+            gearExitedReverseAtMs = 0L
+            mutex.withLock {
+                if (activeSession != null && suspendedSplitForReverse == null) {
+                    suspendSplitForReverseLocked(fg)
+                } else if (suspendedSplitForReverse != null && fg.isNotBlank() && isLikelyReverseCameraPackage(fg)) {
+                    ensureReverseCameraFullscreenLocked(fg)
+                }
+            }
+        } else {
+            if (prevGear == "R" || (suspendedSplitForReverse != null && gearExitedReverseAtMs == 0L)) {
+                gearExitedReverseAtMs = nowMs
+            }
+            checkPendingReverseRestore(fg, nowMs)
+        }
+    }
+
+    /**
+     * Checks whether a reverse-suspended split session is ready to be restored after leaving `R`
+     * and after the reverse camera window has closed (with a safety cap).
+     */
+    suspend fun checkPendingReverseRestore(
+        foregroundPkg: String = currentForegroundPkg,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val fg = foregroundPkg.trim()
+        if (fg.isNotBlank()) currentForegroundPkg = fg
+        if (!prefs.splitAutoFullscreenOnReverse) return false
+        if (suspendedSplitForReverse == null) return false
+        if (lastGear.equals("R", ignoreCase = true)) return false
+
+        val exitAt = gearExitedReverseAtMs
+        if (exitAt == 0L) {
+            gearExitedReverseAtMs = nowMs
+            return false
+        }
+        val elapsed = (nowMs - exitAt).coerceAtLeast(0L)
+        val camPkg = reverseCameraPackage
+        val camStillForeground = !camPkg.isNullOrBlank() && fg == camPkg
+        if (camStillForeground && elapsed < reverseCameraMaxWaitAfterGearExitMs) {
+            return false
+        }
+        if (elapsed < reverseExitDebounceMs) {
+            return false
+        }
+
+        return mutex.withLock {
+            if (suspendedSplitForReverse == null || lastGear.equals("R", ignoreCase = true)) {
+                false
+            } else {
+                restoreSplitAfterReverseLocked().success
+            }
+        }
+    }
+
+    private suspend fun suspendSplitForReverseLocked(foregroundPkg: String) {
+        val saved = activeSession ?: return
+        suspendedSplitForReverse = saved
+        isReverseCameraSuspended = true
+        gearExitedReverseAtMs = 0L
+        val camPkg = foregroundPkg.takeIf { isLikelyReverseCameraPackage(it) } ?: reverseCameraPackage
+        if (camPkg != null) reverseCameraPackage = camPkg
+
+        activeSession = null
+        restoreStatusBarIfHidden()
+        onSessionChanged?.invoke(null)
+
+        when (saved.mode) {
+            MODE_OVERLAY -> {
+                // Hiding the overlay (via onSessionChanged(null)) lets the camera use 100% fullscreen.
+            }
+            MODE_FREEFORM -> {
+                val host = prefs.adbHost
+                val port = prefs.adbPort
+                if (adb.shell("echo ok", host, port).isSuccess) {
+                    val args = listOfNotNull(saved.app1Pkg, saved.app2Pkg, camPkg).joinToString(" ")
+                    adb.shell(buildWindowToolCommandNoArgs(context.packageName, "hide_freeform", args), host, port)
+                }
+            }
+            else -> {
+                val host = prefs.adbHost
+                val port = prefs.adbPort
+                if (adb.shell("echo ok", host, port).isSuccess) {
+                    val cmd = if (!camPkg.isNullOrBlank()) {
+                        buildWindowToolSingleCommand(context.packageName, "native_exit", camPkg)
+                    } else {
+                        buildWindowToolCommandNoArgs(context.packageName, "native_exit")
+                    }
+                    val res = adb.shell(cmd, host, port)
+                    if (!res.isSuccess || !isWindowToolResultOk(joinShellOutput(res), "native_exit")) {
+                        if (accessibilityRunningProvider()) {
+                            accessibilityActionRunner(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+                        }
+                    }
+                } else if (accessibilityRunningProvider()) {
+                    accessibilityActionRunner(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+                }
+            }
+        }
+    }
+
+    private suspend fun ensureReverseCameraFullscreenLocked(cameraPkg: String) {
+        reverseCameraPackage = cameraPkg
+        val saved = suspendedSplitForReverse ?: return
+        if (saved.mode == MODE_OVERLAY) return
+        val host = prefs.adbHost
+        val port = prefs.adbPort
+        val stackListRes = adb.shell("am stack list", host, port)
+        if (!stackListRes.isSuccess) return
+        val stackList = stackListRes.output
+        val camInSplit = isPackageInSplitScreen(stackList, cameraPkg)
+        val anyFreeform = saved.mode == MODE_FREEFORM && (
+            isPackageInFreeform(stackList, saved.app1Pkg) || isPackageInFreeform(stackList, saved.app2Pkg)
+            )
+        if (camInSplit) {
+            adb.shell(buildWindowToolSingleCommand(context.packageName, "native_exit", cameraPkg), host, port)
+        } else if (anyFreeform) {
+            adb.shell(
+                buildWindowToolCommandNoArgs(
+                    context.packageName,
+                    "hide_freeform",
+                    "${saved.app1Pkg} ${saved.app2Pkg} $cameraPkg"
+                ),
+                host,
+                port
+            )
+        }
+    }
+
+    private suspend fun restoreSplitAfterReverseLocked(): SplitResult {
+        val saved = suspendedSplitForReverse ?: return SplitResult(false, "Nenhum split suspenso.")
+        clearReverseSuspendStateLocked()
+
+        val layout = saved.layout
+        val custom1 = if (layout.isManualBounds) layout.app1Rect.toCsv() else null
+        val custom2 = if (layout.isManualBounds) layout.app2Rect.toCsv() else null
+
+        return when (saved.mode) {
+            MODE_OVERLAY -> {
+                activeSession = saved
+                applyStatusBarHiddenIfEnabled()
+                onSessionChanged?.invoke(saved)
+                SplitResult(true, "Split overlay restaurado após a ré.")
+            }
+            MODE_NATIVE -> launchNativeSplitLocked(
+                finalPkg1 = saved.app1Pkg,
+                finalPkg2 = saved.app2Pkg,
+                ratio = layout.ratioPercent,
+                normOrient = layout.orientation,
+                customApp1Bounds = custom1,
+                customApp2Bounds = custom2
+            )
+            else -> launchFreeformSplitLocked(
+                finalPkg1 = saved.app1Pkg,
+                finalPkg2 = saved.app2Pkg,
+                ratio = layout.ratioPercent,
+                normOrient = layout.orientation,
+                customApp1Bounds = custom1,
+                customApp2Bounds = custom2
+            )
+        }
+    }
+
+    /**
+     * Watches foreground app transitions while a split session is active or suspended for reverse:
+     * - If a BYD reverse/360° camera opens while split is active, exits split immediately for 100% view.
+     * - When the camera closes after leaving `R`, checks pending restore.
      * - Leaving both split apps (and this app) restores top status-bar overscan once.
-     * - Returning to either split app re-applies status-bar overscan (if enabled) and
-     *   re-applies the custom split ratio if the OS reset the split stacks back to 50/50.
+     * - Returning to either split app re-applies status-bar overscan (if enabled), clears stale
+     *   native session if the OS already exited split, and re-applies drifted bounds.
      */
     suspend fun onForegroundPackageChanged(foregroundPkg: String) {
+        val pkg = foregroundPkg.trim()
+        if (pkg.isBlank()) return
+        currentForegroundPkg = pkg
+
+        // 1. Reverse / 360° camera entered foreground while split is active or suspended
+        if (prefs.splitAutoFullscreenOnReverse && isLikelyReverseCameraPackage(pkg)) {
+            reverseCameraPackage = pkg
+            if (activeSession != null && suspendedSplitForReverse == null) {
+                mutex.withLock {
+                    if (activeSession != null && suspendedSplitForReverse == null) {
+                        suspendSplitForReverseLocked(pkg)
+                    }
+                }
+            } else if (suspendedSplitForReverse != null) {
+                mutex.withLock { ensureReverseCameraFullscreenLocked(pkg) }
+            }
+            return
+        }
+
+        // 2. If split is suspended waiting for the reverse camera to close, check restore
+        if (suspendedSplitForReverse != null) {
+            if (!lastGear.equals("R", ignoreCase = true) && pkg != reverseCameraPackage) {
+                checkPendingReverseRestore(pkg)
+            }
+            return
+        }
+
         val session = activeSession ?: run {
             restoreStatusBarIfHidden()
             return
         }
-        val pkg = foregroundPkg.trim()
-        if (pkg.isBlank()) return
         val inSplit = pkg == session.app1Pkg || pkg == session.app2Pkg
         val inSelf = pkg == context.packageName
 
@@ -1293,6 +1709,21 @@ class FreeformSplitManager(
         val stackListRes = adb.shell("am stack list", prefs.adbHost, prefs.adbPort)
         if (!stackListRes.isSuccess) return
         val stackList = stackListRes.output
+
+        // If the user manually exited native split via BYD UI, clear our stale session & hide handle
+        if (session.mode == MODE_NATIVE) {
+            val s1Split = isPackageInSplitScreen(stackList, session.app1Pkg)
+            val s2Split = isPackageInSplitScreen(stackList, session.app2Pkg)
+            val anyKnownMode = readPackageWindowingMode(stackList, session.app1Pkg).isNotBlank() ||
+                readPackageWindowingMode(stackList, session.app2Pkg).isNotBlank()
+            if (anyKnownMode && !s1Split && !s2Split) {
+                activeSession = null
+                restoreStatusBarIfHidden()
+                onSessionChanged?.invoke(null)
+                return
+            }
+        }
+
         val bothInSplit = if (session.mode == MODE_NATIVE) {
             isPackageInSplitScreen(stackList, session.app1Pkg) &&
                 isPackageInSplitScreen(stackList, session.app2Pkg)

@@ -476,6 +476,7 @@ class RouteMapActivity : AppCompatActivity() {
             onClimate = { HmiNavigator.navigate(this, HmiNavDestination.CLIMATE) },
             // Already on Mapa & Autonomia: tapping "Mapa" returns to the map view
             onMap = { setViewMode(autonomy = false) },
+            onSentry = { HmiNavigator.navigate(this, HmiNavDestination.SENTRY) },
             onSettings = { HmiNavigator.navigate(this, HmiNavDestination.SETTINGS) },
             onCockpitLongPress = { showThemeSelectorDialog() },
             onCockpitLongPressAnchor = { anchor -> showThemeSelectorDialog(anchor) }

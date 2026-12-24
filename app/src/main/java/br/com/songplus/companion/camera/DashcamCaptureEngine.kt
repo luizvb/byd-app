@@ -27,6 +27,33 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
+data class SentryMotionEvent(
+    val timestampMs: Long,
+    val cameraIndex: Int, // 0 = general/grid, 1..4 = Frontal/Traseira/Esquerda/Direita
+    val cameraLabel: String,
+    val diffPercent: Float,
+    val message: String,
+    val clipName: String? = null
+)
+
+data class CameraLiveTelemetry(
+    val isAvm: Boolean = false,
+    val isStreaming: Boolean = false,
+    val isPreviewOnly: Boolean = false,
+    val frameWidth: Int = 0,
+    val frameHeight: Int = 0,
+    val cameraCount: Int = 0,
+    val fps: Float = 0f,
+    val frameCount: Long = 0L,
+    val lastFrameTimestampMs: Long = 0L,
+    val perCameraMotionPercent: List<Float> = listOf(0f, 0f, 0f, 0f),
+    val overallMotionPercent: Float = 0f,
+    val lastMotionTimestampMs: Long = 0L,
+    val lastMotionCameraLabel: String = "",
+    val lastMotionPercent: Float = 0f,
+    val lastAlertMessage: String = ""
+)
+
 /**
  * Headless real-time Camera2 + MediaRecorder capture engine for BYD DiLink 3.0.
  *
@@ -37,6 +64,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  *     auto-pauses when SoC <= `sentryMinBatteryPercent`. On motion:
  *       * if loop recording is already active -> protects a copy in `sentry/`
  *       * if only Sentry is active -> opens MediaRecorder for `sentryClipSeconds` into `sentry/`
+ *   - Live preview (Sentry tab): streams all 4 AVM surround cameras (or Camera2) and computes
+ *     live per-camera motion telemetry in ANY gear (P, R, N, D) without requiring Park.
  *
  * Runs with zero UI preview surface required so it keeps recording with Waze/YouTube open.
  */
@@ -57,6 +86,25 @@ class DashcamCaptureEngine(
 
     private val _isSentryMonitoring = MutableStateFlow(false)
     val isSentryMonitoring: StateFlow<Boolean> = _isSentryMonitoring.asStateFlow()
+
+    private val _isLivePreviewActive = MutableStateFlow(false)
+    val isLivePreviewActive: StateFlow<Boolean> = _isLivePreviewActive.asStateFlow()
+
+    private val _telemetry = MutableStateFlow(CameraLiveTelemetry())
+    val telemetry: StateFlow<CameraLiveTelemetry> = _telemetry.asStateFlow()
+
+    private val _motionEvents = MutableStateFlow<List<SentryMotionEvent>>(emptyList())
+    val motionEvents: StateFlow<List<SentryMotionEvent>> = _motionEvents.asStateFlow()
+
+    private val perCameraSnapshots = arrayOfNulls<Pair<ByteArray, Long>>(4)
+    private var livePreviewClients: Int = 0
+    private var cam2FpsWindowStartMs: Long = 0L
+    private var cam2FpsWindowFrames: Int = 0
+    private var cam2CurrentFps: Float = 0f
+    private var cam2FrameCount: Long = 0L
+    private var cam2LastMotionTs: Long = 0L
+    private var cam2LastMotionPct: Float = 0f
+    private var cam2LastAlert: String = ""
 
     private var cameraThread: HandlerThread? = null
     private var cameraHandler: Handler? = null
@@ -87,7 +135,49 @@ class DashcamCaptureEngine(
             latestSnapshotTimestampMs = timestampMs
             latestSnapshotCameraId = cameraId
         }
+        override fun onCameraSnapshot(cameraIndex1Based: Int, jpeg: ByteArray, timestampMs: Long) {
+            val idx = cameraIndex1Based - 1
+            if (idx in perCameraSnapshots.indices) {
+                perCameraSnapshots[idx] = jpeg to timestampMs
+            }
+        }
+        override fun onTelemetry(telemetry: CameraLiveTelemetry) {
+            _telemetry.value = telemetry
+        }
+        override fun onMotionEvent(event: SentryMotionEvent) {
+            appendMotionEvent(event)
+        }
         override fun onAlert(message: String) { onSentryAlert?.invoke(message) }
+    }
+
+    private fun appendMotionEvent(event: SentryMotionEvent) {
+        val current = _motionEvents.value
+        _motionEvents.value = (listOf(event) + current).take(MAX_MOTION_EVENTS)
+    }
+
+    fun clearMotionEvents() {
+        _motionEvents.value = emptyList()
+    }
+
+    /** Returns the latest JPEG for camera 1..4 (or 0 for grid/combined snapshot). */
+    fun getLatestCameraSnapshot(cameraIndex1Based: Int): Pair<ByteArray, Long>? {
+        if (cameraIndex1Based in 1..4) {
+            perCameraSnapshots[cameraIndex1Based - 1]?.let { return it }
+        }
+        val combined = latestSnapshotJpeg
+        return if (combined != null && combined.isNotEmpty()) combined to latestSnapshotTimestampMs else null
+    }
+
+    /**
+     * Reference-counted live preview toggle used by the Sentry tab.
+     * Works in ANY gear (P, R, N, D) — never blocked on Park.
+     * When neither Dashcam nor Sentry recording is enabled, leaving the tab stops preview-only capture.
+     */
+    @Synchronized
+    fun setLivePreviewActive(active: Boolean): Pair<Boolean, String> {
+        livePreviewClients = if (active) (livePreviewClients + 1) else (livePreviewClients - 1).coerceAtLeast(0)
+        _isLivePreviewActive.value = livePreviewClients > 0
+        return syncFromPrefs()
     }
 
     /** True when the car exposes AVMCamera and the user did not pin a Camera2 id. */
@@ -139,25 +229,27 @@ class DashcamCaptureEngine(
     fun syncFromPrefs(): Pair<Boolean, String> {
         val wantDashcam = prefs.dashcamEnabled
         val wantSentry = prefs.sentryEnabled
+        val wantPreview = livePreviewClients > 0
 
-        if (!wantDashcam && !wantSentry) {
+        if (!wantDashcam && !wantSentry && !wantPreview) {
             stopAll("Câmera parada")
             return true to "Dashcam/Sentinela desligados."
         }
 
         if (!hasCameraPermission()) {
             stopAll("Permissão de Câmera pendente")
-            return false to "Conceda a permissão de Câmera para ativar a gravação."
+            return false to "Conceda a permissão de Câmera para ativar a visualização/gravação."
         }
 
-        if (wantSentry && !wantDashcam && manager.shouldPauseForLowBattery(getCurrentSocPercent())) {
+        if (wantSentry && !wantDashcam && !wantPreview && manager.shouldPauseForLowBattery(getCurrentSocPercent())) {
             val msg = "Sentinela pausado: bateria em ${getCurrentSocPercent()}% (limite ${prefs.sentryMinBatteryPercent}%)."
             stopAll(msg)
             return false to msg
         }
 
         if (shouldUseAvm()) {
-            if (wantSentry && !wantDashcam && manager.shouldPauseForLowBattery(getCurrentSocPercent())) {
+            val effectiveSentry = wantSentry && (wantDashcam || !manager.shouldPauseForLowBattery(getCurrentSocPercent()))
+            if (wantSentry && !wantDashcam && !effectiveSentry && !wantPreview) {
                 val msg = "Sentinela pausado: bateria em ${getCurrentSocPercent()}% (limite ${prefs.sentryMinBatteryPercent}%)."
                 stopAll(msg)
                 return false to msg
@@ -165,7 +257,11 @@ class DashcamCaptureEngine(
             val pipeline = avmPipeline ?: AvmRecordingPipeline(prefs, manager, getCurrentSocPercent, avmCallbacks)
                 .also { avmPipeline = it }
             closeCamera2Only()
-            if (pipeline.isStarted) pipeline.updateModes(wantDashcam, wantSentry) else pipeline.start(wantDashcam, wantSentry)
+            if (pipeline.isStarted) {
+                pipeline.updateModes(wantDashcam, wantSentry, wantPreview)
+            } else {
+                pipeline.start(wantDashcam, wantSentry, wantPreview)
+            }
             return true to _status.value
         } else {
             avmPipeline?.stop("Câmera parada")
@@ -183,7 +279,7 @@ class DashcamCaptureEngine(
         if (cameraDevice != null && activeCameraDesc?.id == chosen.id) {
             if (wantDashcam && !sessionModeIsRecording) {
                 startRecordingSession(isSentryEvent = false)
-            } else if (!wantDashcam && wantSentry && sessionModeIsRecording && !activeClipIsSentry) {
+            } else if (!wantDashcam && (wantSentry || wantPreview) && sessionModeIsRecording && !activeClipIsSentry) {
                 startSentryMonitorSession()
             } else if (!wantDashcam && wantSentry && !sessionModeIsRecording) {
                 _isSentryMonitoring.value = true
@@ -195,7 +291,7 @@ class DashcamCaptureEngine(
         stopAll("Abrindo câmera ${chosen.id}...")
         activeCameraDesc = chosen
         ensureThread()
-        openCamera(chosen, wantDashcam, wantSentry)
+        openCamera(chosen, wantDashcam, wantSentry || wantPreview)
         return true to _status.value
     }
 
@@ -205,6 +301,13 @@ class DashcamCaptureEngine(
     @Synchronized
     fun onBatterySocUpdated(socPercent: Int) {
         if (!prefs.sentryEnabled || prefs.dashcamEnabled) return
+        if (livePreviewClients > 0) {
+            // Keep live preview streaming when the Sentry tab is open; only pause Sentry alerts/recording.
+            if (manager.shouldPauseForLowBattery(socPercent) && avmPipeline?.isStarted == true) {
+                avmPipeline?.updateModes(dashcam = false, sentry = false, livePreview = true)
+            }
+            return
+        }
         if (avmPipeline?.isStarted == true) {
             if (manager.shouldPauseForLowBattery(socPercent)) {
                 val msg = "Sentinela pausado: bateria em $socPercent% (limite ${prefs.sentryMinBatteryPercent}%)."
@@ -219,6 +322,35 @@ class DashcamCaptureEngine(
                 stopAll(msg)
                 onSentryAlert?.invoke(msg)
             }
+        }
+    }
+
+    /**
+     * Protects the latest clip or immediately records a Sentry event MP4 if live preview is active.
+     */
+    @Synchronized
+    fun recordManualSentryClip(): Pair<Boolean, String> {
+        avmPipeline?.takeIf { it.isStarted }?.let { p ->
+            val res = p.startManualSentryRecording()
+            if (res.first) {
+                _status.value = res.second
+                onSentryAlert?.invoke(res.second)
+            }
+            return res
+        }
+        if (_isRecording.value && !activeClipIsSentry) {
+            val saved = saveManualEventClip()
+            return if (saved != null) true to "Evento salvo: ${saved.name}" else false to "Falha ao salvar evento."
+        }
+        if (cameraDevice != null && !sessionModeIsRecording) {
+            startRecordingSession(isSentryEvent = true)
+            return true to "Gravando evento Sentinela (${prefs.sentryClipSeconds}s)"
+        }
+        val promoted = saveManualEventClip()
+        return if (promoted != null) {
+            true to "Evento salvo: ${promoted.name}"
+        } else {
+            false to "Nenhum clipe ou câmera ativa para gravar evento."
         }
     }
 
@@ -275,6 +407,7 @@ class DashcamCaptureEngine(
         sessionModeIsRecording = false
         _isRecording.value = false
         _isSentryMonitoring.value = false
+        _telemetry.value = CameraLiveTelemetry()
         _status.value = reason
         stopThread()
     }
@@ -455,7 +588,7 @@ class DashcamCaptureEngine(
         val recSurface = recorder.surface
         targets.add(recSurface)
 
-        val attachMotionReader = (prefs.sentryEnabled || prefs.webServerEnabled || prefs.cloudSyncEnabled) && imageReader != null
+        val attachMotionReader = (prefs.sentryEnabled || livePreviewClients > 0 || prefs.webServerEnabled || prefs.cloudSyncEnabled) && imageReader != null
         val readerSurface = if (attachMotionReader) imageReader?.surface else null
         if (readerSurface != null) {
             targets.add(readerSurface)
@@ -592,21 +725,34 @@ class DashcamCaptureEngine(
 
     private fun handleMotionImage(image: Image) {
         val now = System.currentTimeMillis()
-        if ((prefs.webServerEnabled || prefs.cloudSyncEnabled) && now - lastSnapshotCaptureMs >= 4_000L) {
+        cam2FrameCount++
+        cam2FpsWindowFrames++
+        if (cam2FpsWindowStartMs == 0L) cam2FpsWindowStartMs = now
+        val elapsedFps = now - cam2FpsWindowStartMs
+        if (elapsedFps >= 1_000L) {
+            cam2CurrentFps = (cam2FpsWindowFrames * 1000f) / elapsedFps.toFloat()
+            cam2FpsWindowFrames = 0
+            cam2FpsWindowStartMs = now
+        }
+
+        val snapInterval = if (livePreviewClients > 0) 300L else 4_000L
+        if ((livePreviewClients > 0 || prefs.webServerEnabled || prefs.cloudSyncEnabled) && now - lastSnapshotCaptureMs >= snapInterval) {
             lastSnapshotCaptureMs = now
             val jpeg = encodeYuvImageToJpeg(image, quality = 68)
             if (jpeg != null && jpeg.isNotEmpty()) {
                 latestSnapshotJpeg = jpeg
                 latestSnapshotTimestampMs = now
                 latestSnapshotCameraId = activeCameraDesc?.id
+                perCameraSnapshots[0] = jpeg to now
             }
         }
-        if (!prefs.sentryEnabled) return
-        if (now - lastAnalysisMs < 800L) return
+        if (!prefs.sentryEnabled && livePreviewClients == 0) return
+        if (now - lastAnalysisMs < 600L) return
         lastAnalysisMs = now
 
         val soc = getCurrentSocPercent()
-        if (!prefs.dashcamEnabled && manager.shouldPauseForLowBattery(soc)) {
+        val sentryPaused = prefs.sentryEnabled && !prefs.dashcamEnabled && manager.shouldPauseForLowBattery(soc)
+        if (sentryPaused && livePreviewClients == 0) {
             val msg = "Sentinela pausado: bateria em $soc% (limite ${prefs.sentryMinBatteryPercent}%)."
             cameraHandler?.post { stopAll(msg) }
             onSentryAlert?.invoke(msg)
@@ -619,29 +765,67 @@ class DashcamCaptureEngine(
         if (prev == null) return
 
         val diff = MotionDetector.computeFrameDiffPercent(prev, currSample)
+        _telemetry.value = CameraLiveTelemetry(
+            isAvm = false,
+            isStreaming = true,
+            isPreviewOnly = livePreviewClients > 0 && !prefs.dashcamEnabled && !prefs.sentryEnabled,
+            frameWidth = image.width,
+            frameHeight = image.height,
+            cameraCount = 1,
+            fps = cam2CurrentFps,
+            frameCount = cam2FrameCount,
+            lastFrameTimestampMs = now,
+            perCameraMotionPercent = listOf(diff, 0f, 0f, 0f),
+            overallMotionPercent = diff,
+            lastMotionTimestampMs = cam2LastMotionTs,
+            lastMotionCameraLabel = activeCameraDesc?.facingLabel ?: "Câmera",
+            lastMotionPercent = cam2LastMotionPct,
+            lastAlertMessage = cam2LastAlert
+        )
         if (!MotionDetector.isMotionTriggered(diff, prefs.sentryMotionThresholdPercent)) return
 
-        // Cooldown of 25s between Sentry event triggers
-        if (now - lastMotionEventMs < 25_000L) return
+        // Cooldown of 25s for Sentry event triggers, 4s for live preview events
+        val cooldownMs = if (prefs.sentryEnabled && !sentryPaused) 25_000L else 4_000L
+        if (now - lastMotionEventMs < cooldownMs) return
         lastMotionEventMs = now
 
-        val alertMsg = "Sentinela: movimento detectado (${"%.1f".format(diff)}%)!"
-        onSentryAlert?.invoke(alertMsg)
-
-        if (sessionModeIsRecording) {
-            // If loop recording is already running, protect the latest finalized clip without breaking the loop
-            if (!activeClipIsSentry) {
-                manager.latestLoopClip()?.let { manager.promoteClipToSentry(it, label = "motion") }
-                _status.value = "$alertMsg Clipe anterior protegido."
-            }
+        val diffStr = "%.1f".format(java.util.Locale("pt", "BR"), diff)
+        val camLabel = activeCameraDesc?.facingLabel ?: "Câm ${activeCameraDesc?.id ?: "0"}"
+        val alertMsg = if (prefs.sentryEnabled && !sentryPaused) {
+            "Sentinela: movimento detectado ($diffStr%)!"
         } else {
-            // Pure Sentry mode: start recording a real MP4 event clip
-            cameraHandler?.post {
-                if (cameraDevice != null && !sessionModeIsRecording && prefs.sentryEnabled) {
-                    startRecordingSession(isSentryEvent = true)
+            "Movimento detectado ($diffStr%)"
+        }
+        cam2LastMotionTs = now
+        cam2LastMotionPct = diff
+        cam2LastAlert = alertMsg
+
+        var clipName: String? = null
+        if (prefs.sentryEnabled && !sentryPaused) {
+            onSentryAlert?.invoke(alertMsg)
+            if (sessionModeIsRecording) {
+                if (!activeClipIsSentry) {
+                    clipName = manager.latestLoopClip()?.let { manager.promoteClipToSentry(it, label = "motion") }?.name
+                    _status.value = "$alertMsg Clipe anterior protegido."
+                }
+            } else {
+                cameraHandler?.post {
+                    if (cameraDevice != null && !sessionModeIsRecording && prefs.sentryEnabled) {
+                        startRecordingSession(isSentryEvent = true)
+                    }
                 }
             }
         }
+        appendMotionEvent(
+            SentryMotionEvent(
+                timestampMs = now,
+                cameraIndex = 1,
+                cameraLabel = camLabel,
+                diffPercent = diff,
+                message = alertMsg,
+                clipName = clipName
+            )
+        )
     }
 
     private fun encodeYuvImageToJpeg(image: Image, quality: Int = 68): ByteArray? = runCatching {
@@ -737,5 +921,9 @@ class DashcamCaptureEngine(
         }
         runCatching { rec.reset() }
         runCatching { rec.release() }
+    }
+
+    companion object {
+        const val MAX_MOTION_EVENTS = 30
     }
 }

@@ -578,6 +578,11 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("split_hide_status_bar", false)
         set(value) = prefs.edit().putBoolean("split_hide_status_bar", value).apply()
 
+    /** Automatically exit split so the reverse/360° camera opens 100% fullscreen, then restore split. */
+    var splitAutoFullscreenOnReverse: Boolean
+        get() = prefs.getBoolean("split_auto_fullscreen_on_reverse", true)
+        set(value) = prefs.edit().putBoolean("split_auto_fullscreen_on_reverse", value).apply()
+
     /** When true, use independent custom bounds ("l,t,r,b") for App 1 and App 2. */
     var splitFreeformManualEnabled: Boolean
         get() = prefs.getBoolean("split_freeform_manual_enabled", false)

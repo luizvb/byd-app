@@ -376,6 +376,7 @@ class MainActivity : AppCompatActivity() {
             onWidgets = { go(HmiNavDestination.WIDGETS) },
             onClimate = { go(HmiNavDestination.CLIMATE) },
             onMap = { go(HmiNavDestination.MAP) },
+            onSentry = { go(HmiNavDestination.SENTRY) },
             onSettings = { /* already on Settings */ },
             onCockpitLongPress = { selectConfigTab(4) }
         )
@@ -578,6 +579,7 @@ class MainActivity : AppCompatActivity() {
             binding.switchAutoBoot.isChecked = prefs.autoApplyOnBoot
             binding.switchSplitResizeHandle.isChecked = prefs.splitResizeHandleEnabled
             binding.switchSplitAutoBoot.isChecked = prefs.autoLaunchSplitOnBoot
+            binding.switchSplitReverseFullscreen.isChecked = prefs.splitAutoFullscreenOnReverse
 
             binding.switchHotDayStart.isChecked = prefs.hotDayStartEnabled
             binding.switchSeatAuto.isChecked = prefs.seatAutoTempEnabled
@@ -1098,6 +1100,26 @@ class MainActivity : AppCompatActivity() {
             if (!isSyncingUi) prefs.autoLaunchSplitOnBoot = checked
         }
 
+        binding.switchSplitReverseFullscreen.setOnCheckedChangeListener { _, checked ->
+            if (!isSyncingUi) prefs.splitAutoFullscreenOnReverse = checked
+        }
+
+        binding.btnSplitCloseNow.setOnClickListener {
+            val svc = companionService
+            if (svc == null) {
+                toast("Serviço ainda inicializando...")
+                return@setOnClickListener
+            }
+            binding.tvSplitLog.text = "Fechando Split..."
+            binding.tvSplitLog.visibility = View.VISIBLE
+            lifecycleScope.launch {
+                val res = svc.splitManager.exitSplit()
+                binding.tvSplitLog.text = res.message
+                binding.tvSplitLog.visibility = if (res.message.isBlank()) View.GONE else View.VISIBLE
+                toast(res.message.lines().firstOrNull().orEmpty().ifBlank { "Split fechado." })
+            }
+        }
+
         binding.btnSplitTestNow.setOnClickListener {
             val svc = companionService
             if (svc == null) {
@@ -1120,7 +1142,17 @@ class MainActivity : AppCompatActivity() {
             SplitDialogs.showSplitComposerDialog(
                 context = this,
                 prefs = prefs,
-                splitPresetRepo = repo
+                splitPresetRepo = repo,
+                isSplitActive = companionService?.splitManager?.hasActiveOrSuspendedSplit == true,
+                onExitSplit = {
+                    val svc = companionService ?: return@showSplitComposerDialog
+                    lifecycleScope.launch {
+                        val res = svc.splitManager.exitSplit()
+                        binding.tvSplitLog.text = res.message
+                        binding.tvSplitLog.visibility = if (res.message.isBlank()) View.GONE else View.VISIBLE
+                        toast(res.message.lines().firstOrNull().orEmpty())
+                    }
+                }
             ) { pkg1, pkg2, ratio, orientation ->
                 prefs.app1Package = pkg1
                 prefs.app2Package = pkg2
@@ -1356,7 +1388,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.btnLiveCameras.setOnClickListener { showLiveCameraDialog() }
+        binding.btnLiveCameras.setOnClickListener {
+            HmiNavigator.navigate(this, HmiNavDestination.SENTRY)
+        }
 
         binding.btnSaveCameraEvent.setOnClickListener {
             val saved = companionService?.dashcamEngine?.saveManualEventClip()

@@ -48,6 +48,7 @@ import br.com.songplus.companion.overlay.FloatingOverlayManager
 import br.com.songplus.companion.overlay.SystemNavBarController
 import br.com.songplus.companion.split.FreeformSplitManager
 import br.com.songplus.companion.tts.VehicleTtsManager
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -92,6 +93,7 @@ class CompanionService : Service() {
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var adbMonitorJob: Job? = null
     private var telemetryPollJob: Job? = null
+    private var reverseGearWatchJob: Job? = null
     private var cloudSyncJob: Job? = null
     private var wakeLaunchJob: Job? = null
     private val adbCheckTrigger = Channel<Unit>(Channel.CONFLATED)
@@ -243,6 +245,8 @@ class CompanionService : Service() {
         autonomyRepo = AutonomyHistoryRepository(this)
         adbClient = LocalAdbClient(this)
         vehicleController = BydVehicleController(adbClient, prefs, stateStore)
+        vehicleController.writeLogger.attachPersistence(File(filesDir, "pending_write_logs.json"))
+        vehicleController.writeLogger.installCrashHandler()
         splitManager = FreeformSplitManager(this, adbClient, prefs)
         audioManager = BassBoostEqualizerManager(prefs)
         ttsManager = VehicleTtsManager(this, prefs)
@@ -299,7 +303,7 @@ class CompanionService : Service() {
                     isSplitActive = splitManager.activeSession != null
                 )
             }
-            if (splitManager.activeSession != null) {
+            if (splitManager.hasActiveOrSuspendedSplit) {
                 serviceScope.launch(Dispatchers.IO) {
                     splitManager.onForegroundPackageChanged(pkg)
                 }
@@ -480,6 +484,7 @@ class CompanionService : Service() {
         observeStateForNavBar()
         startAdbMonitor()
         startTelemetryPolling()
+        startReverseGearWatcher()
         startCloudSyncLoop()
 
         if (prefs.routeTrackingEnabled && routeTracker.hasLocationPermission()) {
@@ -594,6 +599,9 @@ class CompanionService : Service() {
                         withContext(Dispatchers.IO) { autonomyRepo.recordIfChanged(snap) }
                         reading.socPercent?.let { dashcamEngine.onBatterySocUpdated(it) }
                         lastFullPollMs = System.currentTimeMillis()
+                        reading.gear?.let { gear ->
+                            splitManager.onGearChanged(gear, SongPlusAccessibilityService.currentForegroundPackage)
+                        }
                         lastGear = reading.gear ?: lastGear
                     } else if (fg) {
                         // Fast 1-batch autonomy & gear refresh between full polls while UI is visible
@@ -601,6 +609,9 @@ class CompanionService : Service() {
                         tripTracker.onLiveTelemetry(quick)
                         quick.socPercent?.let { dashcamEngine.onBatterySocUpdated(it) }
                         val gear = quick.gear
+                        if (gear != null) {
+                            splitManager.onGearChanged(gear, SongPlusAccessibilityService.currentForegroundPackage)
+                        }
                         if (gear != null && lastGear != null && gear != lastGear) {
                             forceNextFullPoll = true
                             lastGear = gear
@@ -609,6 +620,9 @@ class CompanionService : Service() {
                         if (gear != null) lastGear = gear
                     } else {
                         val gear = vehicleController.autoservice.readGearQuick()
+                        if (gear != null) {
+                            splitManager.onGearChanged(gear, SongPlusAccessibilityService.currentForegroundPackage)
+                        }
                         if (gear != null && lastGear != null && gear != lastGear) {
                             forceNextFullPoll = true
                             lastGear = gear
@@ -627,6 +641,36 @@ class CompanionService : Service() {
                     withTimeoutOrNull(sleepMs) { telemetryTrigger.receive() }
                 } else {
                     withTimeoutOrNull(3_000L) { telemetryTrigger.receive() }
+                }
+            }
+        }
+    }
+
+    /**
+     * Lightweight 400ms gear watcher that ONLY runs while a split screen is active or temporarily
+     * suspended for reverse, so shifting into `R` exits split quickly for a 100% fullscreen camera
+     * and shifting out of `R` restores the exact previous split.
+     */
+    private fun startReverseGearWatcher() {
+        reverseGearWatchJob?.cancel()
+        reverseGearWatchJob = serviceScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                if (prefs.splitAutoFullscreenOnReverse && splitManager.hasActiveOrSuspendedSplit) {
+                    val fgPkg = SongPlusAccessibilityService.currentForegroundPackage
+                    if (adbClient.isConnected() && !adbClient.isUserActivityRecent()) {
+                        val gear = runCatching { vehicleController.autoservice.readGearQuick() }.getOrNull()
+                        if (gear != null) {
+                            stateStore.update { if (it.gear != gear) it.copy(gear = gear) else it }
+                            splitManager.onGearChanged(gear, fgPkg)
+                        } else {
+                            splitManager.checkPendingReverseRestore(fgPkg)
+                        }
+                    } else {
+                        splitManager.checkPendingReverseRestore(fgPkg)
+                    }
+                    delay(400L)
+                } else {
+                    delay(1_200L)
                 }
             }
         }
@@ -658,6 +702,7 @@ class CompanionService : Service() {
             adbClient.connectionState.collectLatest { state ->
                 val isConnected = state is AdbConnectionState.Connected
                 if (isConnected && !wasConnected) {
+                    serviceScope.launch { vehicleController.writeLogger.flushPending() }
                     // Immediately fetch live autonomy & button states upon ADB connection
                     requestTelemetryRefreshNow()
                     grantCameraPermissionsViaAdb()
@@ -677,6 +722,16 @@ class CompanionService : Service() {
                     }
                 }
                 wasConnected = isConnected
+                if (state is AdbConnectionState.Error) {
+                    vehicleController.writeLogger.recordError(
+                        actionLabel = "ADB_CONNECTION",
+                        mode = "adb_error",
+                        message = state.message,
+                        rawStderr = "${state.host}:${state.port} ${state.message}",
+                        throttleKey = "adb_err_${state.message.take(40)}",
+                        throttleMs = 60_000L
+                    )
+                }
                 if (!isConnected && state !is AdbConnectionState.Connecting) {
                     if (stateStore.current.telemetryLive) {
                         stateStore.update { it.copy(telemetryLive = false) }
@@ -859,9 +914,13 @@ class CompanionService : Service() {
 
         override fun onSplit() {
             serviceScope.launch {
-                val preset = splitPresetRepo.loadAll().firstOrNull()
-                val res = if (preset != null) splitManager.launchPreset(preset)
-                else splitManager.launchCustomSplit()
+                val res = if (splitManager.hasActiveOrSuspendedSplit) {
+                    splitManager.exitSplit()
+                } else {
+                    val preset = splitPresetRepo.loadAll().firstOrNull()
+                    if (preset != null) splitManager.launchPreset(preset)
+                    else splitManager.launchCustomSplit()
+                }
                 notifySplitResult(res)
             }
         }
@@ -1110,6 +1169,13 @@ class CompanionService : Service() {
                     }
                 }
 
+                override fun onExitSplit() {
+                    serviceScope.launch {
+                        val res = splitManager.exitSplit()
+                        notifySplitResult(res)
+                    }
+                }
+
                 override fun onDismissHandle() {
                     overlayManager.hideSplitResizeHandle()
                 }
@@ -1274,7 +1340,11 @@ class CompanionService : Service() {
                 when {
                     climateCmd != null -> vehicleController.executeClimateCommand(climateCmd).summary
                     action != null -> vehicleController.executeAction(action).summary
-                    else -> "Comando desconhecido: $cmdKey"
+                    else -> {
+                        val msg = "Comando desconhecido: $cmdKey"
+                        vehicleController.writeLogger.recordError(cmdKey, "remote_unknown_cmd", msg)
+                        msg
+                    }
                 }
             }
         }
@@ -1333,6 +1403,7 @@ class CompanionService : Service() {
         SongPlusAccessibilityService.onForegroundPackageChanged = null
         cloudSyncJob?.cancel()
         telemetryPollJob?.cancel()
+        reverseGearWatchJob?.cancel()
         adbMonitorJob?.cancel()
         wakeLaunchJob?.cancel()
         runCatching { unregisterReceiver(audioSessionReceiver) }

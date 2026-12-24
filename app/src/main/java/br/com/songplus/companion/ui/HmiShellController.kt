@@ -21,6 +21,7 @@ enum class HmiNavDestination {
     WIDGETS,
     CLIMATE,
     MAP,
+    SENTRY,
     SETTINGS
 }
 
@@ -40,6 +41,7 @@ object HmiShellController {
         val onWidgets: () -> Unit,
         val onClimate: () -> Unit,
         val onMap: () -> Unit,
+        val onSentry: () -> Unit,
         val onSettings: () -> Unit,
         val onCockpitLongPress: (() -> Unit)? = null,
         val onCockpitLongPressAnchor: ((View) -> Unit)? = null
@@ -92,6 +94,7 @@ object HmiShellController {
         pill.btnOceanNavWidgets.setOnClickListener { callbacks.onWidgets() }
         pill.btnOceanNavClimate.setOnClickListener { callbacks.onClimate() }
         pill.btnOceanNavMap.setOnClickListener { callbacks.onMap() }
+        pill.btnOceanNavSentry.setOnClickListener { callbacks.onSentry() }
         pill.btnOceanNavSettings.setOnClickListener { callbacks.onSettings() }
     }
 
@@ -132,6 +135,21 @@ object HmiShellController {
         } else {
             pill.btnOceanNavMap.text = "Mapa"
             styleOceanTab(pill.btnOceanNavMap, mapActive)
+        }
+
+        val sentryActive = active == HmiNavDestination.SENTRY
+        if ((snapshot.sentryArmed || snapshot.dashcamRecording) && !sentryActive) {
+            pill.btnOceanNavSentry.text = "● Sentry"
+            pill.btnOceanNavSentry.setBackgroundResource(
+                if (snapshot.dashcamRecording) R.drawable.bg_ocean_pill_mint else R.drawable.bg_seg_warm_active
+            )
+            pill.btnOceanNavSentry.setTextColor(
+                if (snapshot.dashcamRecording) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.ON_SECONDARY
+            )
+            pill.btnOceanNavSentry.typeface = HmiFonts.SANS_BOLD
+        } else {
+            pill.btnOceanNavSentry.text = "Sentry"
+            styleOceanTab(pill.btnOceanNavSentry, sentryActive)
         }
     }
 
@@ -258,9 +276,10 @@ object HmiShellController {
                 topBar.btnToggleBoard,
                 topBar.btnNavClimate,
                 topBar.btnOpenRouteMap,
+                topBar.btnNavSentry,
                 topBar.btnOpenSettings
             ),
-            sizeDp = 16
+            sizeDp = 15
         )
 
         topBar.btnNavCockpit.setOnClickListener { callbacks.nav.onCockpit() }
@@ -280,6 +299,7 @@ object HmiShellController {
         topBar.btnToggleBoard.setOnClickListener { callbacks.nav.onWidgets() }
         topBar.btnNavClimate.setOnClickListener { callbacks.nav.onClimate() }
         topBar.btnOpenRouteMap.setOnClickListener { callbacks.nav.onMap() }
+        topBar.btnNavSentry.setOnClickListener { callbacks.nav.onSentry() }
         topBar.btnOpenSettings.setOnClickListener { callbacks.nav.onSettings() }
 
         callbacks.onLeftPillClick?.let { cb -> topBar.btnGreetingArea.setOnClickListener { cb() } }
@@ -335,6 +355,20 @@ object HmiShellController {
         } else {
             topBar.btnOpenRouteMap.text = "Mapa"
             styleObsidianTab(topBar.btnOpenRouteMap, mapActive)
+        }
+
+        val sentryActive = active == HmiNavDestination.SENTRY
+        if ((snapshot.sentryArmed || snapshot.dashcamRecording) && !sentryActive) {
+            topBar.btnNavSentry.text = "● Sentry"
+            topBar.btnNavSentry.setBackgroundResource(
+                if (snapshot.dashcamRecording) R.drawable.bg_seg_active else R.drawable.bg_seg_warm_active
+            )
+            val fg = if (snapshot.dashcamRecording) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SECONDARY
+            topBar.btnNavSentry.setTextColor(fg)
+            HmiUiUtils.setCompoundTint(topBar.btnNavSentry, fg)
+        } else {
+            topBar.btnNavSentry.text = "Sentry"
+            styleObsidianTab(topBar.btnNavSentry, sentryActive)
         }
     }
 

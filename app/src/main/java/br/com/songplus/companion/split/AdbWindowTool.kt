@@ -35,6 +35,10 @@ import kotlin.math.abs
  *       single <pkg> <l> <t> <r> <b>
  *   app_process /system/bin br.com.songplus.companion.split.AdbWindowTool \
  *       fullscreen <pkg>
+ *   app_process /system/bin br.com.songplus.companion.split.AdbWindowTool \
+ *       native_exit [focusPkg]
+ *   app_process /system/bin br.com.songplus.companion.split.AdbWindowTool \
+ *       hide_freeform <pkg1> <pkg2> [cameraPkg]
  */
 object AdbWindowTool {
 
@@ -63,7 +67,7 @@ object AdbWindowTool {
     @JvmStatic
     fun main(args: Array<String>) {
         if (args.isEmpty()) {
-            println("ERR usage: split|resize|native_split|native_resize <pkg1> <l1> <t1> <r1> <b1> <pkg2> <l2> <t2> <r2> <b2> | native_dock|single <pkg> <l> <t> <r> <b> | fullscreen <pkg>")
+            println("ERR usage: split|resize|native_split|native_resize <pkg1> <l1> <t1> <r1> <b1> <pkg2> <l2> <t2> <r2> <b2> | native_dock|single <pkg> <l> <t> <r> <b> | fullscreen <pkg> | native_exit [focusPkg] | hide_freeform <pkg1> <pkg2> [cameraPkg]")
             return
         }
         val cmd = args[0]
@@ -315,6 +319,87 @@ object AdbWindowTool {
                     println("APP1: $pkg#${found.taskId} mode2=$pipRes | ${describeTaskInfo(after)}")
                 }
 
+                "native_exit" -> {
+                    val focusPkg = args.getOrNull(1)?.takeIf { it.isNotBlank() }
+                    val dismissLog = dismissAllNativeSplitStacks(iAtm, focusPkg)
+                    Thread.sleep(160)
+
+                    var focusLog = "no_focus"
+                    if (focusPkg != null) {
+                        val focusInfo = findTaskInfo(iAtm, focusPkg)
+                        if (focusInfo != null) {
+                            if (focusInfo.windowingMode != "fullscreen") {
+                                val (modeRes, _) = switchWindowingMode(
+                                    iAtm = iAtm,
+                                    info = focusInfo,
+                                    targetMode = WINDOWING_MODE_FULLSCREEN,
+                                    boundsToApply = Rect(),
+                                    reorderToFront = true
+                                )
+                                focusLog = "$focusPkg#${focusInfo.taskId}:$modeRes"
+                            } else {
+                                focusLog = "$focusPkg#${focusInfo.taskId}:already_full"
+                            }
+                            bringToFront(iAtm, findTaskInfo(iAtm, focusPkg) ?: focusInfo)
+                        } else {
+                            focusLog = "$focusPkg:not_found"
+                        }
+                        Thread.sleep(80)
+                    }
+
+                    val remainingSplit = getAllStacks(iAtm).count { isSplitScreenMode(extractWindowingMode(it)) }
+                    println(if (remainingSplit == 0) "OK_NATIVE_EXIT" else "ERR_NATIVE_EXIT")
+                    println("EXIT: $dismissLog | focus=$focusLog | remainingSplit=$remainingSplit")
+                }
+
+                "hide_freeform" -> {
+                    if (args.size < 3) {
+                        println("ERR usage: hide_freeform <pkg1> <pkg2> [cameraPkg]")
+                        return
+                    }
+                    val pkg1 = args[1]
+                    val pkg2 = args[2]
+                    val cameraPkg = args.getOrNull(3)?.takeIf { it.isNotBlank() }
+                    val logs = mutableListOf<String>()
+                    for (pkg in listOf(pkg1, pkg2)) {
+                        val info = findTaskInfo(iAtm, pkg)
+                        if (info != null && info.windowingMode == "freeform") {
+                            val (modeRes, _) = switchWindowingMode(
+                                iAtm = iAtm,
+                                info = info,
+                                targetMode = WINDOWING_MODE_FULLSCREEN,
+                                boundsToApply = Rect(),
+                                reorderToFront = false
+                            )
+                            logs.add("$pkg#${info.taskId}:$modeRes")
+                        } else if (info != null) {
+                            logs.add("$pkg#${info.taskId}:${info.windowingMode}")
+                        }
+                    }
+                    Thread.sleep(100)
+                    if (cameraPkg != null) {
+                        val camInfo = findTaskInfo(iAtm, cameraPkg)
+                        if (camInfo != null) {
+                            if (camInfo.windowingMode != "fullscreen") {
+                                switchWindowingMode(
+                                    iAtm = iAtm,
+                                    info = camInfo,
+                                    targetMode = WINDOWING_MODE_FULLSCREEN,
+                                    boundsToApply = Rect(),
+                                    reorderToFront = true
+                                )
+                            }
+                            bringToFront(iAtm, findTaskInfo(iAtm, cameraPkg) ?: camInfo)
+                            logs.add("cam=$cameraPkg#${camInfo.taskId}")
+                        }
+                    }
+                    val remainingFreeform = listOf(pkg1, pkg2).count {
+                        findTaskInfo(iAtm, it)?.windowingMode == "freeform"
+                    }
+                    println(if (remainingFreeform == 0) "OK_HIDE_FREEFORM" else "ERR_HIDE_FREEFORM")
+                    println("HIDE: ${logs.joinToString(" ")} | remainingFreeform=$remainingFreeform")
+                }
+
                 "fullscreen" -> {
                     if (args.size < 2) {
                         println("ERR usage: fullscreen <pkg>")
@@ -326,18 +411,15 @@ object AdbWindowTool {
                         println("ERR_FULLSCREEN $pkg taskId=NOT_FOUND")
                         return
                     }
-                    if (isSplitScreenMode(found.windowingMode)) {
-                        invokeQuietly(
-                            iAtm,
-                            "dismissSplitScreenMode",
-                            arrayOf(Boolean::class.javaPrimitiveType!!),
-                            arrayOf(true)
-                        )
-                        Thread.sleep(100)
+                    val anySplit = getAllStacks(iAtm).any { isSplitScreenMode(extractWindowingMode(it)) }
+                    if (anySplit || isSplitScreenMode(found.windowingMode)) {
+                        dismissAllNativeSplitStacks(iAtm, pkg)
+                        Thread.sleep(140)
                     }
+                    val refreshed = findTaskInfo(iAtm, pkg) ?: found
                     val (modeRes, usedWct) = switchWindowingMode(
                         iAtm = iAtm,
-                        info = found,
+                        info = refreshed,
                         targetMode = WINDOWING_MODE_FULLSCREEN,
                         boundsToApply = Rect(),
                         reorderToFront = true
@@ -346,7 +428,7 @@ object AdbWindowTool {
                         Thread.sleep(100)
                     }
                     val after = findTaskInfo(iAtm, pkg)
-                    bringToFront(iAtm, after ?: found)
+                    bringToFront(iAtm, after ?: refreshed)
                     val ok = after != null && after.windowingMode == "fullscreen"
                     println(if (ok) "OK_FULLSCREEN" else "ERR_FULLSCREEN")
                     println("APP1: $pkg#${found.taskId} mode1=$modeRes | ${describeTaskInfo(after)}")
@@ -922,6 +1004,71 @@ object AdbWindowTool {
         if (info == null) return "bounds=?"
         val boundsStr = info.bounds?.toString() ?: "?"
         return "stack#${info.stackOrRootId} mode=${info.windowingMode} bounds=$boundsStr"
+    }
+
+    private fun dismissAllNativeSplitStacks(iAtm: Any, focusPkg: String?): String {
+        val parts = mutableListOf<String>()
+        val focusInfo = focusPkg?.let { findTaskInfo(iAtm, it) }
+        val toTop = when (focusInfo?.windowingMode) {
+            "split-screen-secondary" -> false
+            else -> true
+        }
+
+        val dismissRes = invokeBySignature(
+            iAtm,
+            "dismissSplitScreenMode",
+            listOf(
+                arrayOf<Class<*>>(Boolean::class.javaPrimitiveType!!),
+                emptyArray()
+            ),
+            listOf(
+                arrayOf<Any>(toTop),
+                emptyArray()
+            )
+        )
+        parts.add("dismiss($toTop)=$dismissRes")
+        Thread.sleep(120)
+
+        // Fallback: explicitly move any remaining split-screen tasks to FULLSCREEN
+        val remaining = getAllStacks(iAtm).filter { isSplitScreenMode(extractWindowingMode(it)) }
+        if (remaining.isNotEmpty()) {
+            // Try shell dismiss/toggle first on some DiLink builds
+            for (stack in remaining) {
+                val stackId = readIntField(stack, "stackId") ?: readIntField(stack, "taskId") ?: -1
+                val taskIds = (readField(stack, "taskIds") as? IntArray)
+                    ?: (readField(stack, "childTaskIds") as? IntArray)
+                val targetTaskId = taskIds?.lastOrNull() ?: stackId
+                if (targetTaskId > 0) {
+                    val info = TaskInfoCompat(
+                        taskId = targetTaskId,
+                        stackOrRootId = stackId,
+                        token = readField(stack, "token"),
+                        windowingMode = extractWindowingMode(stack),
+                        bounds = (readField(stack, "bounds") as? Rect)?.let { Rect(it) },
+                        isVisible = true
+                    )
+                    val (wmRes, _) = switchWindowingMode(
+                        iAtm = iAtm,
+                        info = info,
+                        targetMode = WINDOWING_MODE_FULLSCREEN,
+                        boundsToApply = Rect(),
+                        reorderToFront = (focusPkg != null && focusInfo?.taskId == targetTaskId)
+                    )
+                    parts.add("task#$targetTaskId:$wmRes")
+                }
+            }
+            // Retry with opposite toTop in case primary/secondary ordering was inverted on vendor ROM
+            if (getAllStacks(iAtm).any { isSplitScreenMode(extractWindowingMode(it)) }) {
+                val retryRes = invokeBySignature(
+                    iAtm,
+                    "dismissSplitScreenMode",
+                    listOf(arrayOf<Class<*>>(Boolean::class.javaPrimitiveType!!)),
+                    listOf(arrayOf<Any>(!toTop))
+                )
+                parts.add("dismiss(${!toTop})=$retryRes")
+            }
+        }
+        return parts.joinToString(" ")
     }
 
     private fun readField(obj: Any, name: String): Any? = runCatching {

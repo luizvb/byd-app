@@ -67,7 +67,7 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Center: Canonical 5-Tab Primary Shell Navigation Rail -->
+    <!-- Center: Canonical 6-Tab Primary Shell Navigation Rail -->
     <LinearLayout
         android:id="@+id/obsidianNavRail"
         android:layout_width="wrap_content"
@@ -110,6 +110,14 @@
             android:drawableStart="@drawable/ic_map"
             android:drawableTint="@color/obsidian_on_surface_variant"
             android:text="Mapa" />
+
+        <TextView
+            android:id="@+id/btnNavSentry"
+            style="@style/Widget.SongPlus.Obsidian.NavTab"
+            android:layout_marginStart="2dp"
+            android:drawableStart="@drawable/ic_sentry"
+            android:drawableTint="@color/obsidian_on_surface_variant"
+            android:text="Sentry" />
 
         <TextView
             android:id="@+id/btnOpenSettings"

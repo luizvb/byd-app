@@ -139,4 +139,36 @@ object AvmFrameCropper {
         }
         return out
     }
+
+    /**
+     * Zero-copy sub-sampled luma extractor for a single camera inside an NV21 strip frame.
+     * Used to run per-camera motion analysis on all 4 surround cameras simultaneously.
+     */
+    fun sampleCameraLuma(
+        stripNv21: ByteArray,
+        stripWidth: Int,
+        height: Int,
+        camCount: Int,
+        camIndex: Int,
+        step: Int = 16
+    ): ByteArray {
+        val camW = stripWidth / camCount
+        val x0 = (camW * camIndex) and 1.inv()
+        val cols = (camW + step - 1) / step
+        val rows = (height + step - 1) / step
+        val out = ByteArray(cols * rows)
+        var idx = 0
+        var y = 0
+        while (y < height) {
+            val rowBase = y * stripWidth + x0
+            var x = 0
+            while (x < camW) {
+                val pos = rowBase + x
+                out[idx++] = if (pos < stripNv21.size) stripNv21[pos] else 0
+                x += step
+            }
+            y += step
+        }
+        return out
+    }
 }

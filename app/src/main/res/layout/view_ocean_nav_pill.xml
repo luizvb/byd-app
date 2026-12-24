@@ -31,6 +31,12 @@
         android:text="Mapa" />
 
     <TextView
+        android:id="@+id/btnOceanNavSentry"
+        style="@style/Widget.SongPlus.Ocean.NavTab"
+        android:layout_marginStart="2dp"
+        android:text="Sentry" />
+
+    <TextView
         android:id="@+id/btnOceanNavSettings"
         style="@style/Widget.SongPlus.Ocean.NavTab"
         android:layout_marginStart="2dp"

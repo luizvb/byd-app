@@ -1620,13 +1620,49 @@ class BydAutoserviceBridge(
     }
 
     suspend fun setInt(deviceType: Int, featureId: Int, value: Int): Pair<Boolean, Int?> {
+        val startedMs = System.currentTimeMillis()
         val res = adb.shellPriority(
             "service call autoservice 6 i32 $deviceType i32 $featureId i32 $value",
             prefs.adbHost,
             prefs.adbPort
         )
-        if (!res.isSuccess) return false to null
-        return parseWriteReply(res.output)
+        val durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(0L)
+        if (!res.isSuccess) {
+            writeLogger?.recordError(
+                actionLabel = "SET_INT",
+                mode = "set_int_error",
+                message = "autoservice 6 exit=${res.exitCode}",
+                rawStdout = res.output,
+                rawStderr = res.error,
+                exitCode = res.exitCode,
+                firmware = cachedProtocol.orEmpty(),
+                notes = "dev=$deviceType fid=$featureId val=$value ${durationMs}ms"
+            )
+            return false to null
+        }
+        val parsed = parseWriteReply(res.output)
+        if (!parsed.first) {
+            writeLogger?.record(
+                BydWriteLogEntry(
+                    timestampMs = startedMs,
+                    firmware = cachedProtocol.orEmpty(),
+                    actionLabel = "SET_INT",
+                    mode = "set_int_rejected",
+                    deviceType = deviceType,
+                    featureId = featureId,
+                    fieldName = "SET_INT",
+                    value = value,
+                    exitCode = res.exitCode,
+                    rawStdout = res.output,
+                    rawStderr = res.error,
+                    parsedAccepted = false,
+                    parsedRc = parsed.second,
+                    finalAccepted = false,
+                    durationMs = durationMs
+                )
+            )
+        }
+        return parsed
     }
 
     /**
@@ -1642,7 +1678,15 @@ class BydAutoserviceBridge(
         writes: List<BydFeatureWrite>,
         actionLabel: String = ""
     ): WriteBatchResult {
-        if (writes.isEmpty()) return WriteBatchResult(false, "nenhum FID mapeado")
+        if (writes.isEmpty()) {
+            writeLogger?.recordError(
+                actionLabel = actionLabel.ifBlank { "EMPTY_WRITES" },
+                mode = "unmapped_fid",
+                message = "nenhum FID mapeado",
+                firmware = cachedProtocol.orEmpty()
+            )
+            return WriteBatchResult(false, "nenhum FID mapeado")
+        }
 
         val startedMs = System.currentTimeMillis()
         val mode = if (writes.size == 1) "single" else "batch"
@@ -2029,6 +2073,17 @@ class BydAutoserviceBridge(
             if (isAutoserviceUnavailableOutput(res.output, res.error)) {
                 autoserviceUnavailableUntilMs = System.currentTimeMillis() + 30_000L
             }
+            writeLogger?.recordError(
+                actionLabel = "READ_GEAR",
+                mode = "telemetry_error",
+                message = res.error.ifBlank { res.output }.ifBlank { "exit=${res.exitCode}" },
+                rawStdout = res.output,
+                rawStderr = res.error,
+                exitCode = res.exitCode,
+                firmware = cachedProtocol.orEmpty(),
+                throttleKey = "read_gear_err_${res.exitCode}",
+                throttleMs = 60_000L
+            )
             return null
         }
         return decodeGear(parseParcelInt(res.output))
@@ -2060,9 +2115,22 @@ class BydAutoserviceBridge(
             adb.shellBackground(script, prefs.adbHost, prefs.adbPort)
         }
         if (!res.isSuccess) {
-            if (isAutoserviceUnavailableOutput(res.output, res.error)) {
+            val unavailable = isAutoserviceUnavailableOutput(res.output, res.error)
+            if (unavailable) {
                 autoserviceUnavailableUntilMs = System.currentTimeMillis() + 30_000L
             }
+            writeLogger?.recordError(
+                actionLabel = "TELEMETRY_BATCH",
+                mode = if (unavailable) "autoservice_unavailable" else "telemetry_error",
+                message = res.error.ifBlank { res.output }.ifBlank { "exit=${res.exitCode}" },
+                rawStdout = res.output,
+                rawStderr = res.error,
+                exitCode = res.exitCode,
+                firmware = cachedProtocol.orEmpty(),
+                notes = "queries=${queries.joinToString(",") { it.key }.take(120)}",
+                throttleKey = "telemetry_batch_${res.exitCode}_${unavailable}",
+                throttleMs = 60_000L
+            )
             return null
         }
         autoserviceUnavailableUntilMs = 0L

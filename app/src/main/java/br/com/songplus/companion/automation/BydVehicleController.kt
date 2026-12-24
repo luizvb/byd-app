@@ -226,15 +226,13 @@ class BydVehicleController(
         if (prefs.applyOnlyInPark) {
             val parkCmd = prefs.getCommand("PARK_CHECK").ifBlank { prefs.parkCheckCmd }
             if (parkCmd.isNotBlank() && !isLikelyInPark()) {
-                return AutomationReport(
-                    success = false,
-                    summary = "Abortado: o veículo não parece estar em P (Park)."
-                )
+                val msg = "Abortado: o veículo não parece estar em P (Park)."
+                writeLogger.recordError("STARTUP_AUTOMATIONS", "park_abort", msg, notes = "custom_park_check")
+                return AutomationReport(success = false, summary = msg)
             } else if (parkCmd.isBlank() && !isLikelyInPark()) {
-                return AutomationReport(
-                    success = false,
-                    summary = "Abortado: marcha atual não é P (Park)."
-                )
+                val msg = "Abortado: marcha atual não é P (Park)."
+                writeLogger.recordError("STARTUP_AUTOMATIONS", "park_abort", msg, notes = "gear=${stateStore.current.gear}")
+                return AutomationReport(success = false, summary = msg)
             }
         }
 
@@ -260,7 +258,9 @@ class BydVehicleController(
                     stateStore.update { it.copy(driveMode = prefs.driveMode) }
                 } else {
                     allOk = false
-                    logs.add("${modeAction.label}: erro (${res.error.ifBlank { res.output }})")
+                    val errTxt = res.error.ifBlank { res.output }
+                    writeLogger.recordError(modeAction.key, "custom_cmd_error", errTxt, res.output, res.error, res.exitCode)
+                    logs.add("${modeAction.label}: erro ($errTxt)")
                 }
             } else {
                 val r = executeAction(modeAction)
@@ -308,7 +308,9 @@ class BydVehicleController(
                     stateStore.update { it.copy(highRegen = true) }
                 } else {
                     allOk = false
-                    logs.add("Freio Regenerativo Elevado: erro (${res.error.ifBlank { res.output }})")
+                    val errTxt = res.error.ifBlank { res.output }
+                    writeLogger.recordError("REGEN_HIGH", "custom_cmd_error", errTxt, res.output, res.error, res.exitCode)
+                    logs.add("Freio Regenerativo Elevado: erro ($errTxt)")
                 }
             } else {
                 val r = executeAction(VehicleAction.REGEN_HIGH)
@@ -326,6 +328,9 @@ class BydVehicleController(
         }
 
         val summary = logs.joinToString("\n")
+        if (!allOk) {
+            writeLogger.recordError("STARTUP_AUTOMATIONS", "startup_error", summary.take(400))
+        }
         stateStore.update { it.copy(lastActionStatus = summary.lineSequence().firstOrNull() ?: summary) }
         return AutomationReport(success = allOk, summary = summary)
     }
@@ -338,6 +343,7 @@ class BydVehicleController(
         if (!ignoreParkCheck && action.requiresPark && prefs.applyOnlyInPark) {
             if (!isLikelyInPark()) {
                 val msg = "Abortado (${action.label}): veículo não está em P (Park)."
+                writeLogger.recordError(action.key, "park_abort", msg, notes = "gear=${stateStore.current.gear}")
                 stateStore.update { it.copy(lastActionStatus = msg) }
                 val report = AutomationReport(success = false, summary = msg)
                 if (emitFeedback) onActionFeedback?.invoke(action, report, stateStore.current)
@@ -358,7 +364,9 @@ class BydVehicleController(
                 "${action.label}: aplicado (${res.output.ifBlank { "ok" }})"
             } else {
                 revertActionState(action, prevSnapshot)
-                "${action.label}: erro ADB (${res.error.ifBlank { res.output }})"
+                val errTxt = res.error.ifBlank { res.output }
+                writeLogger.recordError(action.key, "custom_cmd_error", errTxt, res.output, res.error, res.exitCode)
+                "${action.label}: erro ADB ($errTxt)"
             }
             stateStore.update { it.copy(lastActionStatus = msg) }
             val report = AutomationReport(success = res.isSuccess, summary = msg)
@@ -391,10 +399,29 @@ class BydVehicleController(
                     if (res.isSuccess) {
                         persistActionPref(action)
                         val msg = "${action.label}: aplicado via key_eco_sport_state"
+                        writeLogger.recordError(
+                            action.key,
+                            "settings_fallback_ok",
+                            msg,
+                            rawStdout = res.output,
+                            rawStderr = res.error,
+                            exitCode = 0,
+                            notes = "autoservice_failed_then_settings_ok: ${batch.summary}"
+                        )
                         stateStore.update { it.copy(lastActionStatus = msg) }
                         val report = AutomationReport(success = true, summary = msg)
                         if (emitFeedback) onActionFeedback?.invoke(action, report, stateStore.current)
                         return report
+                    } else {
+                        writeLogger.recordError(
+                            action.key,
+                            "settings_fallback_error",
+                            res.error.ifBlank { res.output },
+                            rawStdout = res.output,
+                            rawStderr = res.error,
+                            exitCode = res.exitCode,
+                            notes = "autoservice_failed_and_settings_failed: ${batch.summary}"
+                        )
                     }
                 }
                 revertActionState(action, prevSnapshot)
@@ -421,7 +448,9 @@ class BydVehicleController(
                 "${action.label}: aplicado via key_eco_sport_state"
             } else {
                 revertActionState(action, prevSnapshot)
-                "${action.label}: erro (${res.error.ifBlank { res.output }})"
+                val errTxt = res.error.ifBlank { res.output }
+                writeLogger.recordError(action.key, "settings_error", errTxt, res.output, res.error, res.exitCode)
+                "${action.label}: erro ($errTxt)"
             }
             stateStore.update { it.copy(lastActionStatus = msg) }
             val report = AutomationReport(success = res.isSuccess, summary = msg)
@@ -431,6 +460,7 @@ class BydVehicleController(
 
         persistActionPref(action)
         val msg = "${action.label}: atualizado na UI · rode Diagnóstico para listar FID '${action.key}'"
+        writeLogger.recordError(action.key, "unmapped_fid", msg, exitCode = 0, notes = "ui_only_no_fid")
         stateStore.update { it.copy(lastActionStatus = msg) }
         val report = AutomationReport(success = true, summary = msg)
         if (emitFeedback) onActionFeedback?.invoke(action, report, stateStore.current)
@@ -456,7 +486,9 @@ class BydVehicleController(
                 "${cmd.label}: aplicado (${res.output.ifBlank { "ok" }})"
             } else {
                 revertClimateState(prevSnapshot)
-                "${cmd.label}: erro ADB (${res.error.ifBlank { res.output }})"
+                val errTxt = res.error.ifBlank { res.output }
+                writeLogger.recordError(cmd.prefKey, "custom_cmd_error", errTxt, res.output, res.error, res.exitCode)
+                "${cmd.label}: erro ADB ($errTxt)"
             }
             stateStore.update { it.copy(lastActionStatus = msg) }
             val report = AutomationReport(success = res.isSuccess, summary = msg)
@@ -487,6 +519,7 @@ class BydVehicleController(
 
         revertClimateState(prevSnapshot)
         val msg = "${cmd.label}: UI atualizada · FID não encontrado nesta ROM (${cmd.prefKey})"
+        writeLogger.recordError(cmd.prefKey, "unmapped_fid", msg, notes = "fid_not_found_on_rom")
         stateStore.update { it.copy(lastActionStatus = msg) }
         val report = AutomationReport(success = false, summary = msg)
         if (emitFeedback) onClimateFeedback?.invoke(cmd, report)
@@ -885,16 +918,21 @@ class BydVehicleController(
             if (!r.success) ok = false
             lines.add("• ${r.summary}")
         }
+        if (!ok) {
+            writeLogger.recordError("PROFILE_${profile.name}", "profile_error", lines.joinToString(" | ").take(400))
+        }
         onCustomSpeech?.invoke("Aplicando perfil ${profile.name}")
         return AutomationReport(ok, lines.joinToString("\n"))
     }
 
     suspend fun runHotDayStart(outsideTempC: Int): AutomationReport {
         if (prefs.applyOnlyInPark && !isLikelyInPark()) {
+            val msg = "Hot Day Start abortado: veículo não está em P (Park)."
+            writeLogger.recordError("HOT_DAY_START", "park_abort", msg, notes = "gear=${stateStore.current.gear}")
             onCustomSpeech?.invoke("Coloque o carro em P para iniciar modo dia quente")
             return AutomationReport(
                 success = false,
-                summary = "Hot Day Start abortado: veículo não está em P (Park)."
+                summary = msg
             )
         }
         val acReport = executeAction(VehicleAction.AC_MAX_COOL, emitFeedback = false)

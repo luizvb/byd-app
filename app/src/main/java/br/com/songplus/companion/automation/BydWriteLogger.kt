@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -80,6 +81,37 @@ data class BydWriteLogEntry(
         put("readbackDelayMs", readbackDelayMs)
         put("durationMs", durationMs)
         put("notes", notes.take(300))
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): BydWriteLogEntry = BydWriteLogEntry(
+            timestampMs = obj.optLong("timestampMs", 0L),
+            appVersion = obj.optString("appVersion", BuildConfig.VERSION_NAME),
+            firmware = obj.optString("firmware", ""),
+            actionLabel = obj.optString("actionLabel", ""),
+            mode = obj.optString("mode", "single"),
+            batchSize = obj.optInt("batchSize", 1),
+            batchIndex = obj.optInt("batchIndex", 0),
+            deviceType = obj.optInt("deviceType", 0),
+            featureId = obj.optInt("featureId", 0),
+            fieldName = obj.optString("fieldName", ""),
+            value = obj.optInt("value", 0),
+            optional = obj.optBoolean("optional", false),
+            exitCode = obj.optInt("exitCode", 0),
+            rawStdout = obj.optString("rawStdout", ""),
+            rawStderr = obj.optString("rawStderr", ""),
+            parsedAccepted = obj.optBoolean("parsedAccepted", false),
+            parsedRc = if (obj.isNull("parsedRc")) null else obj.optInt("parsedRc"),
+            finalAccepted = obj.optBoolean("finalAccepted", false),
+            confirmedByReadback = obj.optBoolean("confirmedByReadback", false),
+            readbackFid = if (obj.isNull("readbackFid")) null else obj.optInt("readbackFid"),
+            readbackExpected = obj.optString("readbackExpected", ""),
+            readbackRaw = obj.optString("readbackRaw", ""),
+            readbackValue = if (obj.isNull("readbackValue")) null else obj.optInt("readbackValue"),
+            readbackDelayMs = obj.optLong("readbackDelayMs", 0L),
+            durationMs = obj.optLong("durationMs", 0L),
+            notes = obj.optString("notes", "")
+        )
     }
 
     fun formatCompact(): String {
@@ -187,8 +219,15 @@ class BydWriteLogger(
     private val lock = Any()
     private val ringBuffer = ArrayDeque<BydWriteLogEntry>(MAX_RING_ENTRIES)
     private val pendingQueue = ArrayDeque<BydWriteLogEntry>(MAX_PENDING_ENTRIES)
+    private val throttleTimestamps = mutableMapOf<String, Long>()
     private val flushMutex = Mutex()
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var persistenceFile: File? = null
+
+    @Volatile
+    private var crashHandlerInstalled: Boolean = false
 
     @Volatile
     var sentCount: Int = 0
@@ -211,6 +250,127 @@ class BydWriteLogger(
             (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true))
     }
 
+    /**
+     * Attaches a local JSON file used to persist unsent logs/errors across offline driving,
+     * service restarts, and uncaught crashes. Flushes immediately if queued items are found.
+     */
+    fun attachPersistence(file: File) {
+        persistenceFile = file
+        val loaded = runCatching {
+            if (!file.isFile) return@runCatching emptyList()
+            val arr = JSONArray(file.readText(Charsets.UTF_8))
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    add(BydWriteLogEntry.fromJson(obj))
+                }
+            }
+        }.getOrDefault(emptyList())
+
+        if (loaded.isNotEmpty()) {
+            synchronized(lock) {
+                loaded.forEach { entry ->
+                    if (ringBuffer.size >= MAX_RING_ENTRIES) ringBuffer.removeFirst()
+                    ringBuffer.addLast(entry)
+                    if (pendingQueue.size >= MAX_PENDING_ENTRIES) pendingQueue.removeFirst()
+                    pendingQueue.addLast(entry)
+                }
+            }
+            if (isRemoteEnabled()) {
+                ioScope.launch { flushPending() }
+            }
+        }
+    }
+
+    /**
+     * Installs an uncaught-exception hook that synchronously persists the crash summary/stack
+     * into [persistenceFile] before delegating to the previous handler.
+     */
+    fun installCrashHandler() {
+        if (crashHandlerInstalled) return
+        crashHandlerInstalled = true
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val trace = throwable.stackTraceToString().take(400)
+                val entry = BydWriteLogEntry(
+                    timestampMs = System.currentTimeMillis(),
+                    actionLabel = "UNCAUGHT_EXCEPTION",
+                    mode = "crash",
+                    fieldName = thread.name,
+                    exitCode = -1,
+                    rawStdout = "${throwable::class.java.simpleName}: ${throwable.message.orEmpty()}".take(600),
+                    rawStderr = trace,
+                    parsedAccepted = false,
+                    finalAccepted = false,
+                    notes = "thread=${thread.name}"
+                )
+                synchronized(lock) {
+                    if (pendingQueue.size >= MAX_PENDING_ENTRIES) pendingQueue.removeFirst()
+                    pendingQueue.addLast(entry)
+                    persistQueueLocked()
+                }
+            }
+            prev?.uncaughtException(thread, throwable)
+        }
+    }
+
+    private fun persistQueueLocked() {
+        val file = persistenceFile ?: return
+        runCatching {
+            if (pendingQueue.isEmpty()) {
+                if (file.exists()) file.delete()
+                return
+            }
+            val arr = JSONArray()
+            pendingQueue.forEach { arr.put(it.toJson()) }
+            file.parentFile?.mkdirs()
+            file.writeText(arr.toString(), Charsets.UTF_8)
+        }
+    }
+
+    /**
+     * Records any non-write error, failure, abort, or warning so it shows up in Diagnostics and
+     * is sent to the Google Sheet. Optional [throttleKey]/[throttleMs] prevents repeating loops
+     * (like offline ADB or polling errors) from flooding the sheet.
+     */
+    fun recordError(
+        actionLabel: String,
+        mode: String = "error",
+        message: String,
+        rawStdout: String = "",
+        rawStderr: String = "",
+        exitCode: Int = -1,
+        firmware: String = "",
+        notes: String = "",
+        throttleKey: String? = null,
+        throttleMs: Long = 0L
+    ) {
+        val now = System.currentTimeMillis()
+        if (throttleKey != null && throttleMs > 0L) {
+            synchronized(lock) {
+                val last = throttleTimestamps[throttleKey] ?: 0L
+                if (now - last in 0L until throttleMs) return
+                throttleTimestamps[throttleKey] = now
+            }
+        }
+        record(
+            BydWriteLogEntry(
+                timestampMs = now,
+                firmware = firmware,
+                actionLabel = actionLabel,
+                mode = mode,
+                fieldName = actionLabel,
+                exitCode = exitCode,
+                rawStdout = rawStdout.ifBlank { message },
+                rawStderr = rawStderr,
+                parsedAccepted = false,
+                finalAccepted = false,
+                notes = notes.ifBlank { message }
+            )
+        )
+    }
+
     fun record(entry: BydWriteLogEntry) {
         synchronized(lock) {
             if (ringBuffer.size >= MAX_RING_ENTRIES) ringBuffer.removeFirst()
@@ -218,6 +378,7 @@ class BydWriteLogger(
             if (isRemoteEnabled()) {
                 if (pendingQueue.size >= MAX_PENDING_ENTRIES) pendingQueue.removeFirst()
                 pendingQueue.addLast(entry)
+                persistQueueLocked()
             }
         }
         if (isRemoteEnabled()) {
@@ -236,6 +397,7 @@ class BydWriteLogger(
                     pendingQueue.addLast(entry)
                 }
             }
+            if (isRemoteEnabled()) persistQueueLocked()
         }
         if (isRemoteEnabled()) {
             ioScope.launch { flushPending() }
@@ -252,6 +414,8 @@ class BydWriteLogger(
         synchronized(lock) {
             ringBuffer.clear()
             pendingQueue.clear()
+            throttleTimestamps.clear()
+            persistQueueLocked()
         }
         lastError = null
     }
@@ -294,6 +458,7 @@ class BydWriteLogger(
                             repeat(minOf(snapshot.size, pendingQueue.size)) {
                                 pendingQueue.removeFirst()
                             }
+                            persistQueueLocked()
                         }
                         sentCount += snapshot.size
                         lastSentAtMs = System.currentTimeMillis()

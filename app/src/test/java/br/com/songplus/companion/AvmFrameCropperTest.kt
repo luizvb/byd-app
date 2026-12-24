@@ -70,4 +70,16 @@ class AvmFrameCropperTest {
         val s = AvmFrameCropper.sampleLuma(frame, 32, 32, 16)
         assertEquals(4, s.size)
     }
+
+    @Test
+    fun sampleCameraLuma_extractsPerCameraRegionWithoutCrossTalk() {
+        val src = strip(camW = 32, h = 16, count = 4)
+        for (cam in 0..3) {
+            val luma = AvmFrameCropper.sampleCameraLuma(src, stripWidth = 128, height = 16, camCount = 4, camIndex = cam, step = 16)
+            assertEquals(2, luma.size)
+            for (b in luma) {
+                assertEquals((cam + 1).toByte(), b)
+            }
+        }
+    }
 }
