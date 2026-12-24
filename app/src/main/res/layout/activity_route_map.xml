@@ -2,320 +2,464 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_ambient_stage"
-    android:orientation="vertical"
-    android:padding="12dp">
+    android:background="@color/obsidian_surface"
+    android:orientation="vertical">
 
-    <!-- Top Header Bar -->
+    <!-- Unified 54dp Top Status & Navigation Bar -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:layout_marginBottom="8dp"
+        android:layout_height="54dp"
+        android:background="@color/obsidian_surface_lowest"
         android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp">
 
-        <TextView
-            android:id="@+id/btnBackMap"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:background="@drawable/bg_seg_container"
-            android:gravity="center"
-            android:paddingHorizontal="14dp"
-            android:text="← Voltar"
-            android:textColor="@color/obsidian_on_surface"
-            android:textSize="12.5sp"
-            android:textStyle="bold" />
-
+        <!-- Left: Icon Badge + Title + GPS/Route Subtitle -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
             android:layout_weight="1"
-            android:orientation="vertical">
+            android:gravity="center_vertical"
+            android:minWidth="0dp"
+            android:orientation="horizontal">
+
+            <FrameLayout
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="@drawable/bg_btn_secondary_obsidian">
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="Mapa de rotas"
+                    android:src="@drawable/ic_map"
+                    android:tint="@color/obsidian_primary" />
+            </FrameLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:minWidth="0dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvMapRouteTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Mapa de Rotas &amp; Inclinação"
+                    android:textColor="@color/obsidian_on_surface"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvMapGpsStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:letterSpacing="0.03"
+                    android:maxLines="1"
+                    android:text="GPS desligado"
+                    android:textColor="@color/obsidian_primary"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Center: 5-Tab Shell Navigation Rail -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="8dp"
+            android:background="@drawable/bg_seg_container"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="3dp">
 
             <TextView
-                android:id="@+id/tvMapRouteTitle"
+                android:id="@+id/btnNavCockpit"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_seg_inactive"
+                android:drawablePadding="5dp"
+                android:drawableStart="@drawable/ic_speed"
+                android:drawableTint="@color/obsidian_on_surface_variant"
+                android:gravity="center"
                 android:maxLines="1"
-                android:text="Mapa de Rotas · Consumo &amp; Inclinação"
-                android:textColor="@color/obsidian_on_surface"
-                android:textSize="15.5sp"
+                android:paddingHorizontal="10dp"
+                android:text="Cockpit"
+                android:textColor="@color/obsidian_on_surface_variant"
+                android:textSize="11.5sp"
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/tvMapGpsStatus"
+                android:id="@+id/btnNavWidgets"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
+                android:layout_height="36dp"
+                android:layout_marginStart="2dp"
+                android:background="@drawable/bg_seg_inactive"
+                android:drawablePadding="5dp"
+                android:drawableStart="@drawable/ic_widgets"
+                android:drawableTint="@color/obsidian_on_surface_variant"
+                android:gravity="center"
                 android:maxLines="1"
-                android:text="GPS desligado"
+                android:paddingHorizontal="10dp"
+                android:text="Widgets"
                 android:textColor="@color/obsidian_on_surface_variant"
-                android:textSize="11sp" />
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnNavClimate"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="2dp"
+                android:background="@drawable/bg_seg_inactive"
+                android:drawablePadding="5dp"
+                android:drawableStart="@drawable/ic_climate"
+                android:drawableTint="@color/obsidian_on_surface_variant"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingHorizontal="10dp"
+                android:text="Clima"
+                android:textColor="@color/obsidian_on_surface_variant"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnNavMap"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="2dp"
+                android:background="@drawable/bg_seg_active"
+                android:drawablePadding="5dp"
+                android:drawableStart="@drawable/ic_map"
+                android:drawableTint="@color/obsidian_on_primary"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingHorizontal="10dp"
+                android:text="Mapa"
+                android:textColor="@color/obsidian_on_primary"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnNavConfig"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="2dp"
+                android:background="@drawable/bg_seg_inactive"
+                android:drawablePadding="5dp"
+                android:drawableStart="@drawable/ic_tune"
+                android:drawableTint="@color/obsidian_on_surface_variant"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingHorizontal="10dp"
+                android:text="Config"
+                android:textColor="@color/obsidian_on_surface_variant"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/btnSelectRoute"
+        <!-- Right: Route Action Controls -->
+        <LinearLayout
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/bg_seg_container"
-            android:gravity="center"
-            android:paddingHorizontal="12dp"
-            android:text="Rotas ▾"
-            android:textColor="@color/obsidian_on_surface"
-            android:textSize="11.5sp"
-            android:textStyle="bold" />
+            android:layout_height="wrap_content"
+            android:gravity="end|center_vertical"
+            android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/btnCalibrateLevel"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/bg_seg_container"
-            android:gravity="center"
-            android:paddingHorizontal="12dp"
-            android:text="Zerar nível"
-            android:textColor="@color/obsidian_on_surface_variant"
-            android:textSize="11.5sp"
-            android:textStyle="bold" />
+            <TextView
+                android:id="@+id/btnSelectRoute"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_btn_secondary_obsidian"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingHorizontal="11dp"
+                android:text="Rotas ▾"
+                android:textColor="@color/obsidian_on_surface"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/btnExportRoute"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/bg_seg_container"
-            android:gravity="center"
-            android:paddingHorizontal="12dp"
-            android:text="Exportar"
-            android:textColor="@color/obsidian_ev_cyan"
-            android:textSize="11.5sp"
-            android:textStyle="bold" />
+            <TextView
+                android:id="@+id/btnExportRoute"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_btn_secondary_obsidian"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingHorizontal="11dp"
+                android:text="Exportar GPX"
+                android:textColor="@color/obsidian_ev_cyan"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/btnDeleteRoute"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:layout_marginEnd="8dp"
-            android:background="@drawable/bg_seg_container"
-            android:gravity="center"
-            android:paddingHorizontal="11dp"
-            android:text="Excluir"
-            android:textColor="@color/obsidian_error"
-            android:textSize="11.5sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/btnToggleTracking"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:background="@drawable/bg_seg_active"
-            android:gravity="center"
-            android:paddingHorizontal="16dp"
-            android:text="● Rastrear"
-            android:textColor="@color/obsidian_on_primary"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            <TextView
+                android:id="@+id/btnToggleTracking"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_btn_primary_obsidian"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingHorizontal="13dp"
+                android:text="● Rastrear"
+                android:textColor="@color/obsidian_on_primary"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
     </LinearLayout>
 
-    <!-- Main Split: Map (Left) + Telemetry/Point Inspector (Right) -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/obsidian_outline_variant" />
+
+    <!-- Main Area -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:baselineAligned="false"
-        android:orientation="horizontal">
+        android:orientation="vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="12dp">
 
-        <!-- LEFT: Internal OpenStreetMap Card + Floating Controls -->
-        <FrameLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginEnd="10dp"
-            android:layout_weight="66"
-            android:background="@drawable/bg_luxury_card"
-            android:padding="2dp">
+        <!-- Top Split: Map (8) + Inspector Sidebar (4) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:baselineAligned="false"
+            android:orientation="horizontal">
 
-            <org.osmdroid.views.MapView
-                android:id="@+id/osmMapView"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent" />
+            <!-- Left Interactive Map Card (8 cols) -->
+            <FrameLayout
+                android:id="@+id/mapCardContainer"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="12dp"
+                android:layout_weight="8"
+                android:background="@drawable/bg_luxury_card">
 
-            <!-- Top-left metric chips over the map -->
-            <HorizontalScrollView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="top|start"
-                android:layout_margin="10dp"
-                android:scrollbars="none">
+                <org.osmdroid.views.MapView
+                    android:id="@+id/osmMapView"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
 
-                <LinearLayout
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_seg_container"
-                    android:orientation="horizontal"
-                    android:padding="4dp">
-
-                    <TextView
-                        android:id="@+id/chipMetricConsumption"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:background="@drawable/bg_seg_active"
-                        android:paddingHorizontal="11dp"
-                        android:paddingVertical="5dp"
-                        android:text="Consumo"
-                        android:textColor="@color/obsidian_on_primary"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/chipMetricSlope"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="3dp"
-                        android:paddingHorizontal="11dp"
-                        android:paddingVertical="5dp"
-                        android:text="Inclinação"
-                        android:textColor="@color/obsidian_on_surface_variant"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/chipMetricPower"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="3dp"
-                        android:paddingHorizontal="11dp"
-                        android:paddingVertical="5dp"
-                        android:text="Potência kW"
-                        android:textColor="@color/obsidian_on_surface_variant"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/chipMetricSpeed"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="3dp"
-                        android:paddingHorizontal="11dp"
-                        android:paddingVertical="5dp"
-                        android:text="Velocidade"
-                        android:textColor="@color/obsidian_on_surface_variant"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/chipMetricSoc"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="3dp"
-                        android:paddingHorizontal="11dp"
-                        android:paddingVertical="5dp"
-                        android:text="SoC %"
-                        android:textColor="@color/obsidian_on_surface_variant"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-            </HorizontalScrollView>
-
-            <!-- Top-right floating map controls -->
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="top|end"
-                android:layout_margin="10dp"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/btnMapFollow"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginBottom="6dp"
-                    android:background="@drawable/bg_seg_active"
-                    android:paddingHorizontal="11dp"
-                    android:paddingVertical="6dp"
-                    android:text="Seguir carro"
-                    android:textColor="@color/obsidian_on_primary"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnMapFitRoute"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginBottom="6dp"
-                    android:background="@drawable/bg_seg_container"
-                    android:paddingHorizontal="11dp"
-                    android:paddingVertical="6dp"
-                    android:text="Enquadrar rota"
-                    android:textColor="@color/obsidian_on_surface"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnMapTheme"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_seg_container"
-                    android:paddingHorizontal="11dp"
-                    android:paddingVertical="6dp"
-                    android:text="Mapa Escuro"
-                    android:textColor="@color/obsidian_on_surface_variant"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Bottom-left color legend pill -->
-            <TextView
-                android:id="@+id/tvMapLegend"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="bottom|start"
-                android:layout_margin="10dp"
-                android:background="@drawable/bg_seg_container"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="5dp"
-                android:text="● Ciano: Regen  ● Verde: Econômico  ● Âmbar: Médio  ● Vermelho: Alto"
-                android:textColor="@color/obsidian_on_surface"
-                android:textSize="10.5sp" />
-
-            <!-- Live inclinometer chip bottom-right over map -->
-            <TextView
-                android:id="@+id/tvLiveInclinometer"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="bottom|end"
-                android:layout_margin="10dp"
-                android:background="@drawable/bg_seg_container"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="5dp"
-                android:text="Inclinação ao vivo: --"
-                android:textColor="@color/obsidian_ev_cyan"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-        </FrameLayout>
-
-        <!-- RIGHT: Route Summary + Selected Point Inspector -->
-        <ScrollView
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="34"
-            android:fillViewport="true">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical">
-
-                <!-- Card 1: Selected Point Detail -->
+                <!-- Floating Top Row: Metric Chips + Map Controls -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="8dp"
+                    android:layout_gravity="top"
+                    android:layout_margin="12dp"
+                    android:gravity="top"
+                    android:orientation="horizontal">
+
+                    <HorizontalScrollView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="10dp"
+                        android:layout_weight="1"
+                        android:scrollbars="none">
+
+                        <LinearLayout
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_seg_container"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:padding="3dp">
+
+                            <TextView
+                                android:id="@+id/chipMetricConsumption"
+                                android:layout_width="wrap_content"
+                                android:layout_height="28dp"
+                                android:background="@drawable/bg_seg_active"
+                                android:gravity="center"
+                                android:maxLines="1"
+                                android:paddingHorizontal="10dp"
+                                android:text="Consumo"
+                                android:textColor="@color/obsidian_on_primary"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/chipMetricSlope"
+                                android:layout_width="wrap_content"
+                                android:layout_height="28dp"
+                                android:layout_marginStart="2dp"
+                                android:background="@drawable/bg_seg_inactive"
+                                android:gravity="center"
+                                android:maxLines="1"
+                                android:paddingHorizontal="10dp"
+                                android:text="Inclinação"
+                                android:textColor="@color/obsidian_on_surface_variant"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/chipMetricPower"
+                                android:layout_width="wrap_content"
+                                android:layout_height="28dp"
+                                android:layout_marginStart="2dp"
+                                android:background="@drawable/bg_seg_inactive"
+                                android:gravity="center"
+                                android:maxLines="1"
+                                android:paddingHorizontal="10dp"
+                                android:text="Potência kW"
+                                android:textColor="@color/obsidian_on_surface_variant"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/chipMetricSpeed"
+                                android:layout_width="wrap_content"
+                                android:layout_height="28dp"
+                                android:layout_marginStart="2dp"
+                                android:background="@drawable/bg_seg_inactive"
+                                android:gravity="center"
+                                android:maxLines="1"
+                                android:paddingHorizontal="10dp"
+                                android:text="Velocidade"
+                                android:textColor="@color/obsidian_on_surface_variant"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/chipMetricSoc"
+                                android:layout_width="wrap_content"
+                                android:layout_height="28dp"
+                                android:layout_marginStart="2dp"
+                                android:background="@drawable/bg_seg_inactive"
+                                android:gravity="center"
+                                android:maxLines="1"
+                                android:paddingHorizontal="10dp"
+                                android:text="SoC %"
+                                android:textColor="@color/obsidian_on_surface_variant"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </HorizontalScrollView>
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="end"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/btnMapFollow"
+                            android:layout_width="wrap_content"
+                            android:layout_height="30dp"
+                            android:layout_marginBottom="6dp"
+                            android:background="@drawable/bg_btn_primary_obsidian"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:paddingHorizontal="11dp"
+                            android:text="Seguir carro"
+                            android:textColor="@color/obsidian_on_primary"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnMapFitRoute"
+                            android:layout_width="wrap_content"
+                            android:layout_height="30dp"
+                            android:layout_marginBottom="6dp"
+                            android:background="@drawable/bg_seg_container"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:paddingHorizontal="11dp"
+                            android:text="Enquadrar rota"
+                            android:textColor="@color/obsidian_on_surface"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnMapTheme"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:background="@drawable/bg_seg_container"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:paddingHorizontal="10dp"
+                            android:text="Mapa Escuro"
+                            android:textColor="@color/obsidian_on_surface_variant"
+                            android:textSize="10.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Floating Bottom Row: Color Legend + Live Inclinometer -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom"
+                    android:layout_margin="12dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvMapLegend"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_seg_container"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="6dp"
+                        android:text="Ciano: Regen · Verde: Econômico · Âmbar: Médio · Vermelho: Alto"
+                        android:textColor="@color/obsidian_on_surface_variant"
+                        android:textSize="10.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvLiveInclinometer"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_seg_container"
+                        android:fontFamily="monospace"
+                        android:fontFeatureSettings="tnum"
+                        android:maxLines="1"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="6dp"
+                        android:text="Inclinação: --"
+                        android:textColor="@color/obsidian_ev_cyan"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Crisp 1dp Obsidian Border Overlay over clipped MapView tiles -->
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_card_border_overlay"
+                    android:clickable="false"
+                    android:focusable="false" />
+            </FrameLayout>
+
+            <!-- Right Inspector Sidebar (4 cols) -->
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="4"
+                android:orientation="vertical">
+
+                <!-- Top Card: Selected Point Inspector -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
                     android:background="@drawable/bg_luxury_card"
                     android:orientation="vertical"
-                    android:padding="13dp">
+                    android:padding="14dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -328,110 +472,510 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="Ponto selecionado"
+                            android:ellipsize="end"
+                            android:letterSpacing="0.05"
+                            android:maxLines="1"
+                            android:text="PONTO SELECIONADO"
                             android:textColor="@color/obsidian_ev_cyan"
-                            android:textSize="12.5sp"
+                            android:textSize="11sp"
                             android:textStyle="bold" />
 
                         <TextView
                             android:id="@+id/btnPrevPoint"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:background="@drawable/bg_seg_container"
-                            android:paddingHorizontal="9dp"
-                            android:paddingVertical="4dp"
+                            android:layout_width="36dp"
+                            android:layout_height="36dp"
+                            android:background="@drawable/bg_btn_secondary_obsidian"
+                            android:gravity="center"
                             android:text="◀"
                             android:textColor="@color/obsidian_on_surface"
-                            android:textSize="11sp"
+                            android:textSize="12sp"
                             android:textStyle="bold" />
 
                         <TextView
                             android:id="@+id/btnNextPoint"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="5dp"
-                            android:background="@drawable/bg_seg_container"
-                            android:paddingHorizontal="9dp"
-                            android:paddingVertical="4dp"
+                            android:layout_width="36dp"
+                            android:layout_height="36dp"
+                            android:layout_marginStart="6dp"
+                            android:background="@drawable/bg_btn_secondary_obsidian"
+                            android:gravity="center"
                             android:text="▶"
                             android:textColor="@color/obsidian_on_surface"
-                            android:textSize="11sp"
+                            android:textSize="12sp"
                             android:textStyle="bold" />
                     </LinearLayout>
 
                     <TextView
                         android:id="@+id/tvPointConsumptionBig"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
+                        android:ellipsize="end"
+                        android:fontFamily="monospace"
+                        android:fontFeatureSettings="tnum"
+                        android:maxLines="1"
                         android:text="--"
                         android:textColor="@color/obsidian_on_surface"
-                        android:textSize="23sp"
+                        android:textSize="26sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/tvPointSlopeBig"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:text="Inclinação: --"
-                        android:textColor="@color/obsidian_primary"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvPointDetails"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:lineSpacingMultiplier="1.28"
-                        android:text="Toque em um ponto da rota no mapa ou arraste o gráfico abaixo para inspecionar consumo, inclinação, altitude e potência."
-                        android:textColor="@color/obsidian_on_surface_variant"
-                        android:textSize="11.5sp" />
-                </LinearLayout>
-
-                <!-- Card 2: Route Summary & Elevation / Slope Totals -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_luxury_card"
-                    android:orientation="vertical"
-                    android:padding="13dp">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Resumo da rota &amp; relevo"
-                        android:textColor="@color/obsidian_on_surface"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="end"
+                        android:fontFeatureSettings="tnum"
+                        android:maxLines="1"
+                        android:text="Inclinação: --"
+                        android:textColor="@color/obsidian_primary"
                         android:textSize="12.5sp"
                         android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/tvRouteSummaryStats"
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginVertical="10dp"
+                        android:background="@color/obsidian_outline_variant" />
+
+                    <!-- 2x2 Telemetry Grid -->
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:lineSpacingMultiplier="1.32"
-                        android:text="Nenhuma rota selecionada."
-                        android:textColor="@color/obsidian_on_surface_variant"
-                        android:textSize="11.5sp" />
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Velocidade"
+                                android:textColor="@color/obsidian_on_surface_variant"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/tvPointSpeed"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:fontFamily="monospace"
+                                android:fontFeatureSettings="tnum"
+                                android:maxLines="1"
+                                android:text="-- km/h"
+                                android:textColor="@color/obsidian_on_surface"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Potência"
+                                android:textColor="@color/obsidian_on_surface_variant"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/tvPointPower"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:fontFamily="monospace"
+                                android:fontFeatureSettings="tnum"
+                                android:maxLines="1"
+                                android:text="-- kW"
+                                android:textColor="@color/obsidian_primary"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="SoC Bateria"
+                                android:textColor="@color/obsidian_on_surface_variant"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/tvPointSoc"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:fontFamily="monospace"
+                                android:fontFeatureSettings="tnum"
+                                android:maxLines="1"
+                                android:text="--%"
+                                android:textColor="@color/obsidian_ev_cyan"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Horário"
+                                android:textColor="@color/obsidian_on_surface_variant"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/tvPointTime"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:fontFamily="monospace"
+                                android:fontFeatureSettings="tnum"
+                                android:maxLines="1"
+                                android:text="--:--"
+                                android:textColor="@color/obsidian_on_surface"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Bottom Card: Route Summary & Elevation Totals -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_luxury_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Resumo da Rota &amp; Relevo"
+                        android:textColor="@color/obsidian_on_surface"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <ScrollView
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_marginTop="10dp"
+                        android:layout_weight="1"
+                        android:fillViewport="true"
+                        android:scrollbars="none">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginBottom="7dp"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="Distância total"
+                                    android:textColor="@color/obsidian_on_surface_variant"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:id="@+id/tvSummaryDistance"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="monospace"
+                                    android:fontFeatureSettings="tnum"
+                                    android:text="-- km"
+                                    android:textColor="@color/obsidian_on_surface"
+                                    android:textSize="13sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginBottom="7dp"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="Duração"
+                                    android:textColor="@color/obsidian_on_surface_variant"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:id="@+id/tvSummaryDuration"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="monospace"
+                                    android:fontFeatureSettings="tnum"
+                                    android:text="--"
+                                    android:textColor="@color/obsidian_on_surface"
+                                    android:textSize="13sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginBottom="7dp"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="Ganho de elevação"
+                                    android:textColor="@color/obsidian_on_surface_variant"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:id="@+id/tvSummaryElevation"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="monospace"
+                                    android:fontFeatureSettings="tnum"
+                                    android:text="-- m"
+                                    android:textColor="@color/obsidian_primary"
+                                    android:textSize="13sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginBottom="7dp"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="Energia regenerada"
+                                    android:textColor="@color/obsidian_on_surface_variant"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:id="@+id/tvSummaryRegen"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="monospace"
+                                    android:fontFeatureSettings="tnum"
+                                    android:text="-- kWh"
+                                    android:textColor="@color/obsidian_ev_cyan"
+                                    android:textSize="13sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginBottom="7dp"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="Consumo médio"
+                                    android:textColor="@color/obsidian_on_surface_variant"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:id="@+id/tvSummaryConsumption"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="monospace"
+                                    android:fontFeatureSettings="tnum"
+                                    android:text="--"
+                                    android:textColor="@color/obsidian_on_surface"
+                                    android:textSize="12.5sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginBottom="7dp"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="Subida / Descida máx"
+                                    android:textColor="@color/obsidian_on_surface_variant"
+                                    android:textSize="12.5sp" />
+
+                                <TextView
+                                    android:id="@+id/tvSummarySlope"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="monospace"
+                                    android:fontFeatureSettings="tnum"
+                                    android:text="--"
+                                    android:textColor="@color/obsidian_secondary"
+                                    android:textSize="12sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <TextView
+                                android:id="@+id/tvSummaryHint"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:ellipsize="end"
+                                android:maxLines="2"
+                                android:text="Toque no mapa ou arraste o perfil abaixo para inspecionar cada ponto."
+                                android:textColor="@color/obsidian_outline"
+                                android:textSize="11sp" />
+                        </LinearLayout>
+                    </ScrollView>
                 </LinearLayout>
             </LinearLayout>
-        </ScrollView>
+        </LinearLayout>
+
+        <!-- Bottom Elevation & Consumption Profile Chart (104dp) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="104dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_luxury_card"
+            android:orientation="vertical"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="10dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:letterSpacing="0.06"
+                    android:maxLines="1"
+                    android:text="PERFIL DE ALTITUDE &amp; CONSUMO"
+                    android:textColor="@color/obsidian_on_surface_variant"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvChartDistanceRange"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:fontFeatureSettings="tnum"
+                    android:maxLines="1"
+                    android:text="0 km — 0 km"
+                    android:textColor="@color/obsidian_on_surface_variant"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+
+            <br.com.songplus.companion.ui.RouteProfileChartView
+                android:id="@+id/routeProfileChart"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
+        </LinearLayout>
     </LinearLayout>
 
-    <!-- Bottom Interactive Profile Chart (Altitude + Selected Metric) -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/obsidian_outline_variant" />
+
+    <!-- Persistent 52dp Bottom Footer Dock -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="112dp"
-        android:layout_marginTop="8dp"
-        android:background="@drawable/bg_luxury_card"
-        android:orientation="vertical"
-        android:padding="6dp">
+        android:layout_height="52dp"
+        android:background="@color/obsidian_surface_lowest"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp">
 
-        <br.com.songplus.companion.ui.RouteProfileChartView
-            android:id="@+id/routeProfileChart"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent" />
+        <TextView
+            android:id="@+id/btnFooterWaze"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:background="@drawable/bg_luxury_card"
+            android:drawablePadding="6dp"
+            android:drawableStart="@drawable/ic_navigation"
+            android:drawableTint="@color/obsidian_ev_cyan"
+            android:gravity="center"
+            android:maxLines="1"
+            android:paddingHorizontal="12dp"
+            android:text="Para onde? Waze"
+            android:textColor="@color/obsidian_on_surface"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnFooterSplit"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_btn_primary_obsidian"
+            android:drawablePadding="6dp"
+            android:drawableStart="@drawable/ic_split"
+            android:drawableTint="@color/obsidian_on_primary"
+            android:gravity="center"
+            android:maxLines="1"
+            android:paddingHorizontal="14dp"
+            android:text="Split 70/30"
+            android:textColor="@color/obsidian_on_primary"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/tvFooterStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:clickable="true"
+            android:ellipsize="end"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:maxLines="1"
+            android:paddingHorizontal="8dp"
+            android:text="Toque para calibrar inclinômetro · Gravação local ativa"
+            android:textColor="@color/obsidian_on_surface_variant"
+            android:textSize="12sp" />
     </LinearLayout>
 </LinearLayout>

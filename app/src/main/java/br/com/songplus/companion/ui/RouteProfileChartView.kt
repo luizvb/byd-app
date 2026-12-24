@@ -23,8 +23,12 @@ import kotlin.math.roundToInt
 
 /**
  * Interactive elevation + metric profile chart drawn underneath the internal route map.
- * Displays smoothed altitude as a subtle filled area alongside the selected metric
- * (consumption, slope %, power kW, speed, or SoC %) colored per segment.
+ * Styled with Obsidian Graphite HMI tokens:
+ * - #4EDEA3 primary altitude curve with #2E10B981 filled area gradient
+ * - #38BDF8 dashed vertical cursor line
+ * - #2E3036 subtle dashed grid lines
+ * - #A9ABB2 tabular labels
+ * - Per-segment heatmap coloring preserved from RouteGeometry.colorForPoint()
  * Touch or drag anywhere to scrub and select the matching point on the map.
  */
 class RouteProfileChartView @JvmOverloads constructor(
@@ -33,21 +37,25 @@ class RouteProfileChartView @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
 
+    private val density = context.resources.displayMetrics.density
+    private fun dp(v: Float): Float = v * density
+    private fun sp(v: Float): Float = v * context.resources.displayMetrics.scaledDensity
+
     private var points: List<RoutePoint> = emptyList()
     private var metric: RouteColorMetric = RouteColorMetric.CONSUMPTION
     private var selectedIndex: Int = -1
     var onPointSelected: ((Int) -> Unit)? = null
 
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#272A30")
-        strokeWidth = 1.5f
+        color = Color.parseColor("#2E3036")
+        strokeWidth = dp(1f)
         style = Paint.Style.STROKE
-        pathEffect = DashPathEffect(floatArrayOf(6f, 6f), 0f)
+        pathEffect = DashPathEffect(floatArrayOf(dp(4f), dp(4f)), 0f)
     }
 
     private val zeroLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#75777D")
-        strokeWidth = 1.8f
+        strokeWidth = dp(1f)
         style = Paint.Style.STROKE
     }
 
@@ -56,26 +64,29 @@ class RouteProfileChartView @JvmOverloads constructor(
     }
 
     private val elevLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#6638BDF8")
-        strokeWidth = 2.2f
+        color = Color.parseColor("#4EDEA3")
+        strokeWidth = dp(2f)
         style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
     }
 
     private val metricSegPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        strokeWidth = 4.2f
+        strokeWidth = dp(2.4f)
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
 
     private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E1E2E9")
-        strokeWidth = 2.2f
+        color = Color.parseColor("#38BDF8")
+        strokeWidth = dp(1.5f)
         style = Paint.Style.STROKE
+        pathEffect = DashPathEffect(floatArrayOf(dp(4f), dp(3f)), 0f)
     }
 
     private val dotOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E1E2E9")
+        color = Color.parseColor("#0B0E13")
         style = Paint.Style.FILL
     }
 
@@ -86,12 +97,13 @@ class RouteProfileChartView @JvmOverloads constructor(
 
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#A9ABB2")
-        textSize = 21f
+        textSize = sp(10f)
+        fontFeatureSettings = "tnum"
     }
 
     private val emptyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#75777D")
-        textSize = 26f
+        textSize = sp(11.5f)
         textAlign = Paint.Align.CENTER
     }
 
@@ -115,11 +127,11 @@ class RouteProfileChartView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
-                val padLeft = 18f
-                val padRight = 18f
+                val padLeft = dp(6f)
+                val padRight = dp(6f)
                 val usableW = (width - padLeft - padRight).coerceAtLeast(1f)
                 val ratio = ((event.x - padLeft) / usableW).coerceIn(0f, 1f)
-                val idx = (ratio * (points.lastIndex)).roundToInt().coerceIn(0, points.lastIndex)
+                val idx = (ratio * points.lastIndex).roundToInt().coerceIn(0, points.lastIndex)
                 selectedIndex = idx
                 invalidate()
                 onPointSelected?.invoke(idx)
@@ -135,14 +147,14 @@ class RouteProfileChartView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        val padLeft = 18f
-        val padRight = 18f
-        val padTop = 28f
-        val padBottom = 18f
+        val padLeft = dp(6f)
+        val padRight = dp(6f)
+        val padTop = dp(16f)
+        val padBottom = dp(4f)
         val chartW = (w - padLeft - padRight).coerceAtLeast(1f)
         val chartH = (h - padTop - padBottom).coerceAtLeast(1f)
 
-        // Subtle horizontal guide lines
+        // Subtle horizontal Obsidian grid lines
         canvas.drawLine(padLeft, padTop, w - padRight, padTop, gridPaint)
         canvas.drawLine(padLeft, padTop + chartH / 2f, w - padRight, padTop + chartH / 2f, gridPaint)
         canvas.drawLine(padLeft, padTop + chartH, w - padRight, padTop + chartH, gridPaint)
@@ -151,7 +163,7 @@ class RouteProfileChartView @JvmOverloads constructor(
             canvas.drawText(
                 "Aguardando pontos GPS para traçar perfil de altitude, inclinação e consumo",
                 w / 2f,
-                h / 2f + 8f,
+                padTop + chartH / 2f + dp(4f),
                 emptyPaint
             )
             return
@@ -160,12 +172,14 @@ class RouteProfileChartView @JvmOverloads constructor(
         val lastIdx = points.lastIndex.toFloat()
         fun xFor(i: Int): Float = padLeft + (i / lastIdx) * chartW
 
-        // 1. Elevation area (background)
+        // 1. Primary elevation curve (#4EDEA3) + area gradient (#2E10B981 -> #0310B981)
         val alts = points.mapNotNull { it.altitudeM }
+        var altMin = 0.0
+        var altSpan = 1.0
         if (alts.size >= 2) {
-            val minAlt = alts.minOrNull() ?: 0.0
-            val maxAlt = alts.maxOrNull() ?: (minAlt + 1.0)
-            val span = (maxAlt - minAlt).coerceAtLeast(5.0)
+            altMin = alts.minOrNull() ?: 0.0
+            val maxAlt = alts.maxOrNull() ?: (altMin + 1.0)
+            altSpan = (maxAlt - altMin).coerceAtLeast(5.0)
             val baseY = padTop + chartH
             val elevPath = Path()
             val fillPath = Path()
@@ -175,7 +189,7 @@ class RouteProfileChartView @JvmOverloads constructor(
             for (i in points.indices) {
                 val alt = points[i].altitudeM ?: continue
                 val x = xFor(i)
-                val norm = ((alt - minAlt) / span).toFloat().coerceIn(0f, 1f)
+                val norm = ((alt - altMin) / altSpan).toFloat().coerceIn(0f, 1f)
                 val y = padTop + chartH * (1f - norm * 0.85f)
                 if (!started) {
                     elevPath.moveTo(x, y)
@@ -193,26 +207,26 @@ class RouteProfileChartView @JvmOverloads constructor(
                 fillPath.close()
                 elevFillPaint.shader = LinearGradient(
                     0f, padTop, 0f, baseY,
-                    Color.parseColor("#3338BDF8"),
-                    Color.parseColor("#0338BDF8"),
+                    Color.parseColor("#2E10B981"),
+                    Color.parseColor("#0310B981"),
                     Shader.TileMode.CLAMP
                 )
                 canvas.drawPath(fillPath, elevFillPaint)
                 canvas.drawPath(elevPath, elevLinePaint)
             }
 
-            labelPaint.color = Color.parseColor("#7DD3FC")
+            labelPaint.color = Color.parseColor("#A9ABB2")
             labelPaint.textAlign = Paint.Align.RIGHT
             val ptBr = Locale("pt", "BR")
             canvas.drawText(
-                "Alt ${"%.0f".format(ptBr, minAlt)}–${"%.0f".format(ptBr, maxAlt)} m",
+                "Alt ${"%.0f".format(ptBr, altMin)}–${"%.0f".format(ptBr, maxAlt)} m",
                 w - padRight,
-                20f,
+                dp(11f),
                 labelPaint
             )
         }
 
-        // 2. Selected metric line (colored by segment)
+        // 2. Selected metric overlay line (preserves RouteGeometry heatmap colors)
         val vals = points.map { valueForMetric(it, metric) }
         val nonNullVals = vals.filterNotNull()
         if (nonNullVals.isNotEmpty()) {
@@ -241,26 +255,25 @@ class RouteProfileChartView @JvmOverloads constructor(
                 canvas.drawLine(xFor(i - 1), yFor(prevV), xFor(i), yFor(currV), metricSegPaint)
             }
 
-            // Left label
             labelPaint.color = Color.parseColor("#A9ABB2")
             labelPaint.textAlign = Paint.Align.LEFT
             canvas.drawText(
                 "${metric.labelPt} (${metric.legendLow} → ${metric.legendHigh})",
                 padLeft,
-                20f,
+                dp(11f),
                 labelPaint
             )
 
-            // Selected marker
+            // Dashed vertical cursor (#38BDF8) + marker dot
             if (selectedIndex in points.indices) {
                 val sx = xFor(selectedIndex)
-                canvas.drawLine(sx, padTop - 4f, sx, padTop + chartH, cursorPaint)
+                canvas.drawLine(sx, padTop - dp(2f), sx, padTop + chartH, cursorPaint)
                 val sv = vals[selectedIndex]
                 if (sv != null) {
                     val sy = yFor(sv)
                     dotInnerPaint.color = RouteGeometry.colorForPoint(points[selectedIndex], metric)
-                    canvas.drawCircle(sx, sy, 9.5f, dotOuterPaint)
-                    canvas.drawCircle(sx, sy, 6f, dotInnerPaint)
+                    canvas.drawCircle(sx, sy, dp(5f), dotOuterPaint)
+                    canvas.drawCircle(sx, sy, dp(3f), dotInnerPaint)
                 }
             }
         } else {
@@ -269,12 +282,12 @@ class RouteProfileChartView @JvmOverloads constructor(
             canvas.drawText(
                 "Sem dados de ${metric.shortLabel} nesta rota",
                 padLeft,
-                20f,
+                dp(11f),
                 labelPaint
             )
             if (selectedIndex in points.indices) {
                 val sx = xFor(selectedIndex)
-                canvas.drawLine(sx, padTop - 4f, sx, padTop + chartH, cursorPaint)
+                canvas.drawLine(sx, padTop - dp(2f), sx, padTop + chartH, cursorPaint)
             }
         }
     }

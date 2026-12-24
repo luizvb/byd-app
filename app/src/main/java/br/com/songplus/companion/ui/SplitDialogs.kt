@@ -1,6 +1,5 @@
 package br.com.songplus.companion.ui
 
-import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -18,9 +17,9 @@ import android.view.ViewGroup
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import br.com.songplus.companion.R
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.SplitPreset
 import br.com.songplus.companion.data.SplitPresetRepository
@@ -176,7 +175,7 @@ object SplitDialogs {
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(12), dp(18), dp(8))
+            setPadding(0, 0, 0, dp(4))
         }
         root.addView(preview, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(128)
@@ -185,23 +184,23 @@ object SplitDialogs {
         val cbManual = CheckBox(context).apply {
             text = "Modo livre (posição X/Y e tamanho independentes para cada app)"
             isChecked = prefs.splitFreeformManualEnabled
-            setTextColor(Color.parseColor("#E1E2E9"))
+            setTextColor(ObsidianTokens.ON_SURFACE)
             textSize = 12.5f
+            minimumHeight = dp(48)
         }
         root.addView(cbManual)
 
         fun numField(value: Int): EditText = EditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
             setText(value.toString())
-            setTextColor(Color.parseColor("#E1E2E9"))
-            textSize = 12.5f
+            setTextColor(ObsidianTokens.ON_SURFACE)
+            setHintTextColor(ObsidianTokens.OUTLINE)
+            textSize = 13f
+            fontFeatureSettings = "tnum"
             gravity = Gravity.CENTER
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#191C21"))
-                cornerRadius = dp(8).toFloat()
-                setStroke(dp(1), Color.parseColor("#2E3036"))
-            }
+            minimumHeight = dp(46)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setBackgroundResource(R.drawable.bg_input_obsidian)
         }
 
         fun makeBoundsRow(title: String, colorHex: String, rect: WindowRect): Triple<LinearLayout, List<EditText>, View> {
@@ -324,10 +323,13 @@ object SplitDialogs {
         cbManual.setOnCheckedChangeListener { _, _ -> updatePreview() }
         updatePreview()
 
-        AlertDialog.Builder(context)
-            .setTitle("Dimensões livres do Split (${screenW}×${screenH})")
-            .setView(ScrollView(context).apply { addView(root) })
-            .setNeutralButton("Resetar padrão") { _, _ ->
+        ObsidianDialogs.showCustom(
+            context = context,
+            title = "Dimensões livres do Split",
+            subtitle = "Tela ${screenW}×${screenH} · ajuste posição, tamanho e margens",
+            content = root,
+            neutralText = "Resetar padrão",
+            onNeutral = {
                 prefs.splitFreeformManualEnabled = false
                 prefs.splitApp1CustomBounds = ""
                 prefs.splitApp2CustomBounds = ""
@@ -342,8 +344,9 @@ object SplitDialogs {
                     orientation = prefs.splitOrientation
                 )
                 onSaved(def)
-            }
-            .setPositiveButton("Salvar") { _, _ ->
+            },
+            positiveText = "Salvar",
+            onPositive = {
                 val topPref = (etTop.text.toString().toIntOrNull() ?: -1).coerceIn(-1, 400)
                 val botPref = (etBottom.text.toString().toIntOrNull() ?: -1).coerceIn(-1, 400)
                 val gapPref = (etGap.text.toString().toIntOrNull() ?: 8).coerceIn(0, 48)
@@ -368,9 +371,11 @@ object SplitDialogs {
                     customApp2Bounds = if (cbManual.isChecked) r2.toCsv() else null
                 )
                 onSaved(finalLayout)
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
+            },
+            negativeText = "Cancelar",
+            widthFraction = 0.68f,
+            maxWidthDp = 760
+        )
     }
 
     /**
@@ -396,7 +401,7 @@ object SplitDialogs {
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(12), dp(18), dp(8))
+            setPadding(0, 0, 0, dp(4))
         }
 
         val preview = SplitPreviewView(context)
@@ -406,15 +411,16 @@ object SplitDialogs {
 
         fun makeBtn(label: String): TextView = TextView(context).apply {
             text = label
-            setTextColor(Color.parseColor("#E1E2E9"))
+            setTextColor(ObsidianTokens.ON_SURFACE)
             textSize = 12.5f
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
+            minimumHeight = dp(44)
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#272A30"))
-                cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#2E3036"))
+                setColor(ObsidianTokens.SURFACE_LOW)
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), ObsidianTokens.OUTLINE_VARIANT)
             }
         }
 
@@ -447,8 +453,9 @@ object SplitDialogs {
         root.addView(appsRow)
 
         val tvRatio = TextView(context).apply {
-            setTextColor(Color.parseColor("#E1E2E9"))
+            setTextColor(ObsidianTokens.ON_SURFACE)
             textSize = 13f
+            fontFeatureSettings = "tnum"
             setTypeface(typeface, Typeface.BOLD)
             setPadding(0, dp(12), 0, dp(4))
         }
@@ -501,10 +508,11 @@ object SplitDialogs {
 
         fun styleSeg(btn: TextView, active: Boolean) {
             btn.background = GradientDrawable().apply {
-                setColor(Color.parseColor(if (active) "#4EDEA3" else "#272A30"))
-                cornerRadius = dp(10).toFloat()
+                setColor(if (active) ObsidianTokens.PRIMARY else ObsidianTokens.SURFACE_LOW)
+                cornerRadius = dp(8).toFloat()
+                if (!active) setStroke(dp(1), ObsidianTokens.OUTLINE_VARIANT)
             }
-            btn.setTextColor(Color.parseColor(if (active) "#003824" else "#A9ABB2"))
+            btn.setTextColor(if (active) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT)
         }
 
         fun refresh() {
@@ -620,10 +628,13 @@ object SplitDialogs {
 
         refresh()
 
-        AlertDialog.Builder(context)
-            .setTitle("Split · Escolha Modo e Apps")
-            .setView(ScrollView(context).apply { addView(root) })
-            .setNeutralButton("Salvar preset") { _, _ ->
+        ObsidianDialogs.showCustom(
+            context = context,
+            title = "Split · Escolha Modo e Apps",
+            subtitle = "Combine 2 apps instalados, proporção e orientação",
+            content = root,
+            neutralText = "Salvar preset",
+            onNeutral = {
                 prefs.splitMode = selectedMode
                 prefs.splitResizeHandleEnabled = cbHandle.isChecked
                 prefs.splitFreeformManualEnabled = useManualBounds
@@ -642,14 +653,17 @@ object SplitDialogs {
                     )
                 )
                 onLaunch(pkg1, pkg2, ratio, selectedOrientation)
-            }
-            .setPositiveButton("Abrir agora") { _, _ ->
+            },
+            positiveText = "Abrir agora",
+            onPositive = {
                 prefs.splitMode = selectedMode
                 prefs.splitResizeHandleEnabled = cbHandle.isChecked
                 prefs.splitFreeformManualEnabled = useManualBounds
                 onLaunch(pkg1, pkg2, ratio, selectedOrientation)
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
+            },
+            negativeText = "Cancelar",
+            widthFraction = 0.68f,
+            maxWidthDp = 760
+        )
     }
 }

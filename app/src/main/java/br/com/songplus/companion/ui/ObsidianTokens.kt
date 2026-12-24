@@ -74,6 +74,15 @@ object ObsidianTokens {
     val OUTLINE: Int = Color.parseColor(OUTLINE_HEX)
     val OUTLINE_VARIANT: Int = Color.parseColor(OUTLINE_VARIANT_HEX)
 
+    // Ocean Translúcido palette (default Cockpit theme)
+    val OCEAN_DEEP: Int = Color.parseColor("#061325")
+    val OCEAN_GLASS: Int = Color.parseColor("#C70C1D36")
+    val OCEAN_BORDER: Int = Color.parseColor("#3894D2FF")
+    val OCEAN_CYAN: Int = Color.parseColor("#22D3EE")
+    val OCEAN_MINT: Int = Color.parseColor("#34D399")
+    val OCEAN_INK: Int = Color.parseColor("#F0F9FF")
+    val OCEAN_MUTED: Int = Color.parseColor("#94A3B8")
+
     // Precision Chamfer shape tokens (dp)
     const val RADIUS_SM_DP = 6f
     const val RADIUS_CONTROL_DP = 8f

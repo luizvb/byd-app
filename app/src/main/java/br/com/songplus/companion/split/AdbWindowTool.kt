@@ -156,6 +156,11 @@ object AdbWindowTool {
                     }
                     val pkg = args[1]
                     val r = Rect(args[2].toInt(), args[3].toInt(), args[4].toInt(), args[5].toInt())
+                    if (!hasLegacySplitScreenApi(iAtm)) {
+                        println("ERR_NATIVE_DOCK")
+                        println("UNSUPPORTED: Android 12L/13+ removed legacy split-screen modes 3/4; use Freeform (mode 5)")
+                        return
+                    }
                     val found = waitForTaskInfo(iAtm, pkg, TASK_POLL_TIMEOUT_MS)
                     if (found == null) {
                         println("ERR_NATIVE_DOCK")
@@ -163,7 +168,7 @@ object AdbWindowTool {
                         return
                     }
                     val rsz = forceResizeable(iAtm, found.taskId)
-                    val dockRes = dockTaskInSplitScreenPrimary(iAtm, found, r)
+                    val dockRes = dockTaskInSplitScreenPrimary(iAtm, found, r, displayW = r.right, displayH = r.bottom)
                     Thread.sleep(180)
                     val after = findTaskInfo(iAtm, pkg)
                     val ok = after != null && isSplitScreenMode(after.windowingMode)
@@ -182,6 +187,11 @@ object AdbWindowTool {
                     val r2 = Rect(args[7].toInt(), args[8].toInt(), args[9].toInt(), args[10].toInt())
 
                     val isLiveResize = cmd == "native_resize"
+                    if (!hasLegacySplitScreenApi(iAtm)) {
+                        println(if (isLiveResize) "ERR_NATIVE_RESIZE" else "ERR_NATIVE_SPLIT")
+                        println("UNSUPPORTED: Android 12L/13+ removed legacy split-screen modes 3/4; use Freeform (mode 5)")
+                        return
+                    }
                     val waitMs = if (isLiveResize) 350L else TASK_POLL_TIMEOUT_MS
                     val info1 = waitForTaskInfo(iAtm, pkg1, waitMs)
                     val info2 = waitForTaskInfo(iAtm, pkg2, waitMs)
@@ -193,11 +203,13 @@ object AdbWindowTool {
                         return
                     }
 
+                    val displayW = maxOf(r1.right, r2.right)
+                    val displayH = maxOf(r1.bottom, r2.bottom)
                     val rsz1 = forceResizeable(iAtm, info1.taskId)
                     val rsz2 = forceResizeable(iAtm, info2.taskId)
                     val dockLog = if (!isLiveResize && !isSplitScreenMode(info1.windowingMode)) {
-                        val res = dockTaskInSplitScreenPrimary(iAtm, info1, r1)
-                        Thread.sleep(160)
+                        val res = dockTaskInSplitScreenPrimary(iAtm, info1, r1, displayW = displayW, displayH = displayH)
+                        Thread.sleep(180)
                         res
                     } else {
                         "KEEP"
@@ -206,7 +218,7 @@ object AdbWindowTool {
                     val refreshed2 = findTaskInfo(iAtm, pkg2) ?: info2
                     val secLog = if (!isLiveResize && refreshed2.windowingMode != "split-screen-secondary") {
                         val res = placeTaskInSplitScreenSecondary(iAtm, refreshed2, r2)
-                        Thread.sleep(140)
+                        Thread.sleep(160)
                         res
                     } else {
                         "KEEP"
@@ -219,20 +231,29 @@ object AdbWindowTool {
                         r1 = r1,
                         r2 = r2
                     )
-                    Thread.sleep(100)
+                    Thread.sleep(120)
 
                     val final1 = findTaskInfo(iAtm, pkg1)
                     val final2 = findTaskInfo(iAtm, pkg2)
                     bringToFront(iAtm, final1)
-                    bringToFront(iAtm, final2)
+                    val final2Ready = final2 != null && (
+                        isSplitScreenMode(final2.windowingMode) ||
+                            isNonFullscreenBounds(final2.bounds, displayW, displayH)
+                        )
+                    if (final2Ready) {
+                        bringToFront(iAtm, final2)
+                    }
                     Thread.sleep(80)
 
                     val checked1 = findTaskInfo(iAtm, pkg1) ?: final1
                     val checked2 = findTaskInfo(iAtm, pkg2) ?: final2
                     val primarySplit = checked1 != null && isSplitScreenMode(checked1.windowingMode)
-                    val secondaryReady = checked2 != null && (isSplitScreenMode(checked2.windowingMode) || checked2.isVisible)
+                    val secondaryReady = checked2 != null && (
+                        isSplitScreenMode(checked2.windowingMode) ||
+                            isNonFullscreenBounds(checked2.bounds, displayW, displayH)
+                        )
                     val ok = if (isLiveResize) {
-                        resizeLog == "OK" || primarySplit
+                        resizeLog == "OK" && primarySplit
                     } else {
                         primarySplit && secondaryReady
                     }
@@ -675,32 +696,50 @@ object AdbWindowTool {
         return fallbackMatch
     }
 
-    private fun dockTaskInSplitScreenPrimary(iAtm: Any, info: TaskInfoCompat, initialBounds: Rect): String {
+    private fun dockTaskInSplitScreenPrimary(
+        iAtm: Any,
+        info: TaskInfoCompat,
+        initialBounds: Rect,
+        displayW: Int = initialBounds.right,
+        displayH: Int = initialBounds.bottom
+    ): String {
+        val fullSpanBounds = Rect(0, 0, displayW, displayH)
+        val android10Sig = arrayOf<Class<*>>(
+            Int::class.javaPrimitiveType!!,
+            Int::class.javaPrimitiveType!!,
+            Boolean::class.javaPrimitiveType!!,
+            Boolean::class.javaPrimitiveType!!,
+            Rect::class.java,
+            Boolean::class.javaPrimitiveType!!
+        )
+        val android11Sig = arrayOf<Class<*>>(
+            Int::class.javaPrimitiveType!!,
+            Boolean::class.javaPrimitiveType!!
+        )
+
+        // Try null bounds first so Android 10 SystemUI computes valid system-inset docked bounds,
+        // then full-span bounds, then requested bounds, then Android 11 2-arg signature.
         val primaryRes = invokeBySignatureNullable(
             iAtm,
             "setTaskWindowingModeSplitScreenPrimary",
+            listOf(android10Sig, android10Sig, android10Sig, android11Sig),
             listOf(
-                // Android 10 (API 29 / BYD DiLink 3.0)
-                arrayOf<Class<*>>(
-                    Int::class.javaPrimitiveType!!,
-                    Int::class.javaPrimitiveType!!,
-                    Boolean::class.javaPrimitiveType!!,
-                    Boolean::class.javaPrimitiveType!!,
-                    Rect::class.java,
-                    Boolean::class.javaPrimitiveType!!
-                ),
-                // Android 11 variant
-                arrayOf<Class<*>>(
-                    Int::class.javaPrimitiveType!!,
-                    Boolean::class.javaPrimitiveType!!
-                )
-            ),
-            listOf(
+                arrayOf<Any?>(info.taskId, SPLIT_SCREEN_CREATE_MODE_TOP_OR_LEFT, true, false, null, false),
+                arrayOf<Any?>(info.taskId, SPLIT_SCREEN_CREATE_MODE_TOP_OR_LEFT, true, false, fullSpanBounds, false),
                 arrayOf<Any?>(info.taskId, SPLIT_SCREEN_CREATE_MODE_TOP_OR_LEFT, true, false, initialBounds, false),
                 arrayOf<Any?>(info.taskId, true)
             )
         )
         if (primaryRes == "OK") return "OK"
+
+        val (wmNullRes, _) = switchWindowingMode(
+            iAtm = iAtm,
+            info = info,
+            targetMode = WINDOWING_MODE_SPLIT_SCREEN_PRIMARY,
+            boundsToApply = null,
+            reorderToFront = true
+        )
+        if (wmNullRes == "OK" || wmNullRes == "WCT_OK") return wmNullRes
 
         val (wmRes, _) = switchWindowingMode(
             iAtm = iAtm,
@@ -709,10 +748,19 @@ object AdbWindowTool {
             boundsToApply = initialBounds,
             reorderToFront = true
         )
-        return if (wmRes == "OK" || wmRes == "WCT_OK") wmRes else "$primaryRes/$wmRes"
+        return if (wmRes == "OK" || wmRes == "WCT_OK") wmRes else "$primaryRes/$wmNullRes/$wmRes"
     }
 
     private fun placeTaskInSplitScreenSecondary(iAtm: Any, info: TaskInfoCompat, bounds: Rect): String {
+        val (wmNullRes, _) = switchWindowingMode(
+            iAtm = iAtm,
+            info = info,
+            targetMode = WINDOWING_MODE_SPLIT_SCREEN_SECONDARY,
+            boundsToApply = null,
+            reorderToFront = true
+        )
+        if (wmNullRes == "OK" || wmNullRes == "WCT_OK") return wmNullRes
+
         val (wmRes, _) = switchWindowingMode(
             iAtm = iAtm,
             info = info,
@@ -720,7 +768,29 @@ object AdbWindowTool {
             boundsToApply = bounds,
             reorderToFront = true
         )
-        return wmRes
+        if (wmRes == "OK" || wmRes == "WCT_OK") return wmRes
+
+        // Fallback: if a split-screen-secondary stack already exists, move this task into it
+        val secStackId = getAllStacks(iAtm).firstOrNull {
+            extractWindowingMode(it) == "split-screen-secondary"
+        }?.let { readIntField(it, "stackId") ?: readIntField(it, "taskId") }
+        if (secStackId != null && secStackId > 0) {
+            val moveRes = invokeBySignature(
+                iAtm,
+                "moveTaskToStack",
+                listOf(
+                    arrayOf<Class<*>>(
+                        Int::class.javaPrimitiveType!!,
+                        Int::class.javaPrimitiveType!!,
+                        Boolean::class.javaPrimitiveType!!
+                    )
+                ),
+                listOf(arrayOf<Any>(info.taskId, secStackId, true))
+            )
+            if (moveRes == "OK") return "MOVE_OK"
+            return "$wmNullRes/$wmRes/move:$moveRes"
+        }
+        return "$wmNullRes/$wmRes"
     }
 
     private fun resizeNativeDockedStack(
@@ -730,20 +800,25 @@ object AdbWindowTool {
         r1: Rect,
         r2: Rect
     ): String {
+        val dockSig = arrayOf<Class<*>>(
+            Rect::class.java,
+            Rect::class.java,
+            Rect::class.java,
+            Rect::class.java,
+            Rect::class.java
+        )
+        val isHorizontal = r2.left >= r1.right - BOUNDS_TOLERANCE_PX && r1.width() > 0 && r2.width() > 0
+        val displayW = maxOf(r1.right, r2.right)
+        val displayH = maxOf(r1.bottom, r2.bottom)
+        val fullSpanR1 = if (isHorizontal) Rect(0, 0, r1.right, displayH) else Rect(0, 0, displayW, r1.bottom)
+
         val dockedRes = invokeBySignatureNullable(
             iAtm,
             "resizeDockedStack",
+            listOf(dockSig, dockSig),
             listOf(
-                arrayOf<Class<*>>(
-                    Rect::class.java,
-                    Rect::class.java,
-                    Rect::class.java,
-                    Rect::class.java,
-                    Rect::class.java
-                )
-            ),
-            listOf(
-                arrayOf<Any?>(r1, null, null, null, null)
+                arrayOf<Any?>(r1, null, null, null, null),
+                arrayOf<Any?>(fullSpanR1, null, null, null, null)
             )
         )
         if (dockedRes == "OK") return "OK"
@@ -802,6 +877,12 @@ object AdbWindowTool {
         return windowingMode.startsWith("split-screen") || windowingMode == "multi-window"
     }
 
+    private fun isNonFullscreenBounds(bounds: Rect?, displayW: Int, displayH: Int): Boolean {
+        if (bounds == null || bounds.isEmpty) return false
+        return bounds.width() < displayW - BOUNDS_TOLERANCE_PX ||
+            bounds.height() < displayH - BOUNDS_TOLERANCE_PX
+    }
+
     private fun isFreeformSatisfied(info: TaskInfoCompat?, target: Rect): Boolean {
         if (info == null) return false
         if (info.windowingMode != "freeform") return false
@@ -843,7 +924,11 @@ object AdbWindowTool {
         for (i in signatures.indices) {
             val m = findMethod(target.javaClass, methodName, signatures[i]) ?: continue
             try {
-                m.invoke(target, *argLists[i])
+                val ret = m.invoke(target, *argLists[i])
+                if (ret is Boolean && !ret) {
+                    lastErr = "returned_false"
+                    continue
+                }
                 return "OK"
             } catch (t: Throwable) {
                 val root = (t as? InvocationTargetException)?.targetException ?: t
@@ -863,7 +948,11 @@ object AdbWindowTool {
         for (i in signatures.indices) {
             val m = findMethod(target.javaClass, methodName, signatures[i]) ?: continue
             try {
-                m.invoke(target, *argLists[i])
+                val ret = m.invoke(target, *argLists[i])
+                if (ret is Boolean && !ret) {
+                    lastErr = "returned_false"
+                    continue
+                }
                 return "OK"
             } catch (t: Throwable) {
                 val root = (t as? InvocationTargetException)?.targetException ?: t
@@ -871,6 +960,35 @@ object AdbWindowTool {
             }
         }
         return lastErr
+    }
+
+    private fun hasLegacySplitScreenApi(iAtm: Any): Boolean {
+        val hasPrimary6 = hasMethod(
+            iAtm.javaClass,
+            "setTaskWindowingModeSplitScreenPrimary",
+            arrayOf(
+                Int::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!,
+                Boolean::class.javaPrimitiveType!!,
+                Boolean::class.javaPrimitiveType!!,
+                Rect::class.java,
+                Boolean::class.javaPrimitiveType!!
+            )
+        )
+        val hasSetMode = hasMethod(
+            iAtm.javaClass,
+            "setTaskWindowingMode",
+            arrayOf(
+                Int::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!,
+                Boolean::class.javaPrimitiveType!!
+            )
+        ) || hasMethod(
+            iAtm.javaClass,
+            "setTaskWindowingMode",
+            arrayOf(Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!)
+        )
+        return hasPrimary6 || hasSetMode
     }
 
     private fun hasMethod(cls: Class<*>, name: String, sig: Array<Class<*>>): Boolean =

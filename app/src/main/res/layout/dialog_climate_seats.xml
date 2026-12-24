@@ -1,872 +1,880 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:background="@drawable/bg_climate_panel"
+    android:layout_height="match_parent"
+    android:background="@color/obsidian_surface"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:paddingHorizontal="16dp"
+    android:paddingVertical="12dp">
 
-    <!-- Header -->
+    <!-- Row 1: Primary A/C Mode Bar -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingBottom="10dp">
+        android:layout_height="46dp"
+        android:layout_marginBottom="12dp"
+        android:baselineAligned="false"
+        android:orientation="horizontal">
 
         <LinearLayout
+            android:id="@+id/btnAcPower"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="10dp"
             android:layout_weight="1"
-            android:orientation="vertical">
+            android:background="@drawable/bg_seg_cool_active"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/ivAcPower"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:contentDescription="A/C"
+                android:src="@drawable/ic_power"
+                android:tint="@color/obsidian_on_ev_cyan" />
 
             <TextView
+                android:id="@+id/tvAcPower"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Clima &amp; Bancos · Controle Granular"
-                android:textColor="@color/obsidian_on_surface"
-                android:textSize="17sp"
+                android:layout_marginStart="8dp"
+                android:text="A/C Ligado"
+                android:textColor="@color/obsidian_on_ev_cyan"
+                android:textSize="12.5sp"
                 android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tvClimateHeaderSub"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="Song Plus DM-i 2024 · Externa 31°C · Cabine 22°C"
-                android:textColor="@color/obsidian_on_surface_variant"
-                android:textSize="11.5sp" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/btnClimateDumpFids"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginEnd="8dp"
-            android:background="@drawable/bg_seg_container"
+        <LinearLayout
+            android:id="@+id/btnAcAuto"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="10dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_luxury_card"
+            android:clickable="true"
+            android:focusable="true"
             android:gravity="center"
-            android:paddingHorizontal="11dp"
-            android:text="FIDs"
-            android:textColor="@color/obsidian_ev_cyan"
-            android:textSize="11.5sp"
-            android:textStyle="bold" />
+            android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/btnClimateSyncAdb"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginEnd="8dp"
-            android:background="@drawable/bg_seg_container"
-            android:gravity="center"
-            android:paddingHorizontal="11dp"
-            android:text="↻ Live"
-            android:textColor="@color/obsidian_on_surface"
-            android:textSize="11.5sp"
-            android:textStyle="bold" />
+            <ImageView
+                android:id="@+id/ivAcAuto"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:contentDescription="Modo AUTO"
+                android:src="@drawable/ic_hdr_auto"
+                android:tint="@color/obsidian_primary" />
 
-        <TextView
-            android:id="@+id/btnClimateClose"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:background="@drawable/bg_seg_container"
+            <TextView
+                android:id="@+id/tvAcAuto"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="Modo AUTO"
+                android:textColor="@color/obsidian_on_surface"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/btnAcMaxCool"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="10dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_luxury_card"
+            android:clickable="true"
+            android:focusable="true"
             android:gravity="center"
-            android:text="✕"
-            android:textColor="@color/obsidian_on_surface"
-            android:textSize="13sp"
-            android:textStyle="bold" />
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/ivAcMaxCool"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:contentDescription="Max Cool"
+                android:src="@drawable/ic_climate"
+                android:tint="@color/obsidian_ev_cyan" />
+
+            <TextView
+                android:id="@+id/tvAcMaxCool"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="Max Cool"
+                android:textColor="@color/obsidian_on_surface"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/btnAcHotDay"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/bg_luxury_card"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/ivAcHotDay"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:contentDescription="Hot Day Start"
+                android:src="@drawable/ic_sun"
+                android:tint="@color/obsidian_secondary" />
+
+            <TextView
+                android:id="@+id/tvAcHotDay"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="Hot Day Start"
+                android:textColor="@color/obsidian_secondary"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
     </LinearLayout>
 
-    <!-- Tab Selector: Ar-Condicionado | Bancos | Completo -->
+    <!-- Row 2: Dual-Zone Temperature + SYNC -->
     <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="38dp"
-        android:layout_marginBottom="12dp"
-        android:background="@drawable/bg_seg_container"
-        android:orientation="horizontal"
-        android:padding="3dp">
-
-        <TextView
-            android:id="@+id/tabClimateAc"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:text="Ar-Condicionado"
-            android:textColor="@color/obsidian_on_primary"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tabClimateSeats"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:text="Bancos (Aquec. / Vent.)"
-            android:textColor="@color/obsidian_on_surface_variant"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tabClimateAll"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="0.8"
-            android:gravity="center"
-            android:text="Tudo"
-            android:textColor="@color/obsidian_on_surface_variant"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <!-- Scrollable Body -->
-    <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:fadeScrollbars="false">
+        android:layout_marginBottom="12dp"
+        android:layout_weight="1.15"
+        android:baselineAligned="false"
+        android:orientation="horizontal">
 
+        <!-- Driver Zone (5 cols) -->
         <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="12dp"
+            android:layout_weight="5"
+            android:background="@drawable/bg_luxury_card"
+            android:orientation="vertical"
+            android:padding="14dp">
 
-            <!-- ========== SECTION 1: AR-CONDICIONADO ========== -->
             <LinearLayout
-                android:id="@+id/sectionAcControls"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical">
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-                <!-- Primary Mode Bar -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="40dp"
-                    android:layout_marginBottom="10dp"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:id="@+id/btnAcPower"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_marginEnd="6dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_seg_cool_active"
-                        android:gravity="center"
-                        android:text="A/C ON"
-                        android:textColor="@color/obsidian_on_primary"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/btnAcAuto"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_marginEnd="6dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_luxury_card"
-                        android:gravity="center"
-                        android:text="AUTO"
-                        android:textColor="@color/obsidian_on_surface_variant"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/btnAcMaxCool"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_marginEnd="6dp"
-                        android:layout_weight="1.15"
-                        android:background="@drawable/bg_luxury_card"
-                        android:gravity="center"
-                        android:text="Max Cool"
-                        android:textColor="@color/obsidian_on_surface_variant"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/btnAcHotDay"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1.2"
-                        android:background="@drawable/bg_luxury_card"
-                        android:gravity="center"
-                        android:text="Hot Day"
-                        android:textColor="@color/obsidian_secondary"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <!-- Dual-Zone Temperature Cards -->
-                <LinearLayout
-                    android:layout_width="match_parent"
+                <TextView
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="10dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:layout_weight="1"
+                    android:letterSpacing="0.06"
+                    android:text="ZONA MOTORISTA"
+                    android:textColor="@color/obsidian_on_surface_variant"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
 
-                    <!-- Driver Zone -->
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_luxury_card"
-                        android:orientation="vertical"
-                        android:padding="12dp">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="MOTORISTA"
-                                android:textColor="@color/obsidian_on_surface_variant"
-                                android:textSize="10.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="HW ✓"
-                                android:textColor="@color/obsidian_primary"
-                                android:textSize="9.5sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:id="@+id/btnDriverTempMinus"
-                                android:layout_width="42dp"
-                                android:layout_height="40dp"
-                                android:background="@drawable/bg_seg_container"
-                                android:gravity="center"
-                                android:text="−"
-                                android:textColor="@color/obsidian_on_surface"
-                                android:textSize="22sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvDriverTempVal"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:gravity="center"
-                                android:text="22°C"
-                                android:textColor="@color/obsidian_on_surface"
-                                android:textSize="28sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnDriverTempPlus"
-                                android:layout_width="42dp"
-                                android:layout_height="40dp"
-                                android:background="@drawable/bg_seg_container"
-                                android:gravity="center"
-                                android:text="+"
-                                android:textColor="@color/obsidian_on_surface"
-                                android:textSize="20sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
-
-                        <SeekBar
-                            android:id="@+id/seekDriverTemp"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:max="16"
-                            android:progress="5"
-                            android:progressTint="@color/obsidian_ev_cyan"
-                            android:thumbTint="@color/obsidian_on_surface" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="30dp"
-                            android:layout_marginTop="2dp"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:id="@+id/btnTempPreset17"
-                                android:layout_width="0dp"
-                                android:layout_height="match_parent"
-                                android:layout_marginEnd="4dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_seg_container"
-                                android:gravity="center"
-                                android:text="LO"
-                                android:textColor="@color/obsidian_ev_cyan"
-                                android:textSize="10.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnTempPreset20"
-                                android:layout_width="0dp"
-                                android:layout_height="match_parent"
-                                android:layout_marginEnd="4dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_seg_container"
-                                android:gravity="center"
-                                android:text="20°"
-                                android:textColor="@color/obsidian_on_surface_variant"
-                                android:textSize="10.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnTempPreset22"
-                                android:layout_width="0dp"
-                                android:layout_height="match_parent"
-                                android:layout_marginEnd="4dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_seg_container"
-                                android:gravity="center"
-                                android:text="22°"
-                                android:textColor="@color/obsidian_on_surface_variant"
-                                android:textSize="10.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnTempPreset24"
-                                android:layout_width="0dp"
-                                android:layout_height="match_parent"
-                                android:layout_marginEnd="4dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_seg_container"
-                                android:gravity="center"
-                                android:text="24°"
-                                android:textColor="@color/obsidian_on_surface_variant"
-                                android:textSize="10.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnTempPreset33"
-                                android:layout_width="0dp"
-                                android:layout_height="match_parent"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_seg_container"
-                                android:gravity="center"
-                                android:text="HI"
-                                android:textColor="@color/obsidian_secondary"
-                                android:textSize="10.5sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <!-- SYNC / DUAL Toggle -->
-                    <TextView
-                        android:id="@+id/btnAcSyncDual"
-                        android:layout_width="68dp"
-                        android:layout_height="56dp"
-                        android:layout_marginHorizontal="8dp"
-                        android:background="@drawable/bg_seg_active"
-                        android:gravity="center"
-                        android:text="SYNC\n⇄"
-                        android:textColor="@color/obsidian_on_primary"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
-
-                    <!-- Passenger Zone -->
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_luxury_card"
-                        android:orientation="vertical"
-                        android:padding="12dp">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="PASSAGEIRO"
-                                android:textColor="@color/obsidian_on_surface_variant"
-                                android:textSize="10.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvPassZoneModeBadge"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="SYNC"
-                                android:textColor="@color/obsidian_ev_cyan"
-                                android:textSize="9.5sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:id="@+id/btnPassTempMinus"
-                                android:layout_width="42dp"
-                                android:layout_height="40dp"
-                                android:background="@drawable/bg_seg_container"
-                                android:gravity="center"
-                                android:text="−"
-                                android:textColor="@color/obsidian_on_surface"
-                                android:textSize="22sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvPassTempVal"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:gravity="center"
-                                android:text="22°C"
-                                android:textColor="@color/obsidian_on_surface"
-                                android:textSize="28sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnPassTempPlus"
-                                android:layout_width="42dp"
-                                android:layout_height="40dp"
-                                android:background="@drawable/bg_seg_container"
-                                android:gravity="center"
-                                android:text="+"
-                                android:textColor="@color/obsidian_on_surface"
-                                android:textSize="20sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
-
-                        <SeekBar
-                            android:id="@+id/seekPassTemp"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:max="16"
-                            android:progress="5"
-                            android:progressTint="@color/obsidian_ev_cyan"
-                            android:thumbTint="@color/obsidian_on_surface" />
-
-                        <TextView
-                            android:id="@+id/tvPassTempHint"
-                            android:layout_width="match_parent"
-                            android:layout_height="30dp"
-                            android:layout_marginTop="2dp"
-                            android:gravity="center"
-                            android:text="Ajustar passageiro ativa DUAL automaticamente"
-                            android:textColor="@color/obsidian_outline"
-                            android:textSize="10sp" />
-                    </LinearLayout>
-                </LinearLayout>
-
-                <!-- Fan Speed (0..7) -->
-                <LinearLayout
-                    android:layout_width="match_parent"
+                <TextView
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="10dp"
-                    android:background="@drawable/bg_luxury_card"
-                    android:orientation="vertical"
-                    android:padding="12dp">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:text="VELOCIDADE DO VENTILADOR (0–7)"
-                            android:textColor="@color/obsidian_on_surface_variant"
-                            android:textSize="10.5sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tvFanLevelLabel"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Nível 2 · Suave · HW ✓"
-                            android:textColor="@color/obsidian_ev_cyan"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:layout_marginTop="8dp"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/btnFanMinus"
-                            android:layout_width="38dp"
-                            android:layout_height="match_parent"
-                            android:layout_marginEnd="6dp"
-                            android:background="@drawable/bg_seg_container"
-                            android:gravity="center"
-                            android:text="−"
-                            android:textColor="@color/obsidian_on_surface"
-                            android:textSize="20sp"
-                            android:textStyle="bold" />
-
-                        <LinearLayout
-                            android:id="@+id/fanButtonsRow"
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_seg_container"
-                            android:orientation="horizontal"
-                            android:padding="3dp" />
-
-                        <TextView
-                            android:id="@+id/btnFanPlus"
-                            android:layout_width="38dp"
-                            android:layout_height="match_parent"
-                            android:layout_marginStart="6dp"
-                            android:background="@drawable/bg_seg_container"
-                            android:gravity="center"
-                            android:text="+"
-                            android:textColor="@color/obsidian_on_surface"
-                            android:textSize="18sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-                </LinearLayout>
-
-                <!-- Circulation, Compressor, Defrosters, Air Quality -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginBottom="12dp"
-                    android:background="@drawable/bg_luxury_card"
-                    android:orientation="vertical"
-                    android:padding="12dp">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="CIRCULAÇÃO, DESEMBAÇADORES &amp; QUALIDADE DO AR"
-                        android:textColor="@color/obsidian_on_surface_variant"
-                        android:textSize="10.5sp"
-                        android:textStyle="bold" />
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="38dp"
-                        android:layout_marginTop="8dp"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/btnCycleInternal"
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_marginEnd="6dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_seg_active"
-                            android:gravity="center"
-                            android:text="Recirc. Interna"
-                            android:textColor="@color/obsidian_on_primary"
-                            android:textSize="11.5sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/btnCycleExternal"
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_marginEnd="6dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_seg_container"
-                            android:gravity="center"
-                            android:text="Ar Externo"
-                            android:textColor="@color/obsidian_on_surface_variant"
-                            android:textSize="11.5sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/btnCompressorToggle"
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_seg_cool_active"
-                            android:gravity="center"
-                            android:text="Compressor"
-                            android:textColor="@color/obsidian_on_primary"
-                            android:textSize="11.5sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="38dp"
-                        android:layout_marginTop="6dp"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/btnDefrostFront"
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_marginEnd="6dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_seg_container"
-                            android:gravity="center"
-                            android:text="Desemb. Diant."
-                            android:textColor="@color/obsidian_on_surface_variant"
-                            android:textSize="11.5sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/btnDefrostRear"
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_marginEnd="6dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_seg_container"
-                            android:gravity="center"
-                            android:text="Desemb. Tras."
-                            android:textColor="@color/obsidian_on_surface_variant"
-                            android:textSize="11.5sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/btnAirPurifier"
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_seg_container"
-                            android:gravity="center"
-                            android:text="Purif. PM2.5"
-                            android:textColor="@color/obsidian_on_surface_variant"
-                            android:textSize="11.5sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-                </LinearLayout>
+                    android:text="HW ✓"
+                    android:textColor="@color/obsidian_primary"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- ========== SECTION 2: BANCOS (AQUECIMENTO & VENTILAÇÃO) ========== -->
             <LinearLayout
-                android:id="@+id/sectionSeatsControls"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnDriverTempMinus"
+                    android:layout_width="54dp"
+                    android:layout_height="46dp"
+                    android:background="@drawable/bg_btn_secondary_obsidian"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="−"
+                    android:textColor="@color/obsidian_on_surface"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvDriverTempVal"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:fontFamily="sans-serif-light"
+                    android:fontFeatureSettings="tnum"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:text="22°C"
+                    android:textColor="@color/obsidian_on_surface"
+                    android:textSize="44sp" />
+
+                <TextView
+                    android:id="@+id/btnDriverTempPlus"
+                    android:layout_width="54dp"
+                    android:layout_height="46dp"
+                    android:background="@drawable/bg_btn_secondary_obsidian"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="+"
+                    android:textColor="@color/obsidian_on_surface"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- 5 Driver Temp Presets -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnTempPreset17"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_stage_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="LO"
+                    android:textColor="@color/obsidian_ev_cyan"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnTempPreset20"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_stage_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFeatureSettings="tnum"
+                    android:gravity="center"
+                    android:text="20°"
+                    android:textColor="@color/obsidian_on_surface"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnTempPreset22"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_seg_active"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFeatureSettings="tnum"
+                    android:gravity="center"
+                    android:text="22°"
+                    android:textColor="@color/obsidian_on_primary"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnTempPreset24"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_stage_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFeatureSettings="tnum"
+                    android:gravity="center"
+                    android:text="24°"
+                    android:textColor="@color/obsidian_on_surface"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnTempPreset33"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_stage_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="HI"
+                    android:textColor="@color/obsidian_secondary"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Center SYNC Toggle (2 cols) -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="12dp"
+            android:layout_weight="2"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:id="@+id/btnAcSyncDual"
+                android:layout_width="match_parent"
+                android:layout_height="88dp"
+                android:background="@drawable/bg_card_primary"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
                 android:orientation="vertical">
 
-                <!-- Front Seats Side-by-Side -->
-                <LinearLayout
-                    android:layout_width="match_parent"
+                <ImageView
+                    android:id="@+id/ivSyncIcon"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:contentDescription="SYNC"
+                    android:src="@drawable/ic_sync_alt"
+                    android:tint="@color/obsidian_on_primary" />
+
+                <TextView
+                    android:id="@+id/tvSyncLabel"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="10dp"
-                    android:orientation="horizontal">
+                    android:layout_marginTop="4dp"
+                    android:text="SYNC Ativo"
+                    android:textColor="@color/obsidian_on_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
-                    <!-- Driver Seat Card -->
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginEnd="8dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_luxury_card"
-                        android:orientation="vertical"
-                        android:padding="12dp">
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:text="Ajustar passageiro ativa DUAL"
+                android:textColor="@color/obsidian_on_surface_variant"
+                android:textSize="10.5sp" />
+        </LinearLayout>
 
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
+        <!-- Passenger Zone (5 cols) -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="5"
+            android:background="@drawable/bg_luxury_card"
+            android:orientation="vertical"
+            android:padding="14dp">
 
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="MOTORISTA (DIANT. ESQ.)"
-                                android:textColor="@color/obsidian_on_surface"
-                                android:textSize="11.5sp"
-                                android:textStyle="bold" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="HW ✓"
-                                android:textColor="@color/obsidian_primary"
-                                android:textSize="9.5sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:text="Ventilação / Refrigeração"
-                            android:textColor="@color/obsidian_ev_cyan"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-
-                        <LinearLayout
-                            android:id="@+id/rowDriverVent"
-                            android:layout_width="match_parent"
-                            android:layout_height="38dp"
-                            android:layout_marginTop="5dp"
-                            android:background="@drawable/bg_seg_container"
-                            android:orientation="horizontal"
-                            android:padding="3dp" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:text="Aquecimento"
-                            android:textColor="@color/obsidian_secondary"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-
-                        <LinearLayout
-                            android:id="@+id/rowDriverHeat"
-                            android:layout_width="match_parent"
-                            android:layout_height="38dp"
-                            android:layout_marginTop="5dp"
-                            android:background="@drawable/bg_seg_container"
-                            android:orientation="horizontal"
-                            android:padding="3dp" />
-                    </LinearLayout>
-
-                    <!-- Passenger Seat Card -->
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_luxury_card"
-                        android:orientation="vertical"
-                        android:padding="12dp">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="PASSAGEIRO (DIANT. DIR.)"
-                                android:textColor="@color/obsidian_on_surface"
-                                android:textSize="11.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="REFLEXÃO"
-                                android:textColor="@color/obsidian_on_surface_variant"
-                                android:textSize="9.5sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:text="Ventilação / Refrigeração"
-                            android:textColor="@color/obsidian_ev_cyan"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-
-                        <LinearLayout
-                            android:id="@+id/rowPassVent"
-                            android:layout_width="match_parent"
-                            android:layout_height="38dp"
-                            android:layout_marginTop="5dp"
-                            android:background="@drawable/bg_seg_container"
-                            android:orientation="horizontal"
-                            android:padding="3dp" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:text="Aquecimento"
-                            android:textColor="@color/obsidian_secondary"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-
-                        <LinearLayout
-                            android:id="@+id/rowPassHeat"
-                            android:layout_width="match_parent"
-                            android:layout_height="38dp"
-                            android:layout_marginTop="5dp"
-                            android:background="@drawable/bg_seg_container"
-                            android:orientation="horizontal"
-                            android:padding="3dp" />
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:text="Ativar ventilação desliga o aquecimento automaticamente no mesmo banco (e vice-versa)."
-                            android:textColor="@color/obsidian_outline"
-                            android:textSize="10sp" />
-                    </LinearLayout>
-                </LinearLayout>
-
-                <!-- Front Seats Quick Off Bar -->
-                <LinearLayout
-                    android:layout_width="match_parent"
+                <TextView
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="8dp"
-                    android:background="@drawable/bg_luxury_card"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:padding="12dp">
+                    android:layout_weight="1"
+                    android:letterSpacing="0.06"
+                    android:text="ZONA PASSAGEIRO"
+                    android:textColor="@color/obsidian_on_surface_variant"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvPassZoneModeBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="SYNC"
+                    android:textColor="@color/obsidian_ev_cyan"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnPassTempMinus"
+                    android:layout_width="54dp"
+                    android:layout_height="46dp"
+                    android:background="@drawable/bg_btn_secondary_obsidian"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="−"
+                    android:textColor="@color/obsidian_on_surface"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvPassTempVal"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:fontFamily="sans-serif-light"
+                    android:fontFeatureSettings="tnum"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:text="22°C"
+                    android:textColor="@color/obsidian_on_surface"
+                    android:textSize="44sp" />
+
+                <TextView
+                    android:id="@+id/btnPassTempPlus"
+                    android:layout_width="54dp"
+                    android:layout_height="46dp"
+                    android:background="@drawable/bg_btn_secondary_obsidian"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="+"
+                    android:textColor="@color/obsidian_on_surface"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- 5 Passenger Temp Presets -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnPassPreset17"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_stage_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="LO"
+                    android:textColor="@color/obsidian_ev_cyan"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnPassPreset20"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_stage_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFeatureSettings="tnum"
+                    android:gravity="center"
+                    android:text="20°"
+                    android:textColor="@color/obsidian_on_surface"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnPassPreset22"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_seg_active"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFeatureSettings="tnum"
+                    android:gravity="center"
+                    android:text="22°"
+                    android:textColor="@color/obsidian_on_primary"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnPassPreset24"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_stage_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFeatureSettings="tnum"
+                    android:gravity="center"
+                    android:text="24°"
+                    android:textColor="@color/obsidian_on_surface"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnPassPreset33"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_stage_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="HI"
+                    android:textColor="@color/obsidian_secondary"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Row 3: Fan Speed (0-7) + Air Circulation & Defrosters -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginBottom="12dp"
+        android:layout_weight="0.72"
+        android:baselineAligned="false"
+        android:orientation="horizontal">
+
+        <!-- Fan Speed (6 cols) -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="12dp"
+            android:layout_weight="6"
+            android:background="@drawable/bg_luxury_card"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:letterSpacing="0.06"
+                    android:text="VELOCIDADE DO VENTILADOR (0–7)"
+                    android:textColor="@color/obsidian_on_surface_variant"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvFanLevelLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFeatureSettings="tnum"
+                    android:text="Nível 3 · Conforto"
+                    android:textColor="@color/obsidian_ev_cyan"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/fanButtonsRow"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_seg_container"
+                android:orientation="horizontal"
+                android:padding="3dp" />
+        </LinearLayout>
+
+        <!-- Circulation & Defrosters (6 cols) -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="6"
+            android:background="@drawable/bg_luxury_card"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:letterSpacing="0.06"
+                    android:text="CIRCULAÇÃO &amp; DESEMBAÇADORES"
+                    android:textColor="@color/obsidian_on_surface_variant"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnAirPurifier"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:text="PM2.5: Purificar"
+                    android:textColor="@color/obsidian_on_surface_variant"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnCycleToggle"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_seg_active"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="Recirc. Interna"
+                    android:textColor="@color/obsidian_on_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnDefrostFront"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_stage_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="Desemb. Diant."
+                    android:textColor="@color/obsidian_on_surface"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnDefrostRear"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_stage_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="Desemb. Tras."
+                    android:textColor="@color/obsidian_on_surface"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Row 4: Front Seats Ventilation & Heating -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="0.88"
+        android:baselineAligned="false"
+        android:orientation="horizontal">
+
+        <!-- Driver Seat (6 cols) -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="12dp"
+            android:layout_weight="6"
+            android:background="@drawable/bg_luxury_card"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Banco Motorista"
+                    android:textColor="@color/obsidian_on_surface"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="HW ✓"
+                    android:textColor="@color/obsidian_primary"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:baselineAligned="false"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="10dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
 
                     <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Song Plus DM-i 2024 Brasil: aquecimento e ventilação disponíveis apenas nos bancos dianteiros (sem memória de posição)."
-                        android:textColor="@color/obsidian_on_surface_variant"
-                        android:textSize="10.5sp" />
-
-                    <TextView
-                        android:id="@+id/btnSeatsAllOff"
                         android:layout_width="wrap_content"
-                        android:layout_height="34dp"
-                        android:layout_marginStart="10dp"
-                        android:background="@drawable/bg_seg_container"
-                        android:gravity="center"
-                        android:paddingHorizontal="14dp"
-                        android:text="Desligar Todos os Bancos"
-                        android:textColor="@color/obsidian_error"
+                        android:layout_height="wrap_content"
+                        android:text="Ventilação"
+                        android:textColor="@color/obsidian_ev_cyan"
                         android:textSize="11sp"
                         android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:id="@+id/rowDriverVent"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginTop="5dp"
+                        android:background="@drawable/bg_seg_container"
+                        android:orientation="horizontal"
+                        android:padding="3dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Aquecimento"
+                        android:textColor="@color/obsidian_secondary"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:id="@+id/rowDriverHeat"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginTop="5dp"
+                        android:background="@drawable/bg_seg_container"
+                        android:orientation="horizontal"
+                        android:padding="3dp" />
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>
-    </ScrollView>
 
-    <!-- Live Status Footer -->
-    <TextView
-        android:id="@+id/tvClimateStatusFooter"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:background="@drawable/bg_seg_container"
-        android:ellipsize="end"
-        android:maxLines="2"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="8dp"
-        android:text="Pronto · Toque em qualquer controle para enviar ao autoservice BYD."
-        android:textColor="@color/obsidian_on_surface_variant"
-        android:textSize="11sp" />
+        <!-- Passenger Seat (6 cols) -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="6"
+            android:background="@drawable/bg_luxury_card"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Banco Passageiro"
+                    android:textColor="@color/obsidian_on_surface"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnSeatsAllOff"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingHorizontal="4dp"
+                    android:paddingVertical="2dp"
+                    android:text="Desligar bancos"
+                    android:textColor="@color/obsidian_error"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:baselineAligned="false"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="10dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Ventilação"
+                        android:textColor="@color/obsidian_ev_cyan"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:id="@+id/rowPassVent"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginTop="5dp"
+                        android:background="@drawable/bg_seg_container"
+                        android:orientation="horizontal"
+                        android:padding="3dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Aquecimento"
+                        android:textColor="@color/obsidian_secondary"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:id="@+id/rowPassHeat"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginTop="5dp"
+                        android:background="@drawable/bg_seg_container"
+                        android:orientation="horizontal"
+                        android:padding="3dp" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
 </LinearLayout>

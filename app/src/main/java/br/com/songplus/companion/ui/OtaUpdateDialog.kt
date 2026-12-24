@@ -1,16 +1,13 @@
 package br.com.songplus.companion.ui
 
-import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -20,7 +17,6 @@ import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.extras.OtaInstallResult
 import br.com.songplus.companion.extras.OtaReleaseInfo
 import br.com.songplus.companion.extras.OtaUpdateChecker
-import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
@@ -76,37 +72,17 @@ object OtaUpdateDialog {
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(20), dp(22), dp(18))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1D2025"))
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#243247"))
-            }
         }
 
-        val titleView = TextView(activity).apply {
-            text = "Atualização disponível · v${release.latestVersion}"
-            setTextColor(Color.parseColor("#E1E2E9"))
-            textSize = 18f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        root.addView(titleView)
-
-        val metaText = buildString {
-            append("Versão atual: v${release.currentVersion}  →  Nova: v${release.latestVersion}")
+        val subtitle = buildString {
+            append("Atual: v${release.currentVersion}  →  Nova: v${release.latestVersion}")
             if (release.apkSizeBytes > 0L) {
                 append("  ·  ${OtaUpdateChecker.formatBytes(release.apkSizeBytes)}")
             }
         }
-        val metaView = TextView(activity).apply {
-            text = metaText
-            setTextColor(Color.parseColor("#38BDF8"))
-            textSize = 13f
-            setPadding(0, dp(6), 0, dp(10))
-        }
-        root.addView(metaView)
 
-        val notesBox = ScrollView(activity).apply {
+        val notesBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -114,24 +90,23 @@ object OtaUpdateDialog {
                 bottomMargin = dp(10)
             }
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#191C21"))
-                cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.parseColor("#272A30"))
+                setColor(ObsidianTokens.SURFACE_LOW)
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), ObsidianTokens.OUTLINE_VARIANT)
             }
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
         }
         val notesView = TextView(activity).apply {
             text = release.releaseNotes.ifBlank { "Melhorias gerais e correções de estabilidade." }
-            setTextColor(Color.parseColor("#A9ABB2"))
+            setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
             textSize = 12.5f
-            maxLines = 12
         }
         notesBox.addView(notesView)
         root.addView(notesBox)
 
         val storageNote = TextView(activity).apply {
             text = "Espaço otimizado: o download anterior é apagado antes de baixar e após a instalação."
-            setTextColor(Color.parseColor("#A9ABB2"))
+            setTextColor(ObsidianTokens.OUTLINE)
             textSize = 11.5f
             setPadding(0, 0, 0, dp(10))
         }
@@ -139,8 +114,9 @@ object OtaUpdateDialog {
 
         val statusView = TextView(activity).apply {
             text = ""
-            setTextColor(Color.parseColor("#E1E2E9"))
+            setTextColor(ObsidianTokens.ON_SURFACE)
             textSize = 12.5f
+            fontFeatureSettings = "tnum"
             visibility = View.GONE
             setPadding(0, dp(2), 0, dp(6))
         }
@@ -150,6 +126,8 @@ object OtaUpdateDialog {
             max = 100
             progress = 0
             visibility = View.GONE
+            progressTintList = android.content.res.ColorStateList.valueOf(ObsidianTokens.PRIMARY)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(ObsidianTokens.SURFACE_HIGH)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(10)
@@ -159,26 +137,47 @@ object OtaUpdateDialog {
         }
         root.addView(progressBar)
 
+        root.addView(View(activity).apply {
+            setBackgroundColor(ObsidianTokens.OUTLINE_VARIANT)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(1).coerceAtLeast(1)
+            ).apply {
+                topMargin = dp(4)
+                bottomMargin = dp(12)
+            }
+        })
+
         val btnRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
         }
 
-        val btnSecondary = MaterialButton(activity).apply {
-            text = "Agora não"
-            setTextColor(Color.parseColor("#A9ABB2"))
-            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#272A30"))
-            cornerRadius = dp(10)
-        }
+        lateinit var btnSecondary: TextView
+        lateinit var btnPrimary: TextView
 
-        val btnPrimary = MaterialButton(activity).apply {
-            text = if (release.apkDownloadUrl.isNotBlank()) "Baixar e instalar" else "Abrir release"
-            setTextColor(Color.parseColor("#003824"))
-            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#38BDF8"))
-            cornerRadius = dp(10)
+        var downloadJob: Job? = null
+        var downloadedApk: File? = null
+        var waitingPermission = false
+
+        btnSecondary = ObsidianDialogs.styledButton(
+            context = activity,
+            text = "Agora não",
+            primary = false,
+            danger = false
+        ) {}
+        btnSecondary.minimumHeight = dp(48)
+
+        btnPrimary = ObsidianDialogs.styledButton(
+            context = activity,
+            text = if (release.apkDownloadUrl.isNotBlank()) "Baixar e instalar" else "Abrir release",
+            primary = true,
+            danger = false
+        ) {}.apply {
+            minimumHeight = dp(48)
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(48)
             ).apply {
                 marginStart = dp(10)
             }
@@ -188,15 +187,17 @@ object OtaUpdateDialog {
         btnRow.addView(btnPrimary)
         root.addView(btnRow)
 
-        val dialog = AlertDialog.Builder(activity)
-            .setView(root)
-            .setCancelable(true)
-            .create()
-        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-
-        var downloadJob: Job? = null
-        var downloadedApk: File? = null
-        var waitingPermission = false
+        val dialog = ObsidianDialogs.showCustom(
+            context = activity,
+            title = "Atualização disponível · v${release.latestVersion}",
+            subtitle = subtitle,
+            content = root,
+            positiveText = null,
+            negativeText = null,
+            neutralText = null,
+            widthFraction = 0.62f,
+            maxWidthDp = 640
+        ) ?: return
 
         fun attemptInstall(apkFile: File) {
             when (val res = OtaUpdateChecker.launchInstaller(activity, apkFile)) {
@@ -210,6 +211,7 @@ object OtaUpdateDialog {
                     statusView.visibility = View.VISIBLE
                     statusView.text = "Permita \"Instalar apps desconhecidos\" nas configurações e volte para tocar em \"Instalar agora\"."
                     btnPrimary.isEnabled = true
+                    btnPrimary.alpha = 1f
                     btnPrimary.text = "Permitir e instalar"
                     btnSecondary.text = "Fechar"
                 }
@@ -218,6 +220,7 @@ object OtaUpdateDialog {
                     statusView.text = res.message
                     onStatusChanged(res.message)
                     btnPrimary.isEnabled = true
+                    btnPrimary.alpha = 1f
                     btnPrimary.text = "Tentar novamente"
                     btnSecondary.text = "Fechar"
                 }
@@ -231,6 +234,13 @@ object OtaUpdateDialog {
         }
 
         dialog.setOnCancelListener {
+            if (downloadJob?.isActive == true) {
+                downloadJob?.cancel()
+                OtaUpdateChecker.cleanupOldDownloads(activity)
+            }
+        }
+
+        dialog.setOnDismissListener {
             if (downloadJob?.isActive == true) {
                 downloadJob?.cancel()
                 OtaUpdateChecker.cleanupOldDownloads(activity)
@@ -268,6 +278,7 @@ object OtaUpdateDialog {
 
             // Case 3: Start download (single-file overwrite with automatic cleanup)
             btnPrimary.isEnabled = false
+            btnPrimary.alpha = 0.65f
             btnPrimary.text = "Baixando..."
             btnSecondary.text = "Cancelar"
             dialog.setCancelable(false)
@@ -311,13 +322,12 @@ object OtaUpdateDialog {
                         statusView.text = msg
                         onStatusChanged(msg)
                         btnPrimary.isEnabled = true
+                        btnPrimary.alpha = 1f
                         btnPrimary.text = "Tentar novamente"
                         btnSecondary.text = "Fechar"
                     }
                 )
             }
         }
-
-        dialog.show()
     }
 }

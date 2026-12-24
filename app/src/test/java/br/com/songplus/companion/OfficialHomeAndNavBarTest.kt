@@ -222,6 +222,30 @@ class OfficialHomeAndNavBarTest {
 
     @Test
     fun launcherBackPress_closesWidgetsBoardAndDoesNotFinishHome() {
+        // 1. Default Ocean Spatial theme
+        prefs.cockpitTheme = br.com.songplus.companion.data.CockpitTheme.OCEAN_SPATIAL.key
+        val oceanController = Robolectric.buildActivity(LauncherActivity::class.java).setup()
+        val oceanActivity = oceanController.get()
+        val oceanBoard = oceanActivity.findViewById<View>(R.id.widgetsBoardContainer)
+        val oceanCockpit = oceanActivity.findViewById<View>(R.id.oceanSpatialCockpitContainer)
+
+        assertEquals(View.VISIBLE, oceanCockpit.visibility)
+        oceanActivity.findViewById<TextView>(R.id.btnOceanNavWidgets).performClick()
+        assertEquals(View.VISIBLE, oceanBoard.visibility)
+        assertEquals(View.GONE, oceanCockpit.visibility)
+
+        @Suppress("DEPRECATION")
+        oceanActivity.onBackPressed()
+        assertEquals(View.GONE, oceanBoard.visibility)
+        assertEquals(View.VISIBLE, oceanCockpit.visibility)
+        assertFalse(oceanActivity.isFinishing)
+
+        @Suppress("DEPRECATION")
+        oceanActivity.onBackPressed()
+        assertFalse("Pressing Back on official Home must not finish LauncherActivity", oceanActivity.isFinishing)
+
+        // 2. Secondary Obsidian Detailed theme
+        prefs.cockpitTheme = br.com.songplus.companion.data.CockpitTheme.OBSIDIAN_DETAILED.key
         val controller = Robolectric.buildActivity(LauncherActivity::class.java).setup()
         val activity = controller.get()
 

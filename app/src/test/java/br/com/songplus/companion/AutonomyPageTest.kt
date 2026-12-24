@@ -35,6 +35,20 @@ class AutonomyPageTest {
 
     @Test
     fun clickingConsumoWidgetLaunchesAutonomyActivity() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = AppPrefs(ctx)
+
+        // Default Ocean Spatial theme autonomy card
+        prefs.cockpitTheme = br.com.songplus.companion.data.CockpitTheme.OCEAN_SPATIAL.key
+        val oceanLauncher = Robolectric.buildActivity(LauncherActivity::class.java).setup().get()
+        oceanLauncher.findViewById<View>(R.id.cardOceanAutonomy).performClick()
+        assertEquals(
+            AutonomyActivity::class.java.name,
+            shadowOf(oceanLauncher).nextStartedActivity?.component?.className
+        )
+
+        // Secondary Obsidian Detailed theme autonomy cards
+        prefs.cockpitTheme = br.com.songplus.companion.data.CockpitTheme.OBSIDIAN_DETAILED.key
         val controller = Robolectric.buildActivity(LauncherActivity::class.java).setup()
         val launcher = controller.get()
 

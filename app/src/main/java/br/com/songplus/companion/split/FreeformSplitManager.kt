@@ -274,6 +274,16 @@ class FreeformSplitManager(
             }
         }
 
+        /** Escapes shell metacharacters (notably `$` in `Shell$HomeActivity` for YouTube/ReVanced). */
+        fun escapeShellComponent(component: String): String {
+            return component
+                .replace("\\", "\\\\")
+                .replace("$", "\\$")
+                .replace("\"", "\\\"")
+                .replace("`", "\\`")
+                .replace(" ", "\\ ")
+        }
+
         fun buildWindowToolCommand(
             selfPackage: String,
             pkg1: String,
@@ -348,6 +358,45 @@ class FreeformSplitManager(
         fun isPackageInSplitScreen(stackListOutput: String, packageName: String): Boolean {
             val mode = readPackageWindowingMode(stackListOutput, packageName)
             return mode.startsWith("split-screen") || mode == "multi-window"
+        }
+
+        fun isPackageInSplitOrResized(
+            stackListOutput: String,
+            packageName: String,
+            screenW: Int,
+            screenH: Int
+        ): Boolean {
+            if (isPackageInSplitScreen(stackListOutput, packageName)) return true
+            val bounds = readPackageBounds(stackListOutput, packageName) ?: return false
+            return bounds.width < screenW - 80 || bounds.height < screenH - 80
+        }
+
+        private fun readPackageBounds(stackListOutput: String, packageName: String): WindowRect? {
+            var currentBounds: WindowRect? = null
+            val boundsRegex = Regex("""bounds=\[(\d+),(\d+)]\[(\d+),(\d+)]""")
+            for (line in stackListOutput.lineSequence()) {
+                if (line.startsWith("Stack id=") || line.startsWith("RootTask id=")) {
+                    currentBounds = boundsRegex.find(line)?.let {
+                        WindowRect(
+                            it.groupValues[1].toInt(),
+                            it.groupValues[2].toInt(),
+                            it.groupValues[3].toInt(),
+                            it.groupValues[4].toInt()
+                        )
+                    }
+                }
+                if (line.contains("$packageName/")) {
+                    return boundsRegex.find(line)?.let {
+                        WindowRect(
+                            it.groupValues[1].toInt(),
+                            it.groupValues[2].toInt(),
+                            it.groupValues[3].toInt(),
+                            it.groupValues[4].toInt()
+                        )
+                    } ?: currentBounds
+                }
+            }
+            return null
         }
 
         private fun readPackageWindowingMode(stackListOutput: String, packageName: String): String {
@@ -475,9 +524,8 @@ class FreeformSplitManager(
         val host = prefs.adbHost
         val port = prefs.adbPort
 
-        // Probe ADB first (returns immediately if ADB is disabled)
-        val adbEnableRes = adb.shell("settings put global force_resizable_activities 1", host, port)
-        val adbAvailable = adbEnableRes.isSuccess
+        // Probe ADB connectivity separately so a rejected `settings put` doesn't look like ADB offline
+        val adbAvailable = adb.shell("echo ok", host, port).isSuccess
 
         val (screenW, screenH) = readScreenSize(allowAdb = adbAvailable)
         val layout = computeSplitLayout(
@@ -497,6 +545,8 @@ class FreeformSplitManager(
             return launchNativeSplitViaAccessibilityLocked(finalPkg1, finalPkg2, layout)
         }
 
+        adb.shell("settings put global force_resizable_activities 1", host, port)
+        adb.shell("settings put global development_force_resizable_activities 1", host, port)
         adb.shell("settings put global enable_non_resizable_multi_window 1", host, port)
 
         val comp1 = resolveComponentWithAdbFallback(finalPkg1)
@@ -513,19 +563,28 @@ class FreeformSplitManager(
         val dockCmd = buildWindowToolSingleCommand(context.packageName, "native_dock", finalPkg1, layout.app1Rect)
         val dockRes = adb.shell(dockCmd, host, port)
         val dockOut = joinShellOutput(dockRes)
+        if (dockOut.contains("UNSUPPORTED:")) {
+            val reason = dockOut.lines().firstOrNull { it.startsWith("UNSUPPORTED:") } ?: dockOut
+            return SplitResult(
+                success = false,
+                message = "Split Nativo legado não suportado neste Android ($reason).\n" +
+                    "Use 'Freeform (ADB)' nos Ajustes para dividir apps reais com proporção livre."
+            )
+        }
         var dockedPrimary = dockRes.isSuccess && isWindowToolResultOk(dockOut, "native_dock")
 
         var usedA11yToggle = false
         if (!dockedPrimary && accessibilityRunningProvider()) {
             usedA11yToggle = accessibilityActionRunner(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
             if (usedA11yToggle) {
-                dockedPrimary = true
                 delay(550)
+                val checkStacks = adb.shell("am stack list", host, port).output
+                dockedPrimary = isPackageInSplitScreen(checkStacks, finalPkg1)
             }
         }
         if (!dockedPrimary) {
             if (comp1 != null) {
-                adb.shell("am start --windowingMode 3 -f 0x10000000 -n $comp1", host, port)
+                adb.shell("am start --windowingMode 3 -f 0x10000000 -n ${escapeShellComponent(comp1)}", host, port)
             } else {
                 adb.shell("am start --windowingMode 3 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p $finalPkg1", host, port)
             }
@@ -536,7 +595,7 @@ class FreeformSplitManager(
 
         // 3. Launch App 2 into SPLIT_SCREEN_SECONDARY (4) with FLAG_ACTIVITY_LAUNCH_ADJACENT
         val r2 = if (comp2 != null) {
-            adb.shell("am start --windowingMode 4 -f 0x10001000 -n $comp2", host, port)
+            adb.shell("am start --windowingMode 4 -f 0x10001000 -n ${escapeShellComponent(comp2)}", host, port)
         } else {
             adb.shell("am start --windowingMode 4 -f 0x10001000 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p $finalPkg2", host, port)
         }
@@ -577,9 +636,11 @@ class FreeformSplitManager(
             )
         }
 
-        // 5. Verify via `am stack list` in case native split succeeded even if app_process failed
+        // 5. Verify via `am stack list` requiring App 1 split AND App 2 split or non-fullscreen bounds
         val stackList = adb.shell("am stack list", host, port).output
-        if (isPackageInSplitScreen(stackList, finalPkg1) || isPackageInSplitScreen(stackList, finalPkg2)) {
+        val app1Split = isPackageInSplitScreen(stackList, finalPkg1)
+        val app2Split = isPackageInSplitOrResized(stackList, finalPkg2, layout.screenW, layout.screenH)
+        if (app1Split && app2Split) {
             val session = ActiveSplitSession(finalPkg1, finalPkg2, layout, mode = MODE_NATIVE)
             activeSession = session
             onSessionChanged?.invoke(session)
@@ -589,25 +650,34 @@ class FreeformSplitManager(
             )
         }
 
-        // 6. Final fallback: pure Accessibility native split if available and not yet tried
+        // 6. Final fallback: Accessibility toggle verified via `am stack list`
         if (!usedA11yToggle && accessibilityRunningProvider()) {
-            return launchNativeSplitViaAccessibilityLocked(finalPkg1, finalPkg2, layout)
+            val a11yRes = launchNativeSplitViaAccessibilityLocked(finalPkg1, finalPkg2, layout)
+            if (a11yRes.success) {
+                delay(500)
+                val afterStacks = adb.shell("am stack list", host, port).output
+                if (isPackageInSplitScreen(afterStacks, finalPkg1) &&
+                    isPackageInSplitOrResized(afterStacks, finalPkg2, layout.screenW, layout.screenH)
+                ) {
+                    return a11yRes
+                }
+                activeSession = null
+                onSessionChanged?.invoke(null)
+            }
         }
 
-        if (usedA11yToggle) {
-            val session = ActiveSplitSession(finalPkg1, finalPkg2, layout, mode = MODE_NATIVE)
-            activeSession = session
-            onSessionChanged?.invoke(session)
-            return SplitResult(
-                success = true,
-                message = "Split Nativo acionado via Acessibilidade: ${labelOf(finalPkg1)} + ${labelOf(finalPkg2)}"
-            )
+        val diagLines = buildList {
+            if (dockOut.isNotBlank()) add("Dock: ${dockOut.replace('\n', ' ')}")
+            if (nsOut.isNotBlank()) add(nsOut)
+            val m1 = readPackageWindowingMode(stackList, finalPkg1).ifBlank { "?" }
+            val m2 = readPackageWindowingMode(stackList, finalPkg2).ifBlank { "?" }
+            add("Stacks: $finalPkg1=$m1, $finalPkg2=$m2")
         }
-
         return SplitResult(
             success = false,
-            message = "Split Nativo não conseguiu dividir via ADB (${nsOut.lines().firstOrNull() ?: "sem saída"}).\n" +
-                "Ative a Acessibilidade 'Song Plus Companion' ou troque para o modo 'Sobrepor Apps' nos Ajustes."
+            message = "Split Nativo recusado pela central BYD (${nsOut.lines().firstOrNull() ?: "sem saída"}).\n" +
+                diagLines.joinToString("\n") +
+                "\nDica: tente 'Freeform (ADB)' ou 'Sobrepor Apps' (com Waze como App 1) nos Ajustes."
         )
     }
 
@@ -632,7 +702,7 @@ class FreeformSplitManager(
         if (!toggled) {
             return SplitResult(
                 success = false,
-                message = "A central BYD recusou o comando nativo de tela dividida via Acessibilidade. Tente o modo 'Sobrepor Apps' nos Ajustes."
+                message = "A central BYD recusou o comando nativo de tela dividida via Acessibilidade. Ative o ADB local para diagnóstico ou use 'Sobrepor Apps' nos Ajustes."
             )
         }
         delay(650)
@@ -647,7 +717,7 @@ class FreeformSplitManager(
         onSessionChanged?.invoke(session)
         return SplitResult(
             success = true,
-            message = "Split Nativo (Acessibilidade) ativado: ${labelOf(finalPkg1)} + ${labelOf(finalPkg2)}"
+            message = "Split Nativo solicitado via Acessibilidade: ${labelOf(finalPkg1)} + ${labelOf(finalPkg2)} (sem ADB não é possível confirmar se o DiLink aceitou; se não dividir, ative o ADB ou use 'Sobrepor Apps')."
         )
     }
 
@@ -1109,7 +1179,7 @@ class FreeformSplitManager(
             msg = "${label ?: pkg} em tela cheia."
         } else {
             val res = if (comp != null) {
-                adb.shell("am start --windowingMode 1 -f 0x10000000 -n $comp", host, port)
+                adb.shell("am start --windowingMode 1 -f 0x10000000 -n ${escapeShellComponent(comp)}", host, port)
             } else {
                 adb.shell("monkey -p $pkg -c android.intent.category.LAUNCHER 1", host, port)
             }
@@ -1302,7 +1372,7 @@ class FreeformSplitManager(
         if (!isPackageInFreeform(stackList, pkg)) {
             val comp = resolveComponentWithAdbFallback(pkg)
             if (comp != null) {
-                adb.shell("am start --windowingMode 5 -f 0x10000000 -n $comp", host, port)
+                adb.shell("am start --windowingMode 5 -f 0x10000000 -n ${escapeShellComponent(comp)}", host, port)
             } else {
                 adb.shell("am start --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p $pkg", host, port)
             }
@@ -1350,7 +1420,7 @@ class FreeformSplitManager(
         if (!isPackageInFreeform(stackList, pkg)) {
             val comp = resolveComponentWithAdbFallback(pkg)
             if (comp != null) {
-                adb.shell("am start --windowingMode 5 -f 0x10000000 -n $comp", host, port)
+                adb.shell("am start --windowingMode 5 -f 0x10000000 -n ${escapeShellComponent(comp)}", host, port)
             } else {
                 adb.shell("am start --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p $pkg", host, port)
             }
@@ -1389,7 +1459,7 @@ class FreeformSplitManager(
         port: Int
     ): ShellResult {
         if (comp != null) {
-            val r = adb.shell("am start -f 0x10000000 -n $comp", host, port)
+            val r = adb.shell("am start -f 0x10000000 -n ${escapeShellComponent(comp)}", host, port)
             if (r.isSuccess && !r.output.contains("Error type") && !r.error.contains("Error type")) {
                 return r
             }

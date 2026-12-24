@@ -8,10 +8,8 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.NavBarButton
 import br.com.songplus.companion.data.NavBarButtonType
@@ -39,7 +37,7 @@ object NavBarConfigDialog {
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(12), dp(18), dp(8))
+            setPadding(0, 0, 0, dp(4))
         }
 
         // Section: Presets
@@ -65,9 +63,9 @@ object NavBarConfigDialog {
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(10), dp(6), dp(6), dp(6))
                     background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#1D2025"))
-                        cornerRadius = dp(10).toFloat()
-                        setStroke(1, Color.parseColor("#26FFFFFF"))
+                        setColor(ObsidianTokens.SURFACE_LOW)
+                        cornerRadius = dp(8).toFloat()
+                        setStroke(dp(1), ObsidianTokens.OUTLINE_VARIANT)
                     }
                     val subtitle = if (btn.type == NavBarButtonType.LAUNCH_APP && btn.targetPackage.isNotBlank()) {
                         "${btn.label} (${btn.targetPackage})"
@@ -99,7 +97,7 @@ object NavBarConfigDialog {
                             rebuildButtonList()
                         }
                     })
-                    addView(miniBtn(context, "✕", "#F43F5E") {
+                    addView(miniBtn(context, "✕", ObsidianTokens.ERROR_HEX) {
                         if (buttons.size > 1) {
                             buttons.removeAt(idx)
                             saveAndRefresh()
@@ -239,33 +237,54 @@ object NavBarConfigDialog {
         rebuildButtonList()
         root.addView(listContainer)
 
-        AlertDialog.Builder(context)
-            .setTitle("Personalizar Botões Inferiores")
-            .setView(ScrollView(context).apply { addView(root) })
-            .setPositiveButton("Concluir", null)
-            .show()
+        ObsidianDialogs.showCustom(
+            context = context,
+            title = "Personalizar Botões Inferiores",
+            subtitle = "Predefinições, ordem, altura e modo de ocultar barra original",
+            content = root,
+            negativeText = null,
+            positiveText = "Concluir",
+            widthFraction = 0.68f,
+            maxWidthDp = 760
+        )
     }
 
     private fun showAddButtonDialog(context: Context, onAdded: (NavBarButton) -> Unit) {
         val types = NavBarButtonType.entries
-        val labels = types.map { type ->
-            if (type == NavBarButtonType.LAUNCH_APP) "Atalho de App instalado..." else "${type.defaultLabel} (${type.name})"
-        }.toTypedArray()
-
-        AlertDialog.Builder(context)
-            .setTitle("Adicionar botão na barra inferior")
-            .setItems(labels) { _, which ->
-                val chosen = types[which]
-                if (chosen == NavBarButtonType.LAUNCH_APP) {
-                    showPickAppDialog(context) { label, pkg ->
-                        onAdded(NavBarButton(type = NavBarButtonType.LAUNCH_APP, label = label, targetPackage = pkg))
-                    }
-                } else {
-                    onAdded(NavBarButton(type = chosen, label = chosen.defaultLabel))
-                }
+        val options = types.map { type ->
+            if (type == NavBarButtonType.LAUNCH_APP) {
+                ObsidianDialogs.Option(
+                    title = "Atalho de App instalado...",
+                    subtitle = "Escolha qualquer app disponível no DiLink",
+                    badge = "APP",
+                    badgeColor = ObsidianTokens.EV_CYAN
+                )
+            } else {
+                ObsidianDialogs.Option(
+                    title = type.defaultLabel,
+                    subtitle = type.name,
+                    badge = "AÇÃO",
+                    badgeColor = ObsidianTokens.PRIMARY
+                )
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        }
+
+        ObsidianDialogs.showOptionList(
+            context = context,
+            title = "Adicionar botão na barra inferior",
+            subtitle = "Selecione uma ação do sistema ou atalho de app",
+            options = options,
+            cancelText = "Cancelar"
+        ) { which ->
+            val chosen = types[which]
+            if (chosen == NavBarButtonType.LAUNCH_APP) {
+                showPickAppDialog(context) { label, pkg ->
+                    onAdded(NavBarButton(type = NavBarButtonType.LAUNCH_APP, label = label, targetPackage = pkg))
+                }
+            } else {
+                onAdded(NavBarButton(type = chosen, label = chosen.defaultLabel))
+            }
+        }
     }
 
     private fun showPickAppDialog(context: Context, onPicked: (label: String, pkg: String) -> Unit) {
@@ -274,15 +293,24 @@ object NavBarConfigDialog {
             notify(context, "Nenhum aplicativo encontrado.")
             return
         }
-        val names = apps.map { "${it.label} (${it.packageName})" }.toTypedArray()
-        AlertDialog.Builder(context)
-            .setTitle("Escolher aplicativo")
-            .setItems(names) { _, which ->
-                val app = apps[which]
-                onPicked(app.label.take(10), app.packageName)
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        val options = apps.map { app ->
+            ObsidianDialogs.Option(
+                title = app.label,
+                subtitle = app.packageName,
+                badge = if (app.isSystemApp) "Sistema" else null,
+                badgeColor = ObsidianTokens.ON_SURFACE_VARIANT
+            )
+        }
+        ObsidianDialogs.showOptionList(
+            context = context,
+            title = "Escolher aplicativo",
+            subtitle = "${apps.size} aplicativo(s) encontrado(s)",
+            options = options,
+            cancelText = "Cancelar"
+        ) { which ->
+            val app = apps[which]
+            onPicked(app.label.take(10), app.packageName)
+        }
     }
 
     private fun sectionTitle(context: Context, text: String): TextView = TextView(context).apply {
@@ -310,24 +338,28 @@ object NavBarConfigDialog {
 
     private fun stylePill(tv: TextView, active: Boolean) {
         tv.background = GradientDrawable().apply {
-            setColor(if (active) Color.parseColor("#4EDEA3") else Color.parseColor("#272A30"))
+            setColor(if (active) ObsidianTokens.PRIMARY else ObsidianTokens.SURFACE_HIGH)
             cornerRadius = 18f
+            if (!active) setStroke(1, ObsidianTokens.OUTLINE_VARIANT)
         }
-        tv.setTextColor(if (active) Color.parseColor("#003824") else Color.parseColor("#A9ABB2"))
+        tv.setTextColor(if (active) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT)
     }
 
     private fun miniBtn(
         context: Context,
         symbol: String,
-        colorHex: String = "#A9ABB2",
+        colorHex: String = ObsidianTokens.ON_SURFACE_VARIANT_HEX,
         onClick: () -> Unit
     ): TextView = TextView(context).apply {
+        val density = context.resources.displayMetrics.density
         text = symbol
         gravity = Gravity.CENTER
         textSize = 13f
+        minimumWidth = (36 * density).toInt()
+        minimumHeight = (36 * density).toInt()
         setTypeface(typeface, Typeface.BOLD)
         setTextColor(Color.parseColor(colorHex))
-        setPadding(18, 6, 18, 6)
+        setPadding((10 * density).toInt(), (6 * density).toInt(), (10 * density).toInt(), (6 * density).toInt())
         setOnClickListener { onClick() }
     }
 

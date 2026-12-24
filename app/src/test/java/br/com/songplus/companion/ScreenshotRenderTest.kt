@@ -6,8 +6,12 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import android.widget.TextView
+import androidx.test.core.app.ApplicationProvider
+import br.com.songplus.companion.data.AppPrefs
+import br.com.songplus.companion.data.CockpitTheme
 import br.com.songplus.companion.launcher.LauncherActivity
 import br.com.songplus.companion.ui.MainActivity
+import br.com.songplus.companion.ui.RouteMapActivity
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,6 +31,16 @@ class ScreenshotRenderTest {
 
     @Test
     fun renderLauncherV2AllContextsAndEditMode() {
+        val prefs = AppPrefs(ApplicationProvider.getApplicationContext())
+
+        // 0. Default Ocean Translúcido spatial cockpit
+        prefs.cockpitTheme = CockpitTheme.OCEAN_SPATIAL.key
+        val oceanActivity = Robolectric.buildActivity(LauncherActivity::class.java).setup().get()
+        renderAndSave(oceanActivity, 1280, 720, "launcher_ocean_default.png")
+        assertTrue("launcher_ocean_default.png missing or tiny", File(outDir, "launcher_ocean_default.png").length() > 4096)
+
+        // Switch to secondary Obsidian Detailed theme for legacy/detailed views
+        prefs.cockpitTheme = CockpitTheme.OBSIDIAN_DETAILED.key
         val controller = Robolectric.buildActivity(LauncherActivity::class.java).setup()
         val activity = controller.get()
 
@@ -46,11 +60,21 @@ class ScreenshotRenderTest {
         activity.findViewById<TextView>(R.id.btnToggleEditMode).performClick()
         renderAndSave(activity, 1280, 720, "launcher_v2_edit_mode.png")
 
+        // 5. Integrated Clima & Bancos screen
+        activity.findViewById<TextView>(R.id.btnNavClimate).performClick()
+        renderAndSave(activity, 1280, 720, "launcher_v2_climate.png")
+
+        // 6. Integrated Widgets & Dock board (3-column grid)
+        activity.findViewById<TextView>(R.id.btnToggleBoard).performClick()
+        renderAndSave(activity, 1280, 720, "launcher_v2_widgets.png")
+
         listOf(
             "launcher_v2_parked.png",
             "launcher_v2_driving.png",
             "launcher_v2_charging.png",
-            "launcher_v2_edit_mode.png"
+            "launcher_v2_edit_mode.png",
+            "launcher_v2_climate.png",
+            "launcher_v2_widgets.png"
         ).forEach { name ->
             assertTrue("$name missing or tiny", File(outDir, name).length() > 4096)
         }
@@ -61,12 +85,21 @@ class ScreenshotRenderTest {
         val controller = Robolectric.buildActivity(MainActivity::class.java, Intent()).setup()
         val activity = controller.get()
 
-        renderAndSave(activity, 1280, 1600, "settings_v2_panel.png")
+        renderAndSave(activity, 1280, 720, "settings_v2_panel.png")
         assertTrue(File(outDir, "settings_v2_panel.png").length() > 4096)
 
         activity.findViewById<TextView>(R.id.tabConfigDriving).performClick()
-        renderAndSave(activity, 1280, 1200, "settings_v2_driving_split.png")
+        renderAndSave(activity, 1280, 720, "settings_v2_driving_split.png")
         assertTrue(File(outDir, "settings_v2_driving_split.png").length() > 4096)
+    }
+
+    @Test
+    fun renderRouteMapV2() {
+        val controller = Robolectric.buildActivity(RouteMapActivity::class.java, Intent()).setup()
+        val activity = controller.get()
+
+        renderAndSave(activity, 1280, 720, "route_map_v2.png")
+        assertTrue(File(outDir, "route_map_v2.png").length() > 4096)
     }
 
     private fun renderAndSave(activity: Activity, width: Int, height: Int, filename: String) {

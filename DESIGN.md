@@ -76,3 +76,12 @@
 4. **Configurações & Sistema** → `activity_main.xml` + `MainActivity.kt` + `SplitDialogs.kt` + `NavBarConfigDialog.kt` + `OtaUpdateDialog.kt`
 5. **Mapa de Rotas & Inclinação** → `activity_route_map.xml` + `RouteMapActivity.kt` + `RouteProfileChartView.kt` + `RouteModels.kt`
 6. **Telas complementares padronizadas** → `activity_autonomy.xml` + `AutonomyActivity.kt` + `AutonomyDualGaugeView.kt` + `AutonomyTrendChartView.kt` + `TripDialogs.kt` + overlays (`CustomNavBarOverlay.kt`, `FloatingOverlayManager.kt`, `SplitAppOverlay.kt`, `SplitResizeOverlay.kt`) + `WebDashboardServer.kt` + módulo `:mobile`.
+
+## Temas do Cockpit (`:app`)
+
+O launcher suporta dois temas persistentes (`AppPrefs.cockpitTheme` / `CockpitTheme`):
+
+1. **Oceano Translúcido (`OCEAN_SPATIAL` — Padrão):** Palco espacial 3D em tela cheia (`byd_song_plus_ocean.jpg`) sobre base `#061325`, com cápsulas translúcidas (`#C70C1D36`, borda `#3894D2FF`) para Alcance Total, navegação central em pílula, Propulsão DM-i (`Eco`/`Normal`/`Sport`/`Neve`, `EV`/`HEV`, `Padrão`/`Alto`) e dock flutuante de 6 atalhos (`Vidros`, `Teto`, `Malas`, `Travado`, `Waze`, `EQ`). Acentos: `#22D3EE` (ciano) e `#34D399` (menta).
+2. **Obsidian Detalhado (`OBSIDIAN_DETAILED` — Secundário):** Cockpit original em 3 colunas (gráfico sparkline de consumo, TPMS, 12V, 8 atalhos de carroceria e controles completos de condução/ADAS/Meta SoC).
+
+A troca de tema fica disponível em **Configurações → Geral → Tema do Cockpit** e por toque longo no botão **Cockpit** da navegação superior.

@@ -1,11 +1,10 @@
 package br.com.songplus.companion.split
 
-import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -16,12 +15,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
-import br.com.songplus.companion.R
+import br.com.songplus.companion.ui.ObsidianDialogs
+import br.com.songplus.companion.ui.ObsidianTokens
 
 data class InstalledAppEntry(
     val packageName: String,
@@ -174,40 +173,35 @@ object InstalledAppsCatalog {
         var currentList: List<InstalledAppEntry> = loadApps(context, includeAllInstalled = false)
         var filteredList: List<InstalledAppEntry> = currentList
 
-        lateinit var dialog: AlertDialog
+        var dialog: Dialog? = null
 
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(12), dp(18), dp(8))
-            setBackgroundColor(Color.parseColor("#1D2025"))
         }
 
-        val etSearch = EditText(context).apply {
+        val etSearch = ObsidianDialogs.styledInput(
+            context = context,
             hint = "Buscar por nome ou pacote (ex: Waze, Netflix, BYD)..."
-            setHintTextColor(Color.parseColor("#75777D"))
-            setTextColor(Color.parseColor("#E1E2E9"))
-            textSize = 13.5f
-            isSingleLine = true
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            setBackgroundResource(R.drawable.bg_input_obsidian)
-        }
+        )
         container.addView(etSearch, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
 
         val cbAll = CheckBox(context).apply {
             text = "Mostrar todos os pacotes instalados (incl. sistema / BYD)"
-            setTextColor(Color.parseColor("#A9ABB2"))
+            setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
             textSize = 12f
-            setPadding(dp(4), dp(6), dp(4), dp(6))
+            minimumHeight = dp(48)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
         }
         container.addView(cbAll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(4) })
 
         val tvCount = TextView(context).apply {
-            setTextColor(Color.parseColor("#A9ABB2"))
+            setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
             textSize = 11f
+            fontFeatureSettings = "tnum"
             setPadding(dp(2), dp(2), dp(2), dp(6))
         }
         container.addView(tvCount)
@@ -221,7 +215,14 @@ object InstalledAppsCatalog {
                 val row = (convertView as? LinearLayout) ?: LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    minimumHeight = dp(52)
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    background = ObsidianTokens.surfaceDrawable(
+                        fillColor = ObsidianTokens.SURFACE_LOW,
+                        strokeColor = ObsidianTokens.OUTLINE_VARIANT,
+                        radiusPx = dp(8).toFloat(),
+                        strokeWidthPx = dp(1).coerceAtLeast(1)
+                    )
                     val iv = ImageView(context).apply {
                         tag = "icon"
                         layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(12) }
@@ -231,14 +232,14 @@ object InstalledAppsCatalog {
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                         addView(TextView(context).apply {
                             tag = "label"
-                            setTextColor(Color.parseColor("#E1E2E9"))
+                            setTextColor(ObsidianTokens.ON_SURFACE)
                             textSize = 13.5f
                             setTypeface(typeface, Typeface.BOLD)
                             maxLines = 1
                         })
                         addView(TextView(context).apply {
                             tag = "pkg"
-                            setTextColor(Color.parseColor("#A9ABB2"))
+                            setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
                             textSize = 11f
                             maxLines = 1
                         })
@@ -246,6 +247,7 @@ object InstalledAppsCatalog {
                     val badge = TextView(context).apply {
                         tag = "badge"
                         textSize = 10f
+                        setTypeface(typeface, Typeface.BOLD)
                         setPadding(dp(8), dp(3), dp(8), dp(3))
                     }
                     addView(iv)
@@ -273,18 +275,18 @@ object InstalledAppsCatalog {
                     !entry.isLaunchable -> {
                         badge.visibility = View.VISIBLE
                         badge.text = "ADB"
-                        badge.setTextColor(Color.parseColor("#F59E0B"))
+                        badge.setTextColor(ObsidianTokens.WARNING)
                         badge.background = GradientDrawable().apply {
-                            setColor(Color.parseColor("#2A2112"))
+                            setColor(ObsidianTokens.withAlpha(ObsidianTokens.WARNING, 32))
                             cornerRadius = dp(8).toFloat()
                         }
                     }
                     entry.isSystemApp -> {
                         badge.visibility = View.VISIBLE
                         badge.text = "Sistema"
-                        badge.setTextColor(Color.parseColor("#A9ABB2"))
+                        badge.setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
                         badge.background = GradientDrawable().apply {
-                            setColor(Color.parseColor("#272A30"))
+                            setColor(ObsidianTokens.SURFACE_HIGH)
                             cornerRadius = dp(8).toFloat()
                         }
                     }
@@ -296,15 +298,20 @@ object InstalledAppsCatalog {
 
         val listView = ListView(context).apply {
             this.adapter = adapter
-            dividerHeight = dp(1)
+            divider = null
+            dividerHeight = dp(6)
+            setOnTouchListener { v, _ ->
+                v.parent?.requestDisallowInterceptTouchEvent(true)
+                false
+            }
             setOnItemClickListener { _, _, position, _ ->
                 val picked = filteredList.getOrNull(position) ?: return@setOnItemClickListener
-                dialog.dismiss()
+                dialog?.dismiss()
                 onSelected(picked.packageName)
             }
         }
         container.addView(listView, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(320)
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(300)
         ))
 
         fun applyFilter() {
@@ -333,32 +340,40 @@ object InstalledAppsCatalog {
 
         applyFilter()
 
-        val builder = AlertDialog.Builder(context)
-            .setTitle(title)
-            .setView(container)
-            .setNegativeButton("Cancelar", null)
-
-        if (allowManualPackage) {
-            builder.setNeutralButton("Digitar pacote") { _, _ ->
-                val input = EditText(context).apply {
-                    hint = "ex: com.netflix.mediaclient"
-                    setTextColor(Color.parseColor("#E1E2E9"))
-                    setHintTextColor(Color.parseColor("#75777D"))
-                    setSingleLine()
-                }
-                AlertDialog.Builder(context)
-                    .setTitle("Pacote manual")
-                    .setView(input)
-                    .setPositiveButton("Usar") { _, _ ->
-                        val pkg = input.text.toString().trim()
-                        if (pkg.isNotBlank()) onSelected(pkg)
+        dialog = ObsidianDialogs.showCustom(
+            context = context,
+            title = title,
+            subtitle = "Toque em um aplicativo para selecionar",
+            content = container,
+            neutralText = if (allowManualPackage) "Digitar pacote" else null,
+            onNeutral = if (allowManualPackage) {
+                {
+                    val manualBox = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
                     }
-                    .setNegativeButton("Cancelar", null)
-                    .show()
-            }
-        }
-
-        dialog = builder.create()
-        dialog.show()
+                    val input = ObsidianDialogs.styledInput(context, "ex: com.netflix.mediaclient")
+                    manualBox.addView(ObsidianDialogs.styledLabel(context, "Package name do aplicativo"))
+                    manualBox.addView(input)
+                    ObsidianDialogs.showCustom(
+                        context = context,
+                        title = "Pacote manual",
+                        subtitle = "Informe o package name exato do aplicativo",
+                        content = manualBox,
+                        positiveText = "Usar",
+                        negativeText = "Cancelar",
+                        widthFraction = 0.50f,
+                        maxWidthDp = 540,
+                        onPositive = {
+                            val pkg = input.text.toString().trim()
+                            if (pkg.isNotBlank()) onSelected(pkg)
+                        }
+                    )
+                }
+            } else null,
+            negativeText = "Cancelar",
+            positiveText = null,
+            widthFraction = 0.64f,
+            maxWidthDp = 700
+        )
     }
 }

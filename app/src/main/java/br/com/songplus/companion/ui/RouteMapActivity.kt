@@ -9,14 +9,16 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.view.View
+import android.view.ViewOutlineProvider
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -28,8 +30,11 @@ import br.com.songplus.companion.data.RouteGeometry
 import br.com.songplus.companion.data.RoutePoint
 import br.com.songplus.companion.data.RouteRepository
 import br.com.songplus.companion.data.RouteSession
+import br.com.songplus.companion.data.SplitPresetRepository
 import br.com.songplus.companion.databinding.ActivityRouteMapBinding
+import br.com.songplus.companion.launcher.LauncherActivity
 import br.com.songplus.companion.service.CompanionService
+import br.com.songplus.companion.split.FreeformSplitManager
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.osmdroid.config.Configuration
@@ -56,6 +61,7 @@ class RouteMapActivity : AppCompatActivity() {
     private lateinit var binding: ActivityRouteMapBinding
     private lateinit var prefs: AppPrefs
     private lateinit var routeRepo: RouteRepository
+    private lateinit var splitPresetRepo: SplitPresetRepository
 
     private var companionService: CompanionService? = null
     private var bound = false
@@ -68,6 +74,7 @@ class RouteMapActivity : AppCompatActivity() {
     private var followCar = true
     private var darkTiles = true
     private var hasCenteredOnce = false
+    private var sensorCalibratedThisSession = false
 
     private val routeOverlays = mutableListOf<org.osmdroid.views.overlay.Overlay>()
     private var selectedMarker: Marker? = null
@@ -82,11 +89,13 @@ class RouteMapActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED
             ) {
-                AlertDialog.Builder(this)
-                    .setTitle("Rastreio com Waze / tela dividida")
-                    .setMessage("Para continuar gravando a rota e inclinação quando Waze ou YouTube estiverem em tela cheia, permita localização \"O tempo todo\" nas configurações do app.")
-                    .setPositiveButton("Entendi", null)
-                    .show()
+                ObsidianDialogs.showConfirm(
+                    context = this,
+                    title = "Rastreio com Waze / tela dividida",
+                    message = "Para continuar gravando a rota e inclinação quando Waze ou YouTube estiverem em tela cheia, permita localização \"O tempo todo\" nas configurações do app.",
+                    positiveText = "Entendi",
+                    negativeText = null
+                )
             }
         } else {
             AppToast.show(this, "Permissão de localização negada. Ative para traçar a rota.")
@@ -129,14 +138,18 @@ class RouteMapActivity : AppCompatActivity() {
 
         prefs = AppPrefs(this)
         routeRepo = RouteRepository(this)
+        splitPresetRepo = SplitPresetRepository(this)
         activeMetric = RouteColorMetric.fromName(prefs.routeColorMetric)
         followCar = prefs.routeFollowCar
         darkTiles = prefs.routeDarkMapTiles
 
+        setupMapCardClipping()
         setupMap()
         setupControls()
         updateMetricChips()
         updateFollowAndThemeButtons()
+        updateSplitButtonLabel()
+        updateFooterStatus()
 
         val svcIntent = Intent(this, CompanionService::class.java).apply {
             action = CompanionService.ACTION_START
@@ -158,6 +171,8 @@ class RouteMapActivity : AppCompatActivity() {
         binding.osmMapView.onResume()
         companionService?.onActivityForeground()
         companionService?.routeTracker?.startSensorOnly()
+        updateSplitButtonLabel()
+        updateFooterStatus()
     }
 
     override fun onPause() {
@@ -174,6 +189,16 @@ class RouteMapActivity : AppCompatActivity() {
         }
         binding.osmMapView.onDetach()
         super.onDestroy()
+    }
+
+    private fun setupMapCardClipping() {
+        val radiusPx = ObsidianTokens.RADIUS_CARD_DP * resources.displayMetrics.density
+        binding.mapCardContainer.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+            }
+        }
+        binding.mapCardContainer.clipToOutline = true
     }
 
     private fun setupMap() {
@@ -215,19 +240,45 @@ class RouteMapActivity : AppCompatActivity() {
                 )
             )
             tilesOverlay.setColorFilter(ColorMatrixColorFilter(matrix))
-            tilesOverlay.loadingBackgroundColor = Color.parseColor("#0B0E13")
-            tilesOverlay.loadingLineColor = Color.parseColor("#272A30")
+            tilesOverlay.loadingBackgroundColor = ObsidianTokens.BG
+            tilesOverlay.loadingLineColor = ObsidianTokens.SURFACE_HIGH
         } else {
             tilesOverlay.setColorFilter(null)
-            tilesOverlay.loadingBackgroundColor = Color.parseColor("#272A30")
-            tilesOverlay.loadingLineColor = Color.parseColor("#2E3036")
+            tilesOverlay.loadingBackgroundColor = ObsidianTokens.SURFACE_HIGH
+            tilesOverlay.loadingLineColor = ObsidianTokens.OUTLINE_VARIANT
         }
         binding.osmMapView.invalidate()
     }
 
     private fun setupControls() {
-        binding.btnBackMap.setOnClickListener { finish() }
+        // Unified 5-tab top navigation rail
+        binding.btnNavCockpit.setOnClickListener {
+            startActivity(Intent(this, LauncherActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            })
+        }
+        binding.btnNavWidgets.setOnClickListener {
+            startActivity(Intent(this, LauncherActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(CompanionService.EXTRA_OPEN_WIDGETS, true)
+            })
+        }
+        binding.btnNavClimate.setOnClickListener {
+            startActivity(Intent(this, LauncherActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(CompanionService.EXTRA_OPEN_CLIMATE, true)
+            })
+        }
+        binding.btnNavMap.setOnClickListener {
+            // Already on Mapa
+        }
+        binding.btnNavConfig.setOnClickListener {
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            })
+        }
 
+        // Top right route actions
         binding.btnToggleTracking.setOnClickListener {
             val tracker = companionService?.routeTracker
             if (tracker == null) {
@@ -252,25 +303,16 @@ class RouteMapActivity : AppCompatActivity() {
         }
 
         binding.btnSelectRoute.setOnClickListener { showRoutePickerDialog() }
-
-        binding.btnCalibrateLevel.setOnClickListener {
-            val ok = companionService?.routeTracker?.calibrateLevelNow() == true
-            if (ok) {
-                AppToast.show(this, "Nível zero (pitch/roll) calibrado para a posição atual!")
-            } else {
-                AppToast.show(this, "Acelerômetro indisponível ou sem leitura na multimídia.")
-            }
-        }
-
         binding.btnExportRoute.setOnClickListener { showExportDialog() }
-        binding.btnDeleteRoute.setOnClickListener { confirmDeleteCurrentRoute() }
 
+        // Map metric chips
         binding.chipMetricConsumption.setOnClickListener { setMetric(RouteColorMetric.CONSUMPTION) }
         binding.chipMetricSlope.setOnClickListener { setMetric(RouteColorMetric.SLOPE) }
         binding.chipMetricPower.setOnClickListener { setMetric(RouteColorMetric.POWER_KW) }
         binding.chipMetricSpeed.setOnClickListener { setMetric(RouteColorMetric.SPEED) }
         binding.chipMetricSoc.setOnClickListener { setMetric(RouteColorMetric.SOC) }
 
+        // Floating map controls
         binding.btnMapFollow.setOnClickListener {
             followCar = !followCar
             prefs.routeFollowCar = followCar
@@ -295,6 +337,7 @@ class RouteMapActivity : AppCompatActivity() {
             updateFollowAndThemeButtons()
         }
 
+        // Inspector prev/next point stepping
         binding.btnPrevPoint.setOnClickListener {
             if (displayedPoints.isNotEmpty()) {
                 val target = if (selectedPointIndex <= 0) 0 else selectedPointIndex - 1
@@ -312,6 +355,73 @@ class RouteMapActivity : AppCompatActivity() {
         binding.routeProfileChart.onPointSelected = { idx ->
             selectPoint(idx, panToPoint = true)
         }
+
+        // Persistent 52dp bottom footer controls
+        binding.btnFooterWaze.setOnClickListener {
+            val intent = packageManager.getLaunchIntentForPackage("com.waze")
+            if (intent != null) {
+                startActivity(intent)
+            } else {
+                AppToast.show(this, "Waze não está instalado nesta multimídia.")
+            }
+        }
+
+        binding.btnFooterSplit.setOnClickListener {
+            SplitDialogs.showSplitComposerDialog(
+                context = this,
+                prefs = prefs,
+                splitPresetRepo = splitPresetRepo
+            ) { pkg1, pkg2, ratio, orientation ->
+                prefs.app1Package = pkg1
+                prefs.app2Package = pkg2
+                prefs.splitRatioPercent = ratio
+                prefs.splitOrientation = orientation
+                updateSplitButtonLabel()
+                val svc = companionService ?: return@showSplitComposerDialog
+                lifecycleScope.launch {
+                    val res = svc.splitManager.launchCustomSplit(
+                        app1Pkg = pkg1,
+                        app2Pkg = pkg2,
+                        ratioPercent = ratio,
+                        orientation = orientation
+                    )
+                    AppToast.show(this@RouteMapActivity, res.message.lines().firstOrNull().orEmpty().ifBlank { "Split iniciado." })
+                }
+            }
+        }
+
+        binding.tvFooterStatus.setOnClickListener {
+            val ok = companionService?.routeTracker?.calibrateLevelNow() == true
+            if (ok) {
+                sensorCalibratedThisSession = true
+                updateFooterStatus()
+                AppToast.show(this, "Nível zero (pitch/roll) calibrado para a posição atual!")
+            } else {
+                AppToast.show(this, "Acelerômetro indisponível ou sem leitura na multimídia.")
+            }
+        }
+    }
+
+    private fun updateSplitButtonLabel() {
+        binding.btnFooterSplit.text = when {
+            prefs.splitFreeformManualEnabled -> "Split Livre"
+            prefs.splitOrientation == FreeformSplitManager.ORIENTATION_VERTICAL ->
+                "Split ↕ ${prefs.splitRatioPercent}/${100 - prefs.splitRatioPercent}"
+            else -> "Split ${prefs.splitRatioPercent}/${100 - prefs.splitRatioPercent}"
+        }
+    }
+
+    private fun updateFooterStatus() {
+        val hasCalibration = sensorCalibratedThisSession ||
+            abs(prefs.routePitchZeroDeg) > 0.01f ||
+            abs(prefs.routeRollZeroDeg) > 0.01f
+        val recording = companionService?.routeTracker?.isRecording?.value == true
+        val calibText = if (hasCalibration) "Inclinômetro calibrado" else "Toque para calibrar inclinômetro"
+        val recText = if (recording) "Gravação local ativa" else "Rastreio local pronto"
+        binding.tvFooterStatus.text = "$calibText · $recText"
+        binding.tvFooterStatus.setTextColor(
+            if (hasCalibration || recording) ObsidianTokens.ON_SURFACE_VARIANT else ObsidianTokens.OUTLINE
+        )
     }
 
     private fun requestStartLiveTracking() {
@@ -341,6 +451,7 @@ class RouteMapActivity : AppCompatActivity() {
             displayedPoints = tracker.activePoints.value
             selectedPointIndex = displayedPoints.lastIndex
             redrawRoute()
+            updateFooterStatus()
         }
     }
 
@@ -351,9 +462,12 @@ class RouteMapActivity : AppCompatActivity() {
             tracker.isRecording.collectLatest { recording ->
                 binding.btnToggleTracking.text = if (recording) "■ Parar rota" else "● Rastrear"
                 binding.btnToggleTracking.setBackgroundResource(
-                    if (recording) R.drawable.bg_seg_warm_active else R.drawable.bg_seg_active
+                    if (recording) R.drawable.bg_seg_warm_active else R.drawable.bg_btn_primary_obsidian
                 )
-                binding.btnToggleTracking.setTextColor(Color.parseColor("#003824"))
+                binding.btnToggleTracking.setTextColor(
+                    if (recording) ObsidianTokens.ON_SECONDARY else ObsidianTokens.ON_PRIMARY
+                )
+                updateFooterStatus()
             }
         }
 
@@ -413,14 +527,13 @@ class RouteMapActivity : AppCompatActivity() {
         val txt = buildString {
             when {
                 gpsSlope != null -> {
-                    val deg = RouteGeometry.slopePercentToDegrees(gpsSlope)
                     val s = if (gpsSlope > 0.05f) "+" else ""
-                    append("Via $s${"%.1f".format(ptBr, gpsSlope)}% ($s${"%.1f".format(ptBr, deg)}°)")
+                    append("Inclinação: $s${"%.1f".format(ptBr, gpsSlope)}%")
                 }
-                else -> append("Via: --")
+                else -> append("Inclinação: --")
             }
             if (pitch != null || roll != null) {
-                append(" · Sensor P ${"%.1f".format(ptBr, pitch ?: 0f)}° / R ${"%.1f".format(ptBr, roll ?: 0f)}°")
+                append(" · P ${"%.1f".format(ptBr, pitch ?: 0f)}° / R ${"%.1f".format(ptBr, roll ?: 0f)}°")
             }
         }
         binding.tvLiveInclinometer.text = txt
@@ -452,9 +565,15 @@ class RouteMapActivity : AppCompatActivity() {
             displayedSession = null
             displayedPoints = emptyList()
             selectedPointIndex = -1
-            binding.tvMapRouteTitle.text = "Mapa de Rotas · Consumo & Inclinação"
-            binding.tvRouteSummaryStats.text =
-                "Nenhuma rota gravada ainda.\n\nToque em \"● Rastrear\" para começar a gravar localização em tempo real, consumo por ponto e inclinação da pista."
+            binding.tvMapRouteTitle.text = "Mapa de Rotas & Inclinação"
+            binding.tvSummaryDistance.text = "-- km"
+            binding.tvSummaryDuration.text = "--"
+            binding.tvSummaryElevation.text = "-- m"
+            binding.tvSummaryRegen.text = "-- kWh"
+            binding.tvSummaryConsumption.text = "--"
+            binding.tvSummarySlope.text = "--"
+            binding.tvSummaryHint.text = "Toque em \"● Rastrear\" para gravar localização, consumo e inclinação."
+            binding.tvChartDistanceRange.text = "0 km — 0 km"
             redrawRoute()
         }
     }
@@ -478,7 +597,7 @@ class RouteMapActivity : AppCompatActivity() {
     private fun updateMetricChips() {
         fun style(view: TextView, selected: Boolean) {
             view.setBackgroundResource(if (selected) R.drawable.bg_seg_active else R.drawable.bg_seg_inactive)
-            view.setTextColor(if (selected) Color.parseColor("#003824") else Color.parseColor("#A9ABB2"))
+            view.setTextColor(if (selected) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT)
         }
         style(binding.chipMetricConsumption, activeMetric == RouteColorMetric.CONSUMPTION)
         style(binding.chipMetricSlope, activeMetric == RouteColorMetric.SLOPE)
@@ -487,23 +606,26 @@ class RouteMapActivity : AppCompatActivity() {
         style(binding.chipMetricSoc, activeMetric == RouteColorMetric.SOC)
 
         binding.tvMapLegend.text = when (activeMetric) {
-            RouteColorMetric.CONSUMPTION -> "● Ciano: Regen  ● Verde: Econômico  ● Âmbar: Médio  ● Vermelho: Alto"
-            RouteColorMetric.SLOPE -> "● Ciano: Descida  ● Verde: Plano  ● Âmbar: Subida  ● Vermelho: Íngreme"
-            RouteColorMetric.POWER_KW -> "● Ciano: Regen (-kW)  ● Verde: ≤15 kW  ● Âmbar: ≤45 kW  ● Vermelho: >45 kW"
-            RouteColorMetric.SPEED -> "● Ciano: <25  ● Verde: <60  ● Âmbar: <95  ● Vermelho: ≥95 km/h"
-            RouteColorMetric.SOC -> "● Verde: ≥60%  ● Lima: ≥35%  ● Âmbar: ≥20%  ● Vermelho: <20%"
+            RouteColorMetric.CONSUMPTION -> "Ciano: Regen · Verde: Econômico · Âmbar: Médio · Vermelho: Alto"
+            RouteColorMetric.SLOPE -> "Ciano: Descida · Verde: Plano · Âmbar: Subida · Vermelho: Íngreme"
+            RouteColorMetric.POWER_KW -> "Ciano: Regen (-kW) · Verde: ≤15 kW · Âmbar: ≤45 kW · Vermelho: >45 kW"
+            RouteColorMetric.SPEED -> "Ciano: <25 · Verde: <60 · Âmbar: <95 · Vermelho: ≥95 km/h"
+            RouteColorMetric.SOC -> "Verde: ≥60% · Lima: ≥35% · Âmbar: ≥20% · Vermelho: <20%"
         }
     }
 
     private fun updateFollowAndThemeButtons() {
-        binding.btnMapFollow.setBackgroundResource(if (followCar) R.drawable.bg_seg_active else R.drawable.bg_seg_container)
-        binding.btnMapFollow.setTextColor(if (followCar) Color.parseColor("#003824") else Color.parseColor("#A9ABB2"))
+        binding.btnMapFollow.setBackgroundResource(
+            if (followCar) R.drawable.bg_btn_primary_obsidian else R.drawable.bg_seg_container
+        )
+        binding.btnMapFollow.setTextColor(
+            if (followCar) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT
+        )
         binding.btnMapTheme.text = if (darkTiles) "Mapa Escuro" else "Mapa Claro"
     }
 
     private fun redrawRoute() {
         val map = binding.osmMapView
-        // Remove previous dynamic overlays
         for (ov in routeOverlays) {
             map.overlays.remove(ov)
         }
@@ -512,7 +634,6 @@ class RouteMapActivity : AppCompatActivity() {
 
         val pts = displayedPoints
         if (pts.isNotEmpty()) {
-            // Draw colored route segments
             for (i in 1 until pts.size) {
                 val p0 = pts[i - 1]
                 val p1 = pts[i]
@@ -535,26 +656,26 @@ class RouteMapActivity : AppCompatActivity() {
                 map.overlays.add(seg)
             }
 
-            // Start marker (green)
+            // Start marker (primary emerald)
             val start = pts.first()
             val startMarker = buildCircleMarker(
                 map = map,
                 point = GeoPoint(start.latitude, start.longitude),
-                fillColor = Color.parseColor("#22C55E"),
-                strokeColor = Color.WHITE,
+                fillColor = ObsidianTokens.SUCCESS,
+                strokeColor = ObsidianTokens.BG,
                 sizePx = 22,
                 title = "Início da rota"
             ) { selectPoint(0, panToPoint = false) }
             routeOverlays.add(startMarker)
             map.overlays.add(startMarker)
 
-            // Current / End marker (cyan)
+            // Current / End marker (EV cyan)
             val end = pts.last()
             val endMarker = buildCircleMarker(
                 map = map,
                 point = GeoPoint(end.latitude, end.longitude),
-                fillColor = Color.parseColor("#38BDF8"),
-                strokeColor = Color.WHITE,
+                fillColor = ObsidianTokens.EV_CYAN,
+                strokeColor = ObsidianTokens.BG,
                 sizePx = 26,
                 title = if (viewingLiveSession) "Posição atual" else "Fim da rota"
             ) { selectPoint(pts.lastIndex, panToPoint = false) }
@@ -567,7 +688,7 @@ class RouteMapActivity : AppCompatActivity() {
                 val marker = buildCircleMarker(
                     map = map,
                     point = GeoPoint(sel.latitude, sel.longitude),
-                    fillColor = Color.WHITE,
+                    fillColor = ObsidianTokens.ON_SURFACE,
                     strokeColor = RouteGeometry.colorForPoint(sel, activeMetric),
                     sizePx = 30,
                     title = "Ponto #${selectedPointIndex + 1}"
@@ -623,7 +744,7 @@ class RouteMapActivity : AppCompatActivity() {
             val drawable = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setSize(30, 30)
-                setColor(Color.WHITE)
+                setColor(ObsidianTokens.ON_SURFACE)
                 setStroke(5, RouteGeometry.colorForPoint(p, activeMetric))
             }
             marker.icon = drawable
@@ -683,119 +804,118 @@ class RouteMapActivity : AppCompatActivity() {
         }
     }
 
+    private fun computeRegeneratedKwh(points: List<RoutePoint>): Float? {
+        if (points.size < 2) return null
+        var totalKwh = 0.0
+        var hasPowerSample = false
+        for (i in 1 until points.size) {
+            val prev = points[i - 1]
+            val curr = points[i]
+            val p0 = prev.powerKw
+            val p1 = curr.powerKw
+            val dtHours = (curr.timestampMs - prev.timestampMs) / 3_600_000.0
+            if (p0 != null || p1 != null) hasPowerSample = true
+            if (dtHours in 0.0..0.05) {
+                val r0 = if (p0 != null && p0 < 0f) -p0.toDouble() else 0.0
+                val r1 = if (p1 != null && p1 < 0f) -p1.toDouble() else 0.0
+                if (r0 > 0.0 || r1 > 0.0) {
+                    totalKwh += ((r0 + r1) * 0.5) * dtHours
+                }
+            }
+        }
+        return if (hasPowerSample) totalKwh.toFloat() else null
+    }
+
     private fun renderTitleAndSummary(s: RouteSession) {
         val ptBr = Locale("pt", "BR")
         val badge = if (s.isActive) "● AO VIVO · " else ""
-        binding.tvMapRouteTitle.text = "$badge${s.name} (${s.pointCount} pts)"
+        binding.tvMapRouteTitle.text = "$badge${s.name}"
 
-        val socLine = if (s.startSocPercent != null || s.endSocPercent != null) {
-            "${s.startSocPercent?.let { "${"%.1f".format(ptBr, it)}%" } ?: "--"} → ${s.endSocPercent?.let { "${"%.1f".format(ptBr, it)}%" } ?: "--"}"
-        } else "--"
+        binding.tvSummaryDistance.text = "${"%.2f".format(ptBr, s.distanceKm)} km"
+        binding.tvSummaryDuration.text = s.formattedDuration()
+        binding.tvSummaryElevation.text = "+${"%.0f".format(ptBr, s.elevationGainM)} m"
 
-        val consParts = mutableListOf<String>()
-        s.avgKmPerL?.let { consParts.add("${"%.1f".format(ptBr, it)} km/L") }
-        s.avgKwhPer100Km?.let { consParts.add("${"%.1f".format(ptBr, it)} kWh/100km") }
-        val consLine = if (consParts.isEmpty()) "-- (conecte ADB)" else consParts.joinToString(" · ")
-
-        val altLine = if (s.minAltitudeM != null && s.maxAltitudeM != null) {
-            "${"%.0f".format(ptBr, s.minAltitudeM)} m → ${"%.0f".format(ptBr, s.maxAltitudeM)} m"
-        } else "--"
-
-        val maxUp = s.maxUphillSlopePercent?.let { "+${"%.1f".format(ptBr, it)}% (${"%.1f".format(ptBr, RouteGeometry.slopePercentToDegrees(it))}°)" } ?: "--"
-        val maxDown = s.maxDownhillSlopePercent?.let { "${"%.1f".format(ptBr, it)}% (${"%.1f".format(ptBr, RouteGeometry.slopePercentToDegrees(it))}°)" } ?: "--"
-
-        val sensorLine = if (s.maxPitchDeg != null || s.maxRollDeg != null) {
-            "\n• Sensor máx: Pitch ${"%.1f".format(ptBr, s.maxPitchDeg ?: 0f)}° · Roll ${"%.1f".format(ptBr, s.maxRollDeg ?: 0f)}°"
-        } else ""
-
-        val pwrLine = if (s.maxPowerKw != null || s.maxRegenKw != null) {
-            "\n• Potência máx: ${s.maxPowerKw?.let { "${"%.1f".format(ptBr, it)} kW" } ?: "--"} · Regen máx: ${s.maxRegenKw?.let { "-${"%.1f".format(ptBr, it)} kW" } ?: "--"}"
-        } else ""
-
-        binding.tvRouteSummaryStats.text = buildString {
-            append("• Distância: ${"%.2f".format(ptBr, s.distanceKm)} km · Duração: ${s.formattedDuration()}\n")
-            append("• Consumo médio: $consLine\n")
-            append("• Bateria SoC: $socLine\n")
-            append("• Elevação: +${"%.0f".format(ptBr, s.elevationGainM)} m / -${"%.0f".format(ptBr, s.elevationLossM)} m ($altLine)\n")
-            append("• Subida máx: $maxUp\n")
-            append("• Descida máx: $maxDown\n")
-            append("• Velocidade: méd ${"%.0f".format(ptBr, s.avgSpeedKmh)} / máx ${"%.0f".format(ptBr, s.maxSpeedKmh)} km/h")
-            append(pwrLine)
-            append(sensorLine)
+        val regenKwh = computeRegeneratedKwh(displayedPoints)
+        binding.tvSummaryRegen.text = when {
+            regenKwh != null -> "${"%.2f".format(ptBr, regenKwh)} kWh"
+            s.maxRegenKw != null -> "pico -${"%.1f".format(ptBr, s.maxRegenKw)} kW"
+            else -> "-- kWh"
         }
+
+        val consText = when {
+            s.avgKmPerL != null -> "${"%.1f".format(ptBr, s.avgKmPerL)} km/L"
+            s.avgKwhPer100Km != null -> "${"%.1f".format(ptBr, s.avgKwhPer100Km)} kWh/100"
+            else -> "--"
+        }
+        binding.tvSummaryConsumption.text = consText
+
+        val up = s.maxUphillSlopePercent?.let { "+${"%.1f".format(ptBr, it)}%" } ?: "--"
+        val down = s.maxDownhillSlopePercent?.let { "${"%.1f".format(ptBr, it)}%" } ?: "--"
+        binding.tvSummarySlope.text = "$up / $down"
+
+        val socInfo = if (s.startSocPercent != null || s.endSocPercent != null) {
+            "SoC ${s.startSocPercent?.let { "${"%.0f".format(ptBr, it)}%" } ?: "--"} → ${s.endSocPercent?.let { "${"%.0f".format(ptBr, it)}%" } ?: "--"}"
+        } else null
+        val spdInfo = "Méd ${"%.0f".format(ptBr, s.avgSpeedKmh)} / máx ${"%.0f".format(ptBr, s.maxSpeedKmh)} km/h"
+        binding.tvSummaryHint.text = listOfNotNull(socInfo, spdInfo, "${s.pointCount} pts").joinToString(" · ")
+
+        binding.tvChartDistanceRange.text = "0 km — ${"%.1f".format(ptBr, s.distanceKm)} km"
     }
 
     private fun renderSelectedPointPanel() {
         val pts = displayedPoints
         if (pts.isEmpty() || selectedPointIndex !in pts.indices) {
-            binding.tvPointHeader.text = "Ponto selecionado"
+            binding.tvPointHeader.text = "PONTO SELECIONADO"
             binding.tvPointConsumptionBig.text = "--"
             binding.tvPointSlopeBig.text = "Inclinação: --"
-            binding.tvPointSlopeBig.setTextColor(Color.parseColor("#A9ABB2"))
-            binding.tvPointDetails.text =
-                "Ative \"● Rastrear\" para coletar localização GPS, altitude, inclinação e consumo em tempo real."
+            binding.tvPointSlopeBig.setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
+            binding.tvPointSpeed.text = "-- km/h"
+            binding.tvPointPower.text = "-- kW"
+            binding.tvPointPower.setTextColor(ObsidianTokens.ON_SURFACE)
+            binding.tvPointSoc.text = "--%"
+            binding.tvPointTime.text = "--:--"
             return
         }
 
         val p = pts[selectedPointIndex]
         val ptBr = Locale("pt", "BR")
-        val timeStr = SimpleDateFormat("HH:mm:ss", ptBr).format(Date(p.timestampMs))
+        val timeShort = SimpleDateFormat("HH:mm", ptBr).format(Date(p.timestampMs))
 
-        binding.tvPointHeader.text = "Ponto ${selectedPointIndex + 1}/${pts.size} · $timeStr"
+        binding.tvPointHeader.text = "PONTO SELECIONADO #${selectedPointIndex + 1}"
         binding.tvPointConsumptionBig.text = p.formattedConsumption(prefs.showKmPerLiter, ptBr)
 
-        val slopeTxt = "Inclinação: ${p.formattedSlope(ptBr)} · ${p.slopeCategoryPt()}"
-        binding.tvPointSlopeBig.text = slopeTxt
+        val altSuffix = p.altitudeM?.let { " · ${"%.0f".format(ptBr, it)} m alt." }.orEmpty()
+        binding.tvPointSlopeBig.text = "${p.slopeCategoryPt()} · ${p.formattedSlope(ptBr)}$altSuffix"
         binding.tvPointSlopeBig.setTextColor(
             when {
-                p.slopePercent == null -> Color.parseColor("#A9ABB2")
+                p.slopePercent == null -> ObsidianTokens.ON_SURFACE_VARIANT
                 p.slopePercent >= 6f -> Color.parseColor("#F43F5E")
-                p.slopePercent >= 2.5f -> Color.parseColor("#F59E0B")
-                p.slopePercent <= -2.5f -> Color.parseColor("#38BDF8")
-                else -> Color.parseColor("#4EDEA3")
+                p.slopePercent >= 2.5f -> ObsidianTokens.SECONDARY
+                p.slopePercent <= -2.5f -> ObsidianTokens.EV_CYAN
+                else -> ObsidianTokens.PRIMARY
             }
         )
 
-        val lines = mutableListOf<String>()
-        lines.add("Velocidade: ${"%.1f".format(ptBr, p.speedKmh)} km/h · Distância: ${"%.2f".format(ptBr, p.distanceKm)} km")
-        p.altitudeM?.let { alt ->
-            val dAltTxt = p.elevationDeltaM?.let {
-                " (${if (it >= 0f) "+" else ""}${"%.1f".format(ptBr, it)} m)"
-            }.orEmpty()
-            val vSpdTxt = p.verticalSpeedMps?.let {
-                " · ${if (it >= 0f) "+" else ""}${"%.1f".format(ptBr, it)} m/s"
-            }.orEmpty()
-            lines.add("Altitude: ${"%.1f".format(ptBr, alt)} m$dAltTxt$vSpdTxt")
-        }
-        if (p.pitchDegrees != null || p.rollDegrees != null) {
-            lines.add("Sensor: Pitch ${"%.1f".format(ptBr, p.pitchDegrees ?: 0f)}° · Roll ${"%.1f".format(ptBr, p.rollDegrees ?: 0f)}°")
-        }
-        p.powerKw?.let { kw ->
-            val label = if (kw < -0.5f) "Regen ${"%.1f".format(ptBr, abs(kw))} kW" else "${"%.1f".format(ptBr, kw)} kW"
-            lines.add("Potência: $label")
-        }
-        if (p.socExactPercent != null || p.evHevMode != null || p.gear != null) {
-            val parts = mutableListOf<String>()
-            p.socExactPercent?.let { parts.add("SoC ${"%.1f".format(ptBr, it)}%") }
-            p.evHevMode?.let { parts.add(it) }
-            p.driveMode?.let { parts.add(it) }
-            p.gear?.let { parts.add("Marcha $it") }
-            lines.add(parts.joinToString(" · "))
-        }
-        if (p.evRangeKm != null || p.fuelRangeKm != null) {
-            lines.add("Autonomia: EV ${p.evRangeKm ?: "--"} km · Comb ${p.fuelRangeKm ?: "--"} km")
-        }
-        if (p.outsideTempC != null || p.battery12vVolts != null) {
-            val parts = mutableListOf<String>()
-            p.outsideTempC?.let { parts.add("Ext. ${it}°C") }
-            p.acOn?.let { parts.add(if (it) "A/C ON" else "A/C OFF") }
-            p.battery12vVolts?.let { parts.add("${"%.1f".format(ptBr, it)}V") }
-            lines.add(parts.joinToString(" · "))
-        }
-        val accTxt = p.accuracyM?.let { "±${it.toInt()}m" } ?: "--"
-        lines.add("GPS: ${"%.5f".format(Locale.US, p.latitude)}, ${"%.5f".format(Locale.US, p.longitude)} ($accTxt)")
+        binding.tvPointSpeed.text = "${"%.0f".format(ptBr, p.speedKmh)} km/h"
 
-        binding.tvPointDetails.text = lines.joinToString("\n")
+        val kw = p.powerKw
+        if (kw != null) {
+            val sign = if (kw > 0.05f) "+" else ""
+            binding.tvPointPower.text = "$sign${"%.1f".format(ptBr, kw)} kW"
+            binding.tvPointPower.setTextColor(
+                when {
+                    kw < -0.5f -> ObsidianTokens.EV_CYAN
+                    kw > 40f -> ObsidianTokens.SECONDARY
+                    else -> ObsidianTokens.PRIMARY
+                }
+            )
+        } else {
+            binding.tvPointPower.text = "-- kW"
+            binding.tvPointPower.setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
+        }
+
+        binding.tvPointSoc.text = p.socExactPercent?.let { "${"%.0f".format(ptBr, it)}%" } ?: "--%"
+        binding.tvPointTime.text = timeShort
     }
 
     private fun showRoutePickerDialog() {
@@ -805,29 +925,41 @@ class RouteMapActivity : AppCompatActivity() {
             return
         }
         val ptBr = Locale("pt", "BR")
-        val labels = sessions.map { s ->
-            val live = if (s.isActive) "● AO VIVO · " else ""
+        val options = sessions.map { s ->
             val up = s.maxUphillSlopePercent?.let { " · máx +${"%.0f".format(ptBr, it)}%" }.orEmpty()
-            "$live${s.name} — ${"%.1f".format(ptBr, s.distanceKm)} km (${s.pointCount} pts$up)"
-        }.toTypedArray()
+            val subtitle = "${"%.1f".format(ptBr, s.distanceKm)} km · ${s.formattedDuration()} · ${s.pointCount} pts$up"
+            val isCurrent = displayedSession?.id == s.id
+            ObsidianDialogs.Option(
+                title = s.name,
+                subtitle = subtitle,
+                badge = if (s.isActive) "AO VIVO" else if (isCurrent) "ABERTA" else null,
+                badgeColor = if (s.isActive) ObsidianTokens.SECONDARY else ObsidianTokens.PRIMARY,
+                selected = isCurrent
+            )
+        }
 
-        AlertDialog.Builder(this)
-            .setTitle("Selecionar Rota")
-            .setItems(labels) { _, which ->
-                val chosen = sessions[which]
-                viewingLiveSession = chosen.isActive && companionService?.routeTracker?.isRecording?.value == true
-                if (viewingLiveSession) {
-                    displayedSession = companionService?.routeTracker?.activeSession?.value ?: chosen
-                    displayedPoints = companionService?.routeTracker?.activePoints?.value ?: routeRepo.loadPoints(chosen.id)
-                    selectedPointIndex = displayedPoints.lastIndex
-                    redrawRoute()
-                    fitRouteBounds()
-                } else {
-                    showStoredSession(chosen)
-                }
+        val currentDeletable = displayedSession?.let { !it.isActive } == true
+        ObsidianDialogs.showOptionList(
+            context = this,
+            title = "Selecionar Rota",
+            subtitle = "${sessions.size} rota(s) armazenada(s) localmente",
+            options = options,
+            cancelText = "Fechar",
+            neutralText = if (currentDeletable) "Excluir rota" else null,
+            onNeutral = { confirmDeleteCurrentRoute() }
+        ) { which ->
+            val chosen = sessions[which]
+            viewingLiveSession = chosen.isActive && companionService?.routeTracker?.isRecording?.value == true
+            if (viewingLiveSession) {
+                displayedSession = companionService?.routeTracker?.activeSession?.value ?: chosen
+                displayedPoints = companionService?.routeTracker?.activePoints?.value ?: routeRepo.loadPoints(chosen.id)
+                selectedPointIndex = displayedPoints.lastIndex
+                redrawRoute()
+                fitRouteBounds()
+            } else {
+                showStoredSession(chosen)
             }
-            .setNegativeButton("Fechar", null)
-            .show()
+        }
     }
 
     private fun showExportDialog() {
@@ -836,29 +968,44 @@ class RouteMapActivity : AppCompatActivity() {
             AppToast.show(this, "Selecione uma rota com pontos para exportar.")
             return
         }
-        val options = arrayOf("Exportar GPX (com inclinação, kW e consumo)", "Exportar JSON completo")
-        AlertDialog.Builder(this)
-            .setTitle("Exportar ${session.name}")
-            .setItems(options) { _, which ->
-                val file = if (which == 0) routeRepo.exportGpxFile(session.id) else routeRepo.exportJsonFile(session.id)
-                val mime = if (which == 0) "application/gpx+xml" else "application/json"
-                if (file == null) {
-                    AppToast.show(this, "Erro ao gerar arquivo de exportação.")
-                    return@setItems
-                }
-                val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
-                val share = Intent(Intent.ACTION_SEND).apply {
-                    type = mime
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_SUBJECT, session.name)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                runCatching { startActivity(Intent.createChooser(share, "Compartilhar rota")) }.onFailure {
-                    AppToast.show(this, "Salvo em: ${file.absolutePath}")
-                }
+        val options = listOf(
+            ObsidianDialogs.Option(
+                title = "Exportar GPX",
+                subtitle = "Inclui inclinação (%), potência (kW), SoC e consumo por ponto",
+                badge = "GPX",
+                badgeColor = ObsidianTokens.EV_CYAN
+            ),
+            ObsidianDialogs.Option(
+                title = "Exportar JSON completo",
+                subtitle = "Todos os pontos, sensores pitch/roll e resumo da sessão",
+                badge = "JSON",
+                badgeColor = ObsidianTokens.PRIMARY
+            )
+        )
+        ObsidianDialogs.showOptionList(
+            context = this,
+            title = "Exportar ${session.name}",
+            subtitle = "${session.pointCount} pontos · ${"%.2f".format(Locale("pt", "BR"), session.distanceKm)} km",
+            options = options,
+            cancelText = "Cancelar"
+        ) { which ->
+            val file = if (which == 0) routeRepo.exportGpxFile(session.id) else routeRepo.exportJsonFile(session.id)
+            val mime = if (which == 0) "application/gpx+xml" else "application/json"
+            if (file == null) {
+                AppToast.show(this, "Erro ao gerar arquivo de exportação.")
+                return@showOptionList
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
+            val share = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, session.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            runCatching { startActivity(Intent.createChooser(share, "Compartilhar rota")) }.onFailure {
+                AppToast.show(this, "Salvo em: ${file.absolutePath}")
+            }
+        }
     }
 
     private fun confirmDeleteCurrentRoute() {
@@ -867,15 +1014,17 @@ class RouteMapActivity : AppCompatActivity() {
             AppToast.show(this, "Pare o rastreio antes de excluir a rota ativa.")
             return
         }
-        AlertDialog.Builder(this)
-            .setTitle("Excluir rota?")
-            .setMessage("Deseja remover permanentemente \"${session.name}\" (${session.pointCount} pontos)?")
-            .setPositiveButton("Excluir") { _, _ ->
-                routeRepo.deleteSession(session.id)
-                loadLatestStoredRouteIfIdle()
-                AppToast.show(this, "Rota excluída.")
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        ObsidianDialogs.showConfirm(
+            context = this,
+            title = "Excluir rota?",
+            message = "Deseja remover permanentemente \"${session.name}\" (${session.pointCount} pontos)? Esta ação não pode ser desfeita.",
+            positiveText = "Excluir",
+            negativeText = "Cancelar",
+            destructive = true
+        ) {
+            routeRepo.deleteSession(session.id)
+            loadLatestStoredRouteIfIdle()
+            AppToast.show(this, "Rota excluída.")
+        }
     }
 }

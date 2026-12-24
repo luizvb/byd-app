@@ -12,10 +12,8 @@ import android.os.IBinder
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -265,10 +263,14 @@ class AutonomyActivity : AppCompatActivity() {
         binding.btnAutoRegenHigh.setOnClickListener { runVehicleAction(VehicleAction.REGEN_HIGH) }
 
         binding.btnResetActiveTrip.setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("Zerar viagem atual?")
-                .setMessage("Isso reinicia os contadores de distância, combustível e energia da viagem em andamento.")
-                .setPositiveButton("Zerar") { _, _ ->
+            ObsidianDialogs.showConfirm(
+                context = this,
+                title = "Zerar viagem atual?",
+                message = "Isso reinicia os contadores de distância, combustível e energia da viagem em andamento.",
+                positiveText = "Zerar",
+                negativeText = "Cancelar",
+                destructive = true,
+                onPositive = {
                     companionService?.tripTracker?.resetActiveTrip() ?: activeStateStore().update {
                         it.copy(
                             tripActive = false,
@@ -281,8 +283,7 @@ class AutonomyActivity : AppCompatActivity() {
                     renderAll(activeStateStore().current)
                     AppToast.show(this, "Viagem atual zerada!")
                 }
-                .setNegativeButton("Cancelar", null)
-                .show()
+            )
         }
     }
 
@@ -751,15 +752,18 @@ class AutonomyActivity : AppCompatActivity() {
                     setPadding(0, 3, 0, 0)
                 })
                 card.setOnLongClickListener {
-                    AlertDialog.Builder(this)
-                        .setTitle("Excluir recarga AC?")
-                        .setMessage("Remover recarga de +${"%.1f".format(ptBr, item.kwhAdded)} kWh?")
-                        .setPositiveButton("Excluir") { _, _ ->
+                    ObsidianDialogs.showConfirm(
+                        context = this,
+                        title = "Excluir recarga AC?",
+                        message = "Remover recarga de +${"%.1f".format(ptBr, item.kwhAdded)} kWh?",
+                        positiveText = "Excluir",
+                        negativeText = "Cancelar",
+                        destructive = true,
+                        onPositive = {
                             tripRepo.deleteCharge(item.id)
                             renderAll(activeStateStore().current)
                         }
-                        .setNegativeButton("Cancelar", null)
-                        .show()
+                    )
                     true
                 }
             }
@@ -836,32 +840,42 @@ class AutonomyActivity : AppCompatActivity() {
     private fun showLogFuelTripDialog() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 20, 40, 12)
         }
-        val etKm = EditText(this).apply {
-            hint = "Distância percorrida (km), ex: 320"
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        val numInput = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        val etKm = ObsidianDialogs.styledInput(this, "Ex: 320", inputType = numInput).apply {
+            fontFeatureSettings = "tnum"
         }
-        val etLiters = EditText(this).apply {
-            hint = "Litros abastecidos (L), ex: 16.5"
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        val etLiters = ObsidianDialogs.styledInput(this, "Ex: 16.5", inputType = numInput).apply {
+            fontFeatureSettings = "tnum"
         }
-        val etKwh = EditText(this).apply {
-            hint = "Energia elétrica usada (kWh, opcional), ex: 12.0"
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        val etKwh = ObsidianDialogs.styledInput(this, "Ex: 12.0 (opcional)", inputType = numInput).apply {
+            fontFeatureSettings = "tnum"
         }
-        listOf(etKm, etLiters, etKwh).forEach { layout.addView(it) }
+        layout.addView(ObsidianDialogs.styledLabel(this, "Distância percorrida (km)"))
+        layout.addView(etKm)
+        layout.addView(ObsidianDialogs.styledLabel(this, "Litros abastecidos (L)"))
+        layout.addView(etLiters)
+        layout.addView(ObsidianDialogs.styledLabel(this, "Energia elétrica usada (kWh, opcional)"))
+        layout.addView(etKwh)
 
-        AlertDialog.Builder(this)
-            .setTitle("Registrar Abastecimento / Viagem")
-            .setView(layout)
-            .setPositiveButton("Salvar") { _, _ ->
+        var dialog: android.app.Dialog? = null
+        dialog = ObsidianDialogs.showCustom(
+            context = this,
+            title = "Registrar Abastecimento / Viagem",
+            subtitle = "Lançamento manual para cálculo de economia real",
+            content = layout,
+            positiveText = "Salvar",
+            negativeText = "Cancelar",
+            dismissOnPositive = false,
+            widthFraction = 0.54f,
+            maxWidthDp = 560,
+            onPositive = {
                 val km = etKm.text.toString().replace(',', '.').toFloatOrNull() ?: 0f
                 val liters = etLiters.text.toString().replace(',', '.').toFloatOrNull() ?: 0f
                 val kwh = etKwh.text.toString().replace(',', '.').toFloatOrNull() ?: 0f
                 if (km <= 0f) {
                     AppToast.show(this, "Informe a distância em km.")
-                    return@setPositiveButton
+                    return@showCustom
                 }
                 val s = activeStateStore().current
                 val rec = tripRepo.logTrip(
@@ -884,49 +898,57 @@ class AutonomyActivity : AppCompatActivity() {
                     "Viagem EV salva (${"%.0f".format(ptBr, km)} km) · Economia R$ ${"%.2f".format(ptBr, rec.savingsVsGasBrl)}"
                 }
                 AppToast.show(this, msg)
+                dialog?.dismiss()
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        )
     }
 
     private fun showLogChargeDialog() {
         val currentSoc = activeStateStore().current.socPercent
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 20, 40, 12)
         }
-        val etStart = EditText(this).apply {
-            hint = "SoC inicial (%), ex: 20"
+        val numInput = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        val etStart = ObsidianDialogs.styledInput(
+            this,
+            "Ex: 20",
+            initialText = currentSoc.coerceIn(0, 100).toString(),
             inputType = InputType.TYPE_CLASS_NUMBER
-            setText(currentSoc.coerceIn(0, 100).toString())
-        }
-        val etEnd = EditText(this).apply {
-            hint = "SoC final (%), ex: 100"
+        ).apply { fontFeatureSettings = "tnum" }
+        val etEnd = ObsidianDialogs.styledInput(
+            this,
+            "Ex: 100",
+            initialText = "100",
             inputType = InputType.TYPE_CLASS_NUMBER
-            setText("100")
+        ).apply { fontFeatureSettings = "tnum" }
+        val etKwh = ObsidianDialogs.styledInput(this, "Ex: 14.5", inputType = numInput).apply {
+            fontFeatureSettings = "tnum"
         }
-        val etKwh = EditText(this).apply {
-            hint = "Energia adicionada (kWh), ex: 14.5"
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-        }
-        layout.addView(TextView(this).apply {
-            text = "Recarga AC Tipo 2 (até 6,6 kW). Cargas com ΔSoC ≥ 50% recalculam o SOH da bateria Blade."
-            textSize = 11.5f
-            setTextColor(Color.parseColor("#A9ABB2"))
-            setPadding(0, 0, 0, 10)
-        })
-        listOf(etStart, etEnd, etKwh).forEach { layout.addView(it) }
+        layout.addView(ObsidianDialogs.styledLabel(this, "SoC inicial (%)"))
+        layout.addView(etStart)
+        layout.addView(ObsidianDialogs.styledLabel(this, "SoC final (%)"))
+        layout.addView(etEnd)
+        layout.addView(ObsidianDialogs.styledLabel(this, "Energia adicionada (kWh)"))
+        layout.addView(etKwh)
 
-        AlertDialog.Builder(this)
-            .setTitle("Registrar Recarga AC")
-            .setView(layout)
-            .setPositiveButton("Salvar") { _, _ ->
+        var dialog: android.app.Dialog? = null
+        dialog = ObsidianDialogs.showCustom(
+            context = this,
+            title = "Registrar Recarga AC",
+            subtitle = "Tipo 2 (até 6,6 kW) · ΔSoC ≥ 50% recalcula o SOH da bateria Blade",
+            content = layout,
+            positiveText = "Salvar",
+            negativeText = "Cancelar",
+            dismissOnPositive = false,
+            widthFraction = 0.54f,
+            maxWidthDp = 560,
+            onPositive = {
                 val startSoc = etStart.text.toString().toIntOrNull() ?: 0
                 val endSoc = etEnd.text.toString().toIntOrNull() ?: 0
                 val kwh = etKwh.text.toString().replace(',', '.').toFloatOrNull() ?: 0f
                 if (endSoc <= startSoc || kwh <= 0f) {
                     AppToast.show(this, "Informe SoC final maior que inicial e kWh > 0.")
-                    return@setPositiveButton
+                    return@showCustom
                 }
                 val session = tripRepo.logCharge(type = "AC", startSoc = startSoc, endSoc = endSoc, kwhAdded = kwh)
                 val soh = tripRepo.estimateSohPercent(startSoc, endSoc, kwh, prefs.batteryNominalKwh)
@@ -936,47 +958,52 @@ class AutonomyActivity : AppCompatActivity() {
                     this,
                     "Recarga AC salva (+${"%.1f".format(ptBr, session.kwhAdded)} kWh · R$ ${"%.2f".format(ptBr, session.costBrl)})$sohMsg"
                 )
+                dialog?.dismiss()
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        )
     }
 
     private fun showCalibrateDialog() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 20, 40, 12)
         }
-        val etGas = EditText(this).apply {
-            hint = "Preço gasolina (R$/L)"
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText(prefs.gasPriceBrl.toString())
+        val numInput = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        val etGas = ObsidianDialogs.styledInput(this, "R$/L", prefs.gasPriceBrl.toString(), numInput).apply {
+            fontFeatureSettings = "tnum"
         }
-        val etAc = EditText(this).apply {
-            hint = "Tarifa energia AC (R$/kWh)"
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText(prefs.acTariffBrl.toString())
+        val etAc = ObsidianDialogs.styledInput(this, "R$/kWh", prefs.acTariffBrl.toString(), numInput).apply {
+            fontFeatureSettings = "tnum"
         }
-        val etBase = EditText(this).apply {
-            hint = "Referência gasolina comum (km/L)"
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText(prefs.gasBaselineKmPerL.toString())
+        val etBase = ObsidianDialogs.styledInput(this, "km/L", prefs.gasBaselineKmPerL.toString(), numInput).apply {
+            fontFeatureSettings = "tnum"
         }
-        val etTank = EditText(this).apply {
-            hint = "Capacidade tanque (L) — Song Plus = 60"
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText(prefs.fuelTankCapacityLiters.toString())
+        val etTank = ObsidianDialogs.styledInput(this, "Song Plus = 60", prefs.fuelTankCapacityLiters.toString(), numInput).apply {
+            fontFeatureSettings = "tnum"
         }
-        val etBat = EditText(this).apply {
-            hint = "Bateria nominal (kWh) — Song Plus = 18.3"
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText(prefs.batteryNominalKwh.toString())
+        val etBat = ObsidianDialogs.styledInput(this, "Song Plus = 18.3", prefs.batteryNominalKwh.toString(), numInput).apply {
+            fontFeatureSettings = "tnum"
         }
-        listOf(etGas, etAc, etBase, etTank, etBat).forEach { layout.addView(it) }
+        layout.addView(ObsidianDialogs.styledLabel(this, "Preço gasolina (R$/L)"))
+        layout.addView(etGas)
+        layout.addView(ObsidianDialogs.styledLabel(this, "Tarifa energia AC (R$/kWh)"))
+        layout.addView(etAc)
+        layout.addView(ObsidianDialogs.styledLabel(this, "Referência gasolina comum (km/L)"))
+        layout.addView(etBase)
+        layout.addView(ObsidianDialogs.styledLabel(this, "Capacidade tanque (L) — Song Plus = 60"))
+        layout.addView(etTank)
+        layout.addView(ObsidianDialogs.styledLabel(this, "Bateria nominal (kWh) — Song Plus = 18.3"))
+        layout.addView(etBat)
 
-        AlertDialog.Builder(this)
-            .setTitle("Calibrar Tanque, Bateria & Tarifas")
-            .setView(layout)
-            .setPositiveButton("Salvar") { _, _ ->
+        ObsidianDialogs.showCustom(
+            context = this,
+            title = "Calibrar Tanque, Bateria & Tarifas",
+            subtitle = "Parâmetros de referência do Song Plus DM-i",
+            content = layout,
+            positiveText = "Salvar",
+            negativeText = "Cancelar",
+            widthFraction = 0.56f,
+            maxWidthDp = 580,
+            onPositive = {
                 etGas.text.toString().replace(',', '.').toFloatOrNull()?.let { prefs.gasPriceBrl = it }
                 etAc.text.toString().replace(',', '.').toFloatOrNull()?.let { prefs.acTariffBrl = it }
                 etBase.text.toString().replace(',', '.').toFloatOrNull()?.let { prefs.gasBaselineKmPerL = it }
@@ -985,8 +1012,7 @@ class AutonomyActivity : AppCompatActivity() {
                 renderAll(activeStateStore().current)
                 AppToast.show(this, "Parâmetros salvos!")
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        )
     }
 
     private fun formatEconomy(kmPerL: Float, lPer100: Float, showKmL: Boolean): String =

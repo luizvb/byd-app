@@ -1,6 +1,7 @@
 package br.com.songplus.companion.ui
 
 import android.app.Activity
+import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
@@ -16,9 +17,7 @@ import android.provider.MediaStore
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.ChargeSession
@@ -59,9 +58,9 @@ object TripDialogs {
         }
 
     private fun pillBg(active: Boolean): GradientDrawable = GradientDrawable().apply {
-        setColor(Color.parseColor(if (active) "#38BDF8" else "#191C21"))
+        setColor(if (active) ObsidianTokens.PRIMARY else ObsidianTokens.SURFACE_LOW)
         cornerRadius = 999f
-        if (!active) setStroke(1, Color.parseColor("#2E3A4F"))
+        if (!active) setStroke(1, ObsidianTokens.OUTLINE_VARIANT)
     }
 
     private fun formatDelta(delta: Int?, unit: String): String {
@@ -130,19 +129,14 @@ object TripDialogs {
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(36, 18, 36, 12)
+            setPadding(0, 0, 0, 4)
         }
 
         // Subtitle metadata row
         val modeBadge = listOfNotNull(record.driveMode, record.evHevMode).joinToString(" · ")
         val originLabel = if (record.isAutoGear) "AUTO D → P" else "MANUAL"
         val metaLine = "${dtFmt.format(Date(record.startedAtMs))} → ${timeFmt.format(Date(record.endedAtMs))} · ${record.formattedDuration()}"
-        root.addView(TextView(activity).apply {
-            text = if (modeBadge.isNotBlank()) "$metaLine  |  $modeBadge  |  $originLabel" else "$metaLine  |  $originLabel"
-            textSize = 12f
-            setTextColor(Color.parseColor("#A9ABB2"))
-            setPadding(0, 0, 0, 16)
-        })
+        val subtitleLine = if (modeBadge.isNotBlank()) "$metaLine  |  $modeBadge  |  $originLabel" else "$metaLine  |  $originLabel"
 
         // Primary 3 KPI Cards
         val kpiRow = LinearLayout(activity).apply {
@@ -163,6 +157,7 @@ object TripDialogs {
                 addView(TextView(activity).apply {
                     text = value
                     textSize = 19f
+                    fontFeatureSettings = "tnum"
                     setTypeface(typeface, Typeface.BOLD)
                     setTextColor(Color.parseColor(accentHex))
                     setPadding(0, 4, 0, 2)
@@ -296,44 +291,55 @@ object TripDialogs {
         )
         root.addView(detailCard)
 
-        val builder = AlertDialog.Builder(activity)
-            .setTitle(titleOverride ?: if (record.isAutoGear) "Viagem encerrada · Modo P" else "Resumo da viagem")
-            .setView(ScrollView(activity).apply { addView(root) })
-            .setPositiveButton("Fechar", null)
-
-        builder.setNeutralButton("Exportar") { _, _ ->
-            showExportChoiceDialog(activity, tripRepo, prefs)
-        }
-        builder.setNegativeButton(if (onOpenHistory != null) "Histórico" else "Excluir") { _, _ ->
-            if (onOpenHistory != null) {
-                onOpenHistory()
-            } else {
-                tripRepo.deleteTrip(record.id)
-                onDataChanged?.invoke()
-                AppToast.show(activity, "Registro removido do histórico.")
-            }
-        }
-
-        val dialog = builder.create()
-        dialog.show()
+        var dialogRef: Dialog? = null
 
         // Add compact "Descartar" action right inside card bottom when opened from auto-park
         if (onOpenHistory != null) {
+            val density = activity.resources.displayMetrics.density
             val discardLink = TextView(activity).apply {
                 text = "Descartar esta viagem do histórico"
-                textSize = 11.5f
-                setTextColor(Color.parseColor("#FFB4AB"))
+                textSize = 12f
+                setTextColor(ObsidianTokens.ERROR)
                 gravity = Gravity.CENTER
-                setPadding(0, 16, 0, 4)
+                minimumHeight = (48 * density).toInt()
+                isClickable = true
+                isFocusable = true
+                setPadding(0, 12, 0, 4)
                 setOnClickListener {
                     tripRepo.deleteTrip(record.id)
                     onDataChanged?.invoke()
-                    dialog.dismiss()
+                    dialogRef?.dismiss()
                     AppToast.show(activity, "Viagem descartada do histórico.")
                 }
             }
             root.addView(discardLink)
         }
+
+        dialogRef = ObsidianDialogs.showCustom(
+            context = activity,
+            title = titleOverride ?: if (record.isAutoGear) "Viagem encerrada · Modo P" else "Resumo da viagem",
+            subtitle = subtitleLine,
+            content = root,
+            neutralText = "Exportar",
+            onNeutral = {
+                showExportChoiceDialog(activity, tripRepo, prefs)
+            },
+            negativeText = if (onOpenHistory != null) "Histórico" else "Fechar",
+            onNegative = if (onOpenHistory != null) {
+                { onOpenHistory() }
+            } else null,
+            positiveText = if (onOpenHistory != null) "Fechar" else "Excluir",
+            destructivePositive = onOpenHistory == null,
+            onPositive = if (onOpenHistory == null) {
+                {
+                    tripRepo.deleteTrip(record.id)
+                    onDataChanged?.invoke()
+                    AppToast.show(activity, "Registro removido do histórico.")
+                }
+            } else null,
+            widthFraction = 0.68f,
+            maxWidthDp = 760
+        )
     }
 
     /**
@@ -352,7 +358,7 @@ object TripDialogs {
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(30, 14, 30, 10)
+            setPadding(0, 0, 0, 4)
         }
 
         val summaryBox = LinearLayout(activity).apply {
@@ -402,14 +408,7 @@ object TripDialogs {
         val listContainer = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
         }
-        val scroll = ScrollView(activity).apply {
-            addView(listContainer)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                380
-            )
-        }
-        root.addView(scroll)
+        root.addView(listContainer)
 
         fun render() {
             val totals = tripRepo.getTotals()
@@ -549,16 +548,19 @@ object TripDialogs {
                         setPadding(0, 4, 0, 0)
                     })
                     rowCard.setOnLongClickListener {
-                        AlertDialog.Builder(activity)
-                            .setTitle("Excluir recarga?")
-                            .setMessage("Remover recarga ${item.type} (+${"%.1f".format(PT_BR, item.kwhAdded)} kWh)?")
-                            .setPositiveButton("Excluir") { _, _ ->
+                        ObsidianDialogs.showConfirm(
+                            context = activity,
+                            title = "Excluir recarga?",
+                            message = "Remover recarga ${item.type} (+${"%.1f".format(PT_BR, item.kwhAdded)} kWh)?",
+                            positiveText = "Excluir",
+                            negativeText = "Cancelar",
+                            destructive = true,
+                            onPositive = {
                                 tripRepo.deleteCharge(item.id)
                                 onDataChanged?.invoke()
                                 render()
                             }
-                            .setNegativeButton("Cancelar", null)
-                            .show()
+                        )
                         true
                     }
                 }
@@ -597,11 +599,16 @@ object TripDialogs {
 
         render()
 
-        AlertDialog.Builder(activity)
-            .setTitle("Histórico de Consumo · Song Plus DM-i")
-            .setView(root)
-            .setPositiveButton("Fechar", null)
-            .show()
+        ObsidianDialogs.showCustom(
+            context = activity,
+            title = "Histórico de Consumo",
+            subtitle = "Song Plus DM-i · viagens gravadas e recargas",
+            content = root,
+            negativeText = null,
+            positiveText = "Fechar",
+            widthFraction = 0.72f,
+            maxWidthDp = 820
+        )
     }
 
     fun showExportChoiceDialog(
@@ -610,36 +617,63 @@ object TripDialogs {
         prefs: AppPrefs,
         shareImmediately: Boolean = false
     ) {
-        val options = arrayOf(
-            "Exportar CSV (Excel / Google Sheets)",
-            "Exportar JSON completo (Backup / Análise)",
-            "Compartilhar CSV",
-            "Compartilhar JSON",
-            "Copiar CSV"
+        val options = listOf(
+            ObsidianDialogs.Option(
+                title = "Exportar CSV",
+                subtitle = "Compatível com Excel e Google Sheets",
+                badge = "CSV",
+                badgeColor = ObsidianTokens.PRIMARY
+            ),
+            ObsidianDialogs.Option(
+                title = "Exportar JSON completo",
+                subtitle = "Backup completo para análise técnica",
+                badge = "JSON",
+                badgeColor = ObsidianTokens.EV_CYAN
+            ),
+            ObsidianDialogs.Option(
+                title = "Compartilhar CSV",
+                subtitle = "Enviar arquivo CSV via Android Share",
+                badge = "SHARE",
+                badgeColor = ObsidianTokens.PRIMARY
+            ),
+            ObsidianDialogs.Option(
+                title = "Compartilhar JSON",
+                subtitle = "Enviar arquivo JSON completo",
+                badge = "SHARE",
+                badgeColor = ObsidianTokens.EV_CYAN
+            ),
+            ObsidianDialogs.Option(
+                title = "Copiar CSV",
+                subtitle = "Copia o conteúdo CSV para a área de transferência",
+                badge = "CLIP",
+                badgeColor = ObsidianTokens.SECONDARY
+            )
         )
-        AlertDialog.Builder(activity)
-            .setTitle(if (shareImmediately) "Compartilhar Histórico" else "Exportar Histórico de Consumo")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> exportConsumptionFile(activity, tripRepo, ConsumptionExportFormat.CSV).fold(
-                        onSuccess = { AppToast.show(activity, "Salvo em: ${it.displayLocation}") },
-                        onFailure = { AppToast.show(activity, "Erro: ${it.message}") }
-                    )
-                    1 -> exportConsumptionFile(activity, tripRepo, ConsumptionExportFormat.JSON).fold(
-                        onSuccess = { AppToast.show(activity, "Salvo em: ${it.displayLocation}") },
-                        onFailure = { AppToast.show(activity, "Erro: ${it.message}") }
-                    )
-                    2 -> shareExport(activity, tripRepo, ConsumptionExportFormat.CSV)
-                    3 -> shareExport(activity, tripRepo, ConsumptionExportFormat.JSON)
-                    4 -> {
-                        val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("Histórico de Consumo BYD", tripRepo.exportHistoryCsv()))
-                        AppToast.show(activity, "CSV copiado!")
-                    }
+        ObsidianDialogs.showOptionList(
+            context = activity,
+            title = if (shareImmediately) "Compartilhar Histórico" else "Exportar Histórico de Consumo",
+            subtitle = "Escolha o formato de exportação ou compartilhamento",
+            options = options,
+            cancelText = "Cancelar"
+        ) { which ->
+            when (which) {
+                0 -> exportConsumptionFile(activity, tripRepo, ConsumptionExportFormat.CSV).fold(
+                    onSuccess = { AppToast.show(activity, "Salvo em: ${it.displayLocation}") },
+                    onFailure = { AppToast.show(activity, "Erro: ${it.message}") }
+                )
+                1 -> exportConsumptionFile(activity, tripRepo, ConsumptionExportFormat.JSON).fold(
+                    onSuccess = { AppToast.show(activity, "Salvo em: ${it.displayLocation}") },
+                    onFailure = { AppToast.show(activity, "Erro: ${it.message}") }
+                )
+                2 -> shareExport(activity, tripRepo, ConsumptionExportFormat.CSV)
+                3 -> shareExport(activity, tripRepo, ConsumptionExportFormat.JSON)
+                4 -> {
+                    val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Histórico de Consumo BYD", tripRepo.exportHistoryCsv()))
+                    AppToast.show(activity, "CSV copiado!")
                 }
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        }
     }
 
     private fun shareExport(
@@ -782,6 +816,7 @@ object TripDialogs {
         addView(TextView(context).apply {
             text = value
             textSize = 12.5f
+            fontFeatureSettings = "tnum"
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.parseColor(valueColor))
         })

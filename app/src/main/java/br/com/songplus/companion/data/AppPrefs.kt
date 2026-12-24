@@ -677,6 +677,15 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("mcp_require_confirmation", true)
         set(value) = prefs.edit().putBoolean("mcp_require_confirmation", value).apply()
 
+    // --- UI Theme ---
+    /** "OCEAN_SPATIAL" (padrão) ou "OBSIDIAN_DETAILED" (detalhado/secundário) */
+    var cockpitTheme: String
+        get() = CockpitTheme.fromKey(prefs.getString("cockpit_theme", CockpitTheme.OCEAN_SPATIAL.key)).key
+        set(value) = prefs.edit().putString("cockpit_theme", CockpitTheme.fromKey(value).key).apply()
+
+    val activeCockpitTheme: CockpitTheme
+        get() = CockpitTheme.fromKey(cockpitTheme)
+
     // --- Backup helpers ---
     fun exportRawMap(): JSONObject {
         val obj = JSONObject()

@@ -74,6 +74,7 @@ class CompanionService : Service() {
         const val ACTION_BOOT_AUTOMATION = "br.com.songplus.companion.action.BOOT_AUTOMATION"
         const val EXTRA_OPEN_TRIP_SUMMARY = "extra_open_trip_summary"
         const val EXTRA_OPEN_CLIMATE = "extra_open_climate"
+        const val EXTRA_OPEN_WIDGETS = "extra_open_widgets"
         private const val CHANNEL_ID = "song_plus_companion_channel"
         private const val TRIP_CHANNEL_ID = "song_plus_trip_summary_channel"
         private const val NOTIFICATION_ID = 1001

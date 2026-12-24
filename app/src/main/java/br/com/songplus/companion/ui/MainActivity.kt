@@ -8,20 +8,20 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.os.IBinder
 import android.provider.Settings
-import android.widget.EditText
+import android.text.InputType
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.widget.TextViewCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -29,6 +29,7 @@ import br.com.songplus.companion.BuildConfig
 import br.com.songplus.companion.adb.AdbConnectionState
 import br.com.songplus.companion.automation.VehicleAction
 import br.com.songplus.companion.data.AppPrefs
+import br.com.songplus.companion.data.CockpitTheme
 import br.com.songplus.companion.data.DriverProfileRepository
 import br.com.songplus.companion.data.TripAndBatteryRepository
 import br.com.songplus.companion.databinding.ActivityMainBinding
@@ -60,6 +61,7 @@ class MainActivity : AppCompatActivity() {
     private var cloudSyncStatusJob: Job? = null
     private var ttsStatusJob: Job? = null
     private var mcpAuditJob: Job? = null
+    private var vehicleStateJob: Job? = null
 
     private val cameraPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -93,6 +95,7 @@ class MainActivity : AppCompatActivity() {
             observeCloudSyncStatus()
             observeTtsStatus()
             observeMcpAuditLog()
+            observeVehicleState()
             svc.requestAdbCheck()
             binding.tvAudioStatus.text = svc.audioManager.lastStatusMessage
             refreshTtsStatusLine()
@@ -108,6 +111,8 @@ class MainActivity : AppCompatActivity() {
             cloudSyncStatusJob?.cancel()
             ttsStatusJob?.cancel()
             mcpAuditJob?.cancel()
+            vehicleStateJob?.cancel()
+            vehicleStateJob = null
             adbStateJob = null
             tripSummaryJob?.cancel()
             tripSummaryJob = null
@@ -126,10 +131,12 @@ class MainActivity : AppCompatActivity() {
         profileRepo = DriverProfileRepository(this)
         tripRepo = TripAndBatteryRepository(this, prefs)
 
-        binding.tvHeaderTitle.text = "Configurações · v${BuildConfig.VERSION_NAME}"
+        binding.tvHeaderTitle.text = "Configurações & Sistema"
+        binding.tvHeaderSubtitle.text = "DILINK 3.0 · v${BuildConfig.VERSION_NAME} · PERFIS & DIAGNÓSTICO"
         binding.tvExtrasLog.text = "Versão atual: ${BuildConfig.VERSION_NAME} · Song Plus DM-i DiLink 3.0"
 
         setupConfigTabs()
+        setupShellNavigationAndFooter()
 
         val svcIntent = Intent(this, CompanionService::class.java).apply {
             action = CompanionService.ACTION_START
@@ -137,12 +144,8 @@ class MainActivity : AppCompatActivity() {
         ContextCompat.startForegroundService(this, svcIntent)
         bindService(svcIntent, connection, Context.BIND_AUTO_CREATE)
 
-        binding.btnOpenLauncher.setOnClickListener {
-            persistTextFields()
-            startActivity(Intent(this, LauncherActivity::class.java))
-        }
-
         setupAdbAndHomeControls()
+        setupThemeControls()
         setupProfileAndOverlayControls()
         setupAutomationControls()
         setupSplitControls()
@@ -196,6 +199,7 @@ class MainActivity : AppCompatActivity() {
         cloudSyncStatusJob?.cancel()
         ttsStatusJob?.cancel()
         mcpAuditJob?.cancel()
+        vehicleStateJob?.cancel()
         if (serviceForegroundNotified) {
             companionService?.onActivityBackground()
             serviceForegroundNotified = false
@@ -254,23 +258,96 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun observeVehicleState() {
+        val svc = companionService ?: return
+        vehicleStateJob?.cancel()
+        binding.tvTopTemp.text = "${svc.stateStore.current.outsideTempC}°C"
+        vehicleStateJob = lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                svc.stateStore.state.collectLatest { snapshot ->
+                    binding.tvTopTemp.text = "${snapshot.outsideTempC}°C"
+                }
+            }
+        }
+    }
+
+    private fun setupShellNavigationAndFooter() {
+        fun openLauncher(extraKey: String? = null) {
+            persistTextFields()
+            val intent = Intent(this, LauncherActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                if (extraKey != null) {
+                    putExtra(extraKey, true)
+                }
+            }
+            startActivity(intent)
+        }
+
+        binding.btnOpenLauncher.setOnClickListener { openLauncher() }
+        binding.btnNavWidgets.setOnClickListener { openLauncher(CompanionService.EXTRA_OPEN_WIDGETS) }
+        binding.btnNavClimate.setOnClickListener { openLauncher(CompanionService.EXTRA_OPEN_CLIMATE) }
+        binding.btnNavMap.setOnClickListener {
+            persistTextFields()
+            val intent = Intent(this, RouteMapActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            startActivity(intent)
+        }
+        binding.btnHeaderProfile.setOnClickListener { showProfilePickerDialog() }
+
+        binding.btnCfgQuickWaze.setOnClickListener {
+            val launch = packageManager.getLaunchIntentForPackage("com.waze")
+            if (launch != null) {
+                runCatching {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(launch)
+                }.onFailure {
+                    toast("Não foi possível abrir o Waze.")
+                }
+            } else {
+                toast("Waze não está instalado nesta central.")
+            }
+        }
+
+        binding.btnCfgQuickSplit.setOnClickListener {
+            val svc = companionService
+            if (svc == null) {
+                toast("Serviço ainda inicializando...")
+                return@setOnClickListener
+            }
+            val modeLabel = br.com.songplus.companion.split.FreeformSplitManager.splitModeShortLabel(prefs.splitMode)
+            toast("Abrindo $modeLabel...")
+            lifecycleScope.launch {
+                val res = svc.splitManager.launchCustomSplit()
+                binding.tvSplitLog.text = res.message
+                toast(res.message.lines().firstOrNull().orEmpty().ifBlank { "Split concluído." })
+            }
+        }
+    }
+
     private fun renderAdbState(state: AdbConnectionState) {
         when (state) {
             is AdbConnectionState.Connected -> {
                 binding.tvAdbStatus.text = "● Conectado (${state.host}:${state.port})"
                 binding.tvAdbStatus.setTextColor(ObsidianTokens.PRIMARY)
+                binding.tvRailStatus.text = "ADB: OK (${state.host})\nFW: 13.1.32.2608"
+                binding.tvRailStatus.setTextColor(ObsidianTokens.PRIMARY)
                 binding.btnConnectAdb.isEnabled = true
                 binding.btnConnectAdb.text = "Reconectar"
             }
             is AdbConnectionState.Connecting -> {
                 binding.tvAdbStatus.text = "◌ Conectando (${state.host}:${state.port})..."
                 binding.tvAdbStatus.setTextColor(ObsidianTokens.EV_CYAN)
+                binding.tvRailStatus.text = "ADB: conectando...\nFW: 13.1.32.2608"
+                binding.tvRailStatus.setTextColor(ObsidianTokens.EV_CYAN)
                 binding.btnConnectAdb.isEnabled = false
                 binding.btnConnectAdb.text = "Conectando..."
             }
             is AdbConnectionState.Error -> {
                 binding.tvAdbStatus.text = "● Erro (${state.host}:${state.port}): ${state.message}"
                 binding.tvAdbStatus.setTextColor(ObsidianTokens.WARNING)
+                binding.tvRailStatus.text = "ADB: erro\nFW: 13.1.32.2608"
+                binding.tvRailStatus.setTextColor(ObsidianTokens.WARNING)
                 binding.btnConnectAdb.isEnabled = true
                 binding.btnConnectAdb.text = "Conectar agora"
             }
@@ -278,6 +355,8 @@ class MainActivity : AppCompatActivity() {
                 val suffix = state.reason?.let { " · $it" }.orEmpty()
                 binding.tvAdbStatus.text = "○ Desconectado (${state.host}:${state.port})$suffix"
                 binding.tvAdbStatus.setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
+                binding.tvRailStatus.text = "ADB: desconectado\nFW: 13.1.32.2608"
+                binding.tvRailStatus.setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
                 binding.btnConnectAdb.isEnabled = true
                 binding.btnConnectAdb.text = "Conectar agora"
             }
@@ -298,11 +377,12 @@ class MainActivity : AppCompatActivity() {
         try {
             binding.switchHomeInterceptor.isChecked = prefs.homeButtonInterceptEnabled
             val a11yActive = SongPlusAccessibilityService.isEnabledInSettings(this)
-            binding.btnEnableHomeAdb.text = if (a11yActive) "Casa Ativa ✓" else "Ativar Casa (1 toque)"
+            binding.btnEnableHomeAdb.text = if (a11yActive) "Casa Ativa ✓" else "Ativar Casa"
 
             binding.switchCustomNavBar.isChecked = prefs.customNavBarEnabled
             binding.switchHideSystemNavBar.isChecked = prefs.hideSystemNavBarViaAdb
             refreshHomeAndNavStatus()
+            refreshThemeSelectionUi()
 
             binding.switchAutoContext.isChecked = prefs.autoSwitchContext
             binding.switchEco.isChecked = prefs.ecoModeEnabled
@@ -357,6 +437,7 @@ class MainActivity : AppCompatActivity() {
             refreshTripsSummary()
             refreshSplitModeStatus()
             refreshPresetPillHighlights()
+            binding.btnCfgQuickSplit.text = "Split ${prefs.splitRatioPercent}/${100 - prefs.splitRatioPercent}"
         } finally {
             isSyncingUi = false
         }
@@ -531,31 +612,110 @@ class MainActivity : AppCompatActivity() {
     private fun showEditCommandsDialog() {
         val actions = listOf("PARK_CHECK" to "Verificar marcha P (Park)") +
             VehicleAction.entries.map { it.key to it.label }
-        val labels = actions.map { (k, label) ->
-            val saved = if (prefs.getCommand(k).isNotBlank()) " ✓" else ""
-            "$label ($k)$saved"
-        }.toTypedArray()
+        val options = actions.map { (key, label) ->
+            val hasCmd = prefs.getCommand(key).isNotBlank()
+            ObsidianDialogs.Option(
+                title = label,
+                subtitle = key,
+                badge = if (hasCmd) "CALIBRADO" else null,
+                badgeColor = ObsidianTokens.PRIMARY,
+                selected = hasCmd
+            )
+        }
 
-        AlertDialog.Builder(this)
-            .setTitle("Calibrar Comandos (13.1.32.2608)")
-            .setItems(labels) { _, which ->
-                val (key, label) = actions[which]
-                val input = EditText(this).apply {
-                    hint = "Ex: settings put system ... ou service call ..."
-                    setText(prefs.getCommand(key))
-                }
-                AlertDialog.Builder(this)
-                    .setTitle(label)
-                    .setView(input)
-                    .setPositiveButton("Salvar") { _, _ ->
-                        prefs.setCommand(key, input.text.toString())
-                        toast("Comando '$key' salvo!")
-                    }
-                    .setNegativeButton("Cancelar", null)
-                    .show()
+        ObsidianDialogs.showOptionList(
+            context = this,
+            title = "Calibrar Comandos",
+            subtitle = "Firmware DiLink 3.0 · 13.1.32.2608",
+            options = options,
+            cancelText = "Fechar"
+        ) { which ->
+            val (key, label) = actions[which]
+            val container = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
             }
-            .setNegativeButton("Fechar", null)
-            .show()
+            val input = ObsidianDialogs.styledInput(
+                context = this,
+                hint = "Ex: settings put system ... ou service call ...",
+                initialText = prefs.getCommand(key)
+            )
+            container.addView(ObsidianDialogs.styledLabel(this, "COMANDO SHELL / SERVICE ($key)"))
+            container.addView(input)
+            ObsidianDialogs.showCustom(
+                context = this,
+                title = label,
+                subtitle = "Chave: $key",
+                content = container,
+                positiveText = "Salvar",
+                negativeText = "Cancelar",
+                widthFraction = 0.56f,
+                maxWidthDp = 620
+            ) {
+                prefs.setCommand(key, input.text.toString())
+                toast("Comando '$key' salvo!")
+            }
+        }
+    }
+
+    private fun showProfilePickerDialog() {
+        val profiles = profileRepo.loadAll()
+        val activeId = profileRepo.getActive(prefs).id
+        val options = profiles.mapIndexed { idx, p ->
+            ObsidianDialogs.Option(
+                title = p.name,
+                subtitle = "${p.driveMode} · ${if (p.highRegen) "Regen Alto" else "Regen Padrão"} · Faixa: ${p.laneAssistMode}",
+                badge = "P${idx + 1}",
+                badgeColor = ObsidianTokens.PRIMARY,
+                selected = p.id == activeId
+            )
+        }
+        ObsidianDialogs.showOptionList(
+            context = this,
+            title = "Trocar Perfil de Motorista",
+            subtitle = "Preferências de condução, regen e assistentes",
+            options = options,
+            cancelText = "Cancelar"
+        ) { which ->
+            profileRepo.setActive(profiles[which].id, prefs)
+            syncUiFromPrefs()
+            toast("Perfil ativo: ${profiles[which].name}")
+        }
+    }
+
+    private fun setupThemeControls() {
+        binding.cardThemeOcean.setOnClickListener {
+            prefs.cockpitTheme = CockpitTheme.OCEAN_SPATIAL.key
+            refreshThemeSelectionUi()
+            toast("Tema ativado: ${CockpitTheme.OCEAN_SPATIAL.titlePt} (padrão)")
+        }
+        binding.cardThemeObsidian.setOnClickListener {
+            prefs.cockpitTheme = CockpitTheme.OBSIDIAN_DETAILED.key
+            refreshThemeSelectionUi()
+            toast("Tema ativado: ${CockpitTheme.OBSIDIAN_DETAILED.titlePt} (secundário)")
+        }
+        refreshThemeSelectionUi()
+    }
+
+    private fun refreshThemeSelectionUi() {
+        val active = prefs.activeCockpitTheme
+        val isOcean = active == CockpitTheme.OCEAN_SPATIAL
+
+        binding.cardThemeOcean.setBackgroundResource(
+            if (isOcean) br.com.songplus.companion.R.drawable.bg_ocean_card_selected
+            else br.com.songplus.companion.R.drawable.bg_seg_container
+        )
+        binding.cardThemeObsidian.setBackgroundResource(
+            if (!isOcean) br.com.songplus.companion.R.drawable.bg_obsidian_card_selected
+            else br.com.songplus.companion.R.drawable.bg_seg_container
+        )
+
+        binding.tvThemeOceanBadge.text = if (isOcean) "PADRÃO · ATIVO" else "PADRÃO"
+        binding.tvThemeObsidianBadge.text = if (!isOcean) "SECUNDÁRIO · ATIVO" else "SECUNDÁRIO"
+
+        binding.tvActiveThemeBadge.text = "ATIVO: ${active.titlePt.uppercase(java.util.Locale("pt", "BR"))}"
+        binding.tvActiveThemeBadge.setTextColor(
+            if (isOcean) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.PRIMARY
+        )
     }
 
     private fun setupProfileAndOverlayControls() {
@@ -564,44 +724,57 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnSwitchProfile.setOnClickListener {
-            val profiles = profileRepo.loadAll()
-            val labels = profiles.map { "${it.name} (${it.driveMode})" }.toTypedArray()
-            AlertDialog.Builder(this)
-                .setTitle("Trocar Perfil de Motorista")
-                .setItems(labels) { _, which ->
-                    profileRepo.setActive(profiles[which].id, prefs)
-                    syncUiFromPrefs()
-                    toast("Perfil ativo: ${profiles[which].name}")
-                }
-                .setNegativeButton("Cancelar", null)
-                .show()
+            showProfilePickerDialog()
         }
 
         binding.btnManageOverlays.setOnClickListener {
-            val labels = arrayOf(
-                "Quick Button Flutuante: ${if (prefs.floatingQuickButtonEnabled) "ON" else "OFF"}",
-                "Mini-Janela de Telemetria: ${if (prefs.floatingTelemetryEnabled) "ON" else "OFF"}",
-                "Alça de Redimensionamento do Split: ${if (prefs.splitResizeHandleEnabled) "ON" else "OFF"}"
+            val options = listOf(
+                ObsidianDialogs.Option(
+                    title = "Quick Button Flutuante",
+                    subtitle = "Botão rápido sobreposto a outros apps",
+                    badge = if (prefs.floatingQuickButtonEnabled) "ON" else "OFF",
+                    badgeColor = if (prefs.floatingQuickButtonEnabled) ObsidianTokens.PRIMARY else ObsidianTokens.OUTLINE,
+                    selected = prefs.floatingQuickButtonEnabled
+                ),
+                ObsidianDialogs.Option(
+                    title = "Mini-Janela de Telemetria",
+                    subtitle = "Exibe consumo, SoC e marcha em janela compacta",
+                    badge = if (prefs.floatingTelemetryEnabled) "ON" else "OFF",
+                    badgeColor = if (prefs.floatingTelemetryEnabled) ObsidianTokens.PRIMARY else ObsidianTokens.OUTLINE,
+                    selected = prefs.floatingTelemetryEnabled
+                ),
+                ObsidianDialogs.Option(
+                    title = "Alça de Redimensionamento do Split",
+                    subtitle = "Arraste ao vivo a proporção entre os apps",
+                    badge = if (prefs.splitResizeHandleEnabled) "ON" else "OFF",
+                    badgeColor = if (prefs.splitResizeHandleEnabled) ObsidianTokens.PRIMARY else ObsidianTokens.OUTLINE,
+                    selected = prefs.splitResizeHandleEnabled
+                )
             )
-            AlertDialog.Builder(this)
-                .setTitle("Overlays Flutuantes")
-                .setItems(labels) { _, which ->
-                    when (which) {
-                        0 -> prefs.floatingQuickButtonEnabled = !prefs.floatingQuickButtonEnabled
-                        1 -> prefs.floatingTelemetryEnabled = !prefs.floatingTelemetryEnabled
-                        2 -> prefs.splitResizeHandleEnabled = !prefs.splitResizeHandleEnabled
-                    }
-                    companionService?.syncOverlays()
-                    syncUiFromPrefs()
-                    toast("Overlays atualizados.")
+            ObsidianDialogs.showOptionList(
+                context = this,
+                title = "Overlays Flutuantes",
+                subtitle = "Toque em um item para alternar ON / OFF",
+                options = options,
+                cancelText = "Fechar"
+            ) { which ->
+                when (which) {
+                    0 -> prefs.floatingQuickButtonEnabled = !prefs.floatingQuickButtonEnabled
+                    1 -> prefs.floatingTelemetryEnabled = !prefs.floatingTelemetryEnabled
+                    2 -> prefs.splitResizeHandleEnabled = !prefs.splitResizeHandleEnabled
                 }
-                .setNegativeButton("Fechar", null)
-                .show()
+                companionService?.syncOverlays()
+                syncUiFromPrefs()
+                toast("Overlays atualizados.")
+            }
         }
     }
 
     private fun refreshProfileInfo() {
+        val profiles = profileRepo.loadAll()
         val active = profileRepo.getActive(prefs)
+        val activeIdx = profiles.indexOfFirst { it.id == active.id }.coerceAtLeast(0)
+        binding.btnHeaderProfile.text = "P${activeIdx + 1} ▾"
         binding.tvActiveProfileInfo.text =
             "Ativo: ${active.name} (${active.driveMode} · ${if (active.highRegen) "Regen Alto" else "Regen Padrão"})"
     }
@@ -942,20 +1115,42 @@ class MainActivity : AppCompatActivity() {
                     "Câmeras Camera2: nenhuma ID padrão exposta (verifique HAL BYD no Diagnóstico)."
                 return@setOnClickListener
             }
-            val labels = (listOf("Automático (Externa → Traseira → Frontal)") + descs.map { it.displayLabel() }).toTypedArray()
-            AlertDialog.Builder(this)
-                .setTitle("Selecionar Câmera (Dashcam/Sentinela)")
-                .setItems(labels) { _, which ->
-                    prefs.dashcamCameraId = if (which == 0) "" else descs[which - 1].id
-                    val chosen = svc.dashcamManager.resolvePreferredCamera(descs)
-                    binding.tvCameraStatus.text = chosen?.let { "Selecionada: ${it.displayLabel()}" } ?: "Auto"
-                    if (prefs.dashcamEnabled || prefs.sentryEnabled) {
-                        reconcileCameraEngine()
-                    }
-                    toast(if (which == 0) "Seleção automática de câmera ativada." else "Câmera ${descs[which - 1].id} selecionada.")
+            val currentCamId = prefs.dashcamCameraId
+            val options = buildList {
+                add(
+                    ObsidianDialogs.Option(
+                        title = "Automático",
+                        subtitle = "Prioriza Externa → Traseira → Frontal",
+                        badge = if (currentCamId.isBlank()) "ATIVA" else null,
+                        selected = currentCamId.isBlank()
+                    )
+                )
+                descs.forEach { cam ->
+                    add(
+                        ObsidianDialogs.Option(
+                            title = cam.displayLabel(),
+                            subtitle = "Camera2 ID: ${cam.id}",
+                            badge = if (currentCamId == cam.id) "ATIVA" else null,
+                            selected = currentCamId == cam.id
+                        )
+                    )
                 }
-                .setNegativeButton("Fechar", null)
-                .show()
+            }
+            ObsidianDialogs.showOptionList(
+                context = this,
+                title = "Selecionar Câmera",
+                subtitle = "Usada pela Dashcam e pelo Modo Sentinela",
+                options = options,
+                cancelText = "Fechar"
+            ) { which ->
+                prefs.dashcamCameraId = if (which == 0) "" else descs[which - 1].id
+                val chosen = svc.dashcamManager.resolvePreferredCamera(descs)
+                binding.tvCameraStatus.text = chosen?.let { "Selecionada: ${it.displayLabel()}" } ?: "Auto"
+                if (prefs.dashcamEnabled || prefs.sentryEnabled) {
+                    reconcileCameraEngine()
+                }
+                toast(if (which == 0) "Seleção automática de câmera ativada." else "Câmera ${descs[which - 1].id} selecionada.")
+            }
         }
 
         binding.btnSaveCameraEvent.setOnClickListener {
@@ -1006,63 +1201,87 @@ class MainActivity : AppCompatActivity() {
             toast("Nenhum clipe MP4 salvo ainda.")
             return
         }
-        val labels = clips.map { c ->
-            val tag = if (c.isSentry) "🔒 SENTINELA" else "LOOP"
-            val date = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale("pt", "BR"))
-                .format(java.util.Date(c.timestampMs))
-            "$tag · $date · ${c.formattedSize()}\n${c.name}"
-        }.toTypedArray()
+        val dateFmt = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale("pt", "BR"))
+        val options = clips.map { c ->
+            val date = dateFmt.format(java.util.Date(c.timestampMs))
+            ObsidianDialogs.Option(
+                title = c.name,
+                subtitle = "$date · ${c.formattedSize()}",
+                badge = if (c.isSentry) "SENTINELA" else "LOOP",
+                badgeColor = if (c.isSentry) ObsidianTokens.SECONDARY else ObsidianTokens.EV_CYAN
+            )
+        }
 
-        AlertDialog.Builder(this)
-            .setTitle("Clipes salvos (${clips.size})")
-            .setItems(labels) { _, which ->
-                val clip = clips[which]
-                val actions = if (clip.isSentry) {
-                    arrayOf("Reproduzir vídeo", "Compartilhar MP4", "Excluir clipe")
-                } else {
-                    arrayOf("Reproduzir vídeo", "Compartilhar MP4", "Proteger (Sentinela)", "Excluir clipe")
+        ObsidianDialogs.showOptionList(
+            context = this,
+            title = "Clipes salvos (${clips.size})",
+            subtitle = "Toque em um vídeo para reproduzir, compartilhar ou gerenciar",
+            options = options,
+            cancelText = "Fechar"
+        ) { which ->
+            val clip = clips[which]
+            val actionOptions = buildList {
+                add(ObsidianDialogs.Option(title = "Reproduzir vídeo", subtitle = "Abre no player MP4 da central"))
+                add(ObsidianDialogs.Option(title = "Compartilhar MP4", subtitle = "Enviar arquivo de vídeo"))
+                if (!clip.isSentry) {
+                    add(
+                        ObsidianDialogs.Option(
+                            title = "Proteger (Sentinela)",
+                            subtitle = "Evita sobrescrita no loop contínuo",
+                            badge = "PROTEGER",
+                            badgeColor = ObsidianTokens.SECONDARY
+                        )
+                    )
                 }
-                AlertDialog.Builder(this)
-                    .setTitle(clip.name)
-                    .setItems(actions) { _, act ->
-                        val file = java.io.File(clip.path)
-                        when {
-                            act == 0 -> {
-                                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-                                val view = Intent(Intent.ACTION_VIEW).apply {
-                                    setDataAndType(uri, "video/mp4")
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                runCatching { startActivity(view) }.onFailure {
-                                    toast("Nenhum player MP4 instalado na central.")
-                                }
-                            }
-                            act == 1 -> {
-                                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-                                val share = Intent(Intent.ACTION_SEND).apply {
-                                    type = "video/mp4"
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                runCatching { startActivity(Intent.createChooser(share, "Compartilhar clipe")) }.onFailure {
-                                    toast("Salvo em: ${file.absolutePath}")
-                                }
-                            }
-                            !clip.isSentry && act == 2 -> {
-                                val promoted = mgr.promoteClipToSentry(file, label = "protected")
-                                toast(if (promoted != null) "Protegido: ${promoted.name}" else "Erro ao proteger clipe.")
-                            }
-                            else -> {
-                                if (mgr.deleteClip(clip.path)) toast("Clipe excluído.")
-                                else toast("Erro ao excluir clipe.")
-                            }
+                add(
+                    ObsidianDialogs.Option(
+                        title = "Excluir clipe",
+                        subtitle = "Remove permanentemente do armazenamento local",
+                        destructive = true
+                    )
+                )
+            }
+            ObsidianDialogs.showOptionList(
+                context = this,
+                title = clip.name,
+                subtitle = clip.formattedSize(),
+                options = actionOptions,
+                cancelText = "Voltar"
+            ) { act ->
+                val file = java.io.File(clip.path)
+                when {
+                    act == 0 -> {
+                        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                        val view = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "video/mp4")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        runCatching { startActivity(view) }.onFailure {
+                            toast("Nenhum player MP4 instalado na central.")
                         }
                     }
-                    .setNegativeButton("Voltar", null)
-                    .show()
+                    act == 1 -> {
+                        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "video/mp4"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        runCatching { startActivity(Intent.createChooser(share, "Compartilhar clipe")) }.onFailure {
+                            toast("Salvo em: ${file.absolutePath}")
+                        }
+                    }
+                    !clip.isSentry && act == 2 -> {
+                        val promoted = mgr.promoteClipToSentry(file, label = "protected")
+                        toast(if (promoted != null) "Protegido: ${promoted.name}" else "Erro ao proteger clipe.")
+                    }
+                    else -> {
+                        if (mgr.deleteClip(clip.path)) toast("Clipe excluído.")
+                        else toast("Erro ao excluir clipe.")
+                    }
+                }
             }
-            .setNegativeButton("Fechar", null)
-            .show()
+        }
     }
 
     private fun refreshTripsSummary() {
@@ -1142,12 +1361,14 @@ class MainActivity : AppCompatActivity() {
             persistTextFields()
             val file = companionService?.backupManager?.saveBackupFile() ?: return@setOnClickListener
             binding.tvExtrasLog.text = "Backup salvo: ${file.absolutePath}"
+            binding.tvFooterStatus.text = "Backup JSON salvo: ${file.name}"
         }
         binding.btnBackupRestore.setOnClickListener {
             val svc = companionService ?: return@setOnClickListener
             val res = svc.backupManager.loadLatestBackupFile().flatMap { svc.backupManager.importAllJson(it) }
             if (res.isSuccess) syncUiFromPrefs()
             binding.tvExtrasLog.text = if (res.isSuccess) "Backup restaurado!" else "Erro: ${res.exceptionOrNull()?.message}"
+            binding.tvFooterStatus.text = if (res.isSuccess) "Backup JSON restaurado com sucesso" else "Falha ao restaurar backup"
         }
         binding.btnCheckOta.setOnClickListener {
             OtaUpdateDialog.checkAndShow(this, prefs) { status ->
@@ -1180,46 +1401,62 @@ class MainActivity : AppCompatActivity() {
     private fun showConnectedCredentialsDialog() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 20, 40, 12)
         }
-        val etCloudUrl = EditText(this).apply { hint = "URL Nuvem / Firebase RTDB (ex: https://...firebaseio.com/songplus)"; setText(prefs.cloudSyncUrl) }
-        val etApiToken = EditText(this).apply { hint = "Token de API / Secret (opcional, recomendado)"; setText(prefs.remoteApiToken) }
-        val etTunnelUrl = EditText(this).apply { hint = "URL Túnel/Cloudflare/Tailscale (ex: https://carro.trycloudflare.com)"; setText(prefs.webTunnelUrl) }
-        val etIntervalSec = EditText(this).apply {
-            hint = "Intervalo sync nuvem em seg (5-300)"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setText(prefs.cloudSyncIntervalSec.toString())
-        }
-        val etTgToken = EditText(this).apply { hint = "Telegram Bot Token"; setText(prefs.telegramBotToken) }
-        val etTgChat = EditText(this).apply { hint = "Telegram Chat ID"; setText(prefs.telegramChatId) }
-        val etMqttHost = EditText(this).apply { hint = "MQTT Broker Host"; setText(prefs.mqttHost) }
-        val etBtMac = EditText(this).apply { hint = "MACs BT confiáveis (vírgula)"; setText(prefs.proximityTrustedMacs) }
-        val etHomeSsid = EditText(this).apply { hint = "Wi-Fi de casa (backup LAN)"; setText(prefs.homeWifiSsid) }
-        val etLanUrl = EditText(this).apply { hint = "URL Backup NAS/LAN"; setText(prefs.lanBackupUrl) }
-        listOf(
-            etCloudUrl, etApiToken, etTunnelUrl, etIntervalSec,
-            etTgToken, etTgChat, etMqttHost, etBtMac, etHomeSsid, etLanUrl
-        ).forEach { layout.addView(it) }
+        val etCloudUrl = ObsidianDialogs.styledInput(this, "https://...firebaseio.com/songplus", prefs.cloudSyncUrl)
+        val etApiToken = ObsidianDialogs.styledInput(this, "Token de API / Secret (opcional, recomendado)", prefs.remoteApiToken)
+        val etTunnelUrl = ObsidianDialogs.styledInput(this, "https://carro.trycloudflare.com", prefs.webTunnelUrl)
+        val etIntervalSec = ObsidianDialogs.styledInput(
+            this,
+            "Intervalo em segundos (5-300)",
+            prefs.cloudSyncIntervalSec.toString(),
+            InputType.TYPE_CLASS_NUMBER
+        )
+        val etTgToken = ObsidianDialogs.styledInput(this, "Telegram Bot Token", prefs.telegramBotToken)
+        val etTgChat = ObsidianDialogs.styledInput(this, "Telegram Chat ID", prefs.telegramChatId)
+        val etMqttHost = ObsidianDialogs.styledInput(this, "MQTT Broker Host", prefs.mqttHost)
+        val etBtMac = ObsidianDialogs.styledInput(this, "MACs BT confiáveis (vírgula)", prefs.proximityTrustedMacs)
+        val etHomeSsid = ObsidianDialogs.styledInput(this, "Wi-Fi de casa (backup LAN)", prefs.homeWifiSsid)
+        val etLanUrl = ObsidianDialogs.styledInput(this, "URL Backup NAS/LAN", prefs.lanBackupUrl)
 
-        AlertDialog.Builder(this)
-            .setTitle("Credenciais, Nuvem & App Celular")
-            .setView(ScrollView(this).apply { addView(layout) })
-            .setPositiveButton("Salvar") { _, _ ->
-                prefs.cloudSyncUrl = etCloudUrl.text.toString()
-                prefs.remoteApiToken = etApiToken.text.toString()
-                prefs.webTunnelUrl = etTunnelUrl.text.toString()
-                etIntervalSec.text.toString().toIntOrNull()?.let { prefs.cloudSyncIntervalSec = it }
-                prefs.telegramBotToken = etTgToken.text.toString()
-                prefs.telegramChatId = etTgChat.text.toString()
-                prefs.mqttHost = etMqttHost.text.toString()
-                prefs.proximityTrustedMacs = etBtMac.text.toString()
-                prefs.homeWifiSsid = etHomeSsid.text.toString()
-                prefs.lanBackupUrl = etLanUrl.text.toString()
-                updateRemoteSyncStatusLabel()
-                toast("Configurações salvas!")
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        listOf(
+            "URL NUVEM / FIREBASE RTDB" to etCloudUrl,
+            "TOKEN DE API / SECRET" to etApiToken,
+            "URL TÚNEL / CLOUDFLARE / TAILSCALE" to etTunnelUrl,
+            "INTERVALO SYNC NUVEM (SEG)" to etIntervalSec,
+            "TELEGRAM BOT TOKEN" to etTgToken,
+            "TELEGRAM CHAT ID" to etTgChat,
+            "MQTT BROKER HOST" to etMqttHost,
+            "MACS BLUETOOTH CONFIÁVEIS" to etBtMac,
+            "WI-FI DE CASA (BACKUP LAN)" to etHomeSsid,
+            "URL BACKUP NAS / LAN" to etLanUrl
+        ).forEach { (label, input) ->
+            layout.addView(ObsidianDialogs.styledLabel(this, label))
+            layout.addView(input)
+        }
+
+        ObsidianDialogs.showCustom(
+            context = this,
+            title = "Credenciais, Nuvem & App Celular",
+            subtitle = "Configurações de sincronização remota, MQTT e Telegram",
+            content = layout,
+            positiveText = "Salvar",
+            negativeText = "Cancelar",
+            widthFraction = 0.62f,
+            maxWidthDp = 680
+        ) {
+            prefs.cloudSyncUrl = etCloudUrl.text.toString()
+            prefs.remoteApiToken = etApiToken.text.toString()
+            prefs.webTunnelUrl = etTunnelUrl.text.toString()
+            etIntervalSec.text.toString().toIntOrNull()?.let { prefs.cloudSyncIntervalSec = it }
+            prefs.telegramBotToken = etTgToken.text.toString()
+            prefs.telegramChatId = etTgChat.text.toString()
+            prefs.mqttHost = etMqttHost.text.toString()
+            prefs.proximityTrustedMacs = etBtMac.text.toString()
+            prefs.homeWifiSsid = etHomeSsid.text.toString()
+            prefs.lanBackupUrl = etLanUrl.text.toString()
+            updateRemoteSyncStatusLabel()
+            toast("Configurações salvas!")
+        }
     }
 
     private fun setupAudioControls() {
@@ -1337,48 +1574,87 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnTtsModel.setOnClickListener {
             val models = br.com.songplus.companion.tts.GeminiTtsClient.AVAILABLE_MODELS
-            val labels = (models.map { it.second } + "Outro modelo (digitar)...").toTypedArray()
-            AlertDialog.Builder(this)
-                .setTitle("Modelo Gemini TTS")
-                .setItems(labels) { _, which ->
-                    if (which < models.size) {
-                        prefs.geminiTtsModel = models[which].first
-                        binding.btnTtsModel.text = "Modelo: ${prefs.geminiTtsModel}"
-                        toast("Modelo selecionado: ${prefs.geminiTtsModel}")
-                    } else {
-                        val input = EditText(this).apply {
-                            setText(prefs.geminiTtsModel)
-                            hint = "ex.: gemini-3.8-flash-lite-tts"
+            val currentModel = prefs.geminiTtsModel
+            val options = buildList {
+                models.forEach { (id, label) ->
+                    add(
+                        ObsidianDialogs.Option(
+                            title = label,
+                            subtitle = id,
+                            badge = if (currentModel == id) "ATIVO" else null,
+                            selected = currentModel == id
+                        )
+                    )
+                }
+                add(
+                    ObsidianDialogs.Option(
+                        title = "Outro modelo (digitar)...",
+                        subtitle = "Informar ID customizado do Google AI Studio"
+                    )
+                )
+            }
+            ObsidianDialogs.showOptionList(
+                context = this,
+                title = "Modelo Gemini TTS",
+                subtitle = "Selecione o modelo de síntese de voz",
+                options = options,
+                cancelText = "Fechar"
+            ) { which ->
+                if (which < models.size) {
+                    prefs.geminiTtsModel = models[which].first
+                    binding.btnTtsModel.text = "Modelo: ${prefs.geminiTtsModel}"
+                    toast("Modelo selecionado: ${prefs.geminiTtsModel}")
+                } else {
+                    val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                    val input = ObsidianDialogs.styledInput(
+                        this,
+                        "ex.: gemini-3.8-flash-lite-tts",
+                        prefs.geminiTtsModel
+                    )
+                    container.addView(ObsidianDialogs.styledLabel(this, "ID DO MODELO GEMINI TTS"))
+                    container.addView(input)
+                    ObsidianDialogs.showCustom(
+                        context = this,
+                        title = "Informar ID do modelo Gemini TTS",
+                        subtitle = "Use o identificador exato da API Gemini",
+                        content = container,
+                        positiveText = "Salvar",
+                        negativeText = "Cancelar",
+                        widthFraction = 0.50f,
+                        maxWidthDp = 540
+                    ) {
+                        val chosen = input.text?.toString()?.trim().orEmpty()
+                        if (chosen.isNotEmpty()) {
+                            prefs.geminiTtsModel = chosen
+                            binding.btnTtsModel.text = "Modelo: ${prefs.geminiTtsModel}"
                         }
-                        AlertDialog.Builder(this)
-                            .setTitle("Informar ID do modelo Gemini TTS")
-                            .setView(input)
-                            .setPositiveButton("Salvar") { _, _ ->
-                                val chosen = input.text?.toString()?.trim().orEmpty()
-                                if (chosen.isNotEmpty()) {
-                                    prefs.geminiTtsModel = chosen
-                                    binding.btnTtsModel.text = "Modelo: ${prefs.geminiTtsModel}"
-                                }
-                            }
-                            .setNegativeButton("Cancelar", null)
-                            .show()
                     }
                 }
-                .setNegativeButton("Fechar", null)
-                .show()
+            }
         }
 
         binding.btnTtsVoice.setOnClickListener {
-            val voices = br.com.songplus.companion.tts.GeminiTtsClient.AVAILABLE_VOICES.toTypedArray()
-            AlertDialog.Builder(this)
-                .setTitle("Voz Gemini (pt-BR)")
-                .setItems(voices) { _, which ->
-                    prefs.geminiTtsVoice = voices[which]
-                    binding.btnTtsVoice.text = "Voz: ${prefs.geminiTtsVoice}"
-                    toast("Voz selecionada: ${prefs.geminiTtsVoice}")
-                }
-                .setNegativeButton("Fechar", null)
-                .show()
+            val voices = br.com.songplus.companion.tts.GeminiTtsClient.AVAILABLE_VOICES
+            val currentVoice = prefs.geminiTtsVoice
+            val options = voices.map { v ->
+                ObsidianDialogs.Option(
+                    title = v,
+                    subtitle = "Voz neural Gemini (pt-BR)",
+                    badge = if (currentVoice == v) "ATIVA" else null,
+                    selected = currentVoice == v
+                )
+            }
+            ObsidianDialogs.showOptionList(
+                context = this,
+                title = "Voz Gemini (pt-BR)",
+                subtitle = "Selecione a voz usada nas confirmações do carro",
+                options = options,
+                cancelText = "Fechar"
+            ) { which ->
+                prefs.geminiTtsVoice = voices[which]
+                binding.btnTtsVoice.text = "Voz: ${prefs.geminiTtsVoice}"
+                toast("Voz selecionada: ${prefs.geminiTtsVoice}")
+            }
         }
 
         binding.btnTtsTest.setOnClickListener {
@@ -1594,45 +1870,61 @@ class MainActivity : AppCompatActivity() {
     private fun showGeminiLiveConfigDialog() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 12)
         }
-        val etApiKey = EditText(this).apply {
-            hint = "Gemini API Key (compartilhada com TTS)"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setText(prefs.geminiApiKey)
-        }
-        val etModel = EditText(this).apply {
-            hint = "Modelo Live (ex: models/gemini-live-1)"
-            setText(prefs.geminiLiveModel)
-        }
-        val etVoice = EditText(this).apply {
-            hint = "Voz (ex: Aoede, Kore, Puck, Charon)"
-            setText(prefs.geminiLiveVoice)
-        }
-        val etTimeout = EditText(this).apply {
-            hint = "Timeout silêncio em seg (0 = nunca fechar)"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setText(prefs.geminiLiveIdleTimeoutSec.toString())
-        }
-        listOf(etApiKey, etModel, etVoice, etTimeout).forEach { layout.addView(it) }
+        val etApiKey = ObsidianDialogs.styledInput(
+            this,
+            "Gemini API Key (compartilhada com TTS)",
+            prefs.geminiApiKey,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        )
+        val etModel = ObsidianDialogs.styledInput(
+            this,
+            "models/gemini-live-1",
+            prefs.geminiLiveModel
+        )
+        val etVoice = ObsidianDialogs.styledInput(
+            this,
+            "Aoede, Kore, Puck, Charon",
+            prefs.geminiLiveVoice
+        )
+        val etTimeout = ObsidianDialogs.styledInput(
+            this,
+            "0 = nunca fechar",
+            prefs.geminiLiveIdleTimeoutSec.toString(),
+            InputType.TYPE_CLASS_NUMBER
+        )
 
-        AlertDialog.Builder(this)
-            .setTitle("Configurar Gemini Live")
-            .setView(ScrollView(this).apply { addView(layout) })
-            .setPositiveButton("Salvar") { _, _ ->
-                prefs.geminiApiKey = etApiKey.text.toString()
-                prefs.geminiLiveModel = etModel.text.toString()
-                prefs.geminiLiveVoice = etVoice.text.toString()
-                etTimeout.text.toString().toIntOrNull()?.let { prefs.geminiLiveIdleTimeoutSec = it }
-                if (binding.etGeminiApiKey.text?.toString() != prefs.geminiApiKey) {
-                    binding.etGeminiApiKey.setText(prefs.geminiApiKey)
-                }
-                refreshGeminiLiveMcpStatus()
-                refreshTtsStatusLine()
-                toast("Configurações Gemini Live salvas!")
+        listOf(
+            "GEMINI API KEY (COMPARTILHADA COM TTS)" to etApiKey,
+            "MODELO GEMINI LIVE" to etModel,
+            "VOZ" to etVoice,
+            "TIMEOUT DE SILÊNCIO (SEG · 0 = CONTÍNUO)" to etTimeout
+        ).forEach { (label, input) ->
+            layout.addView(ObsidianDialogs.styledLabel(this, label))
+            layout.addView(input)
+        }
+
+        ObsidianDialogs.showCustom(
+            context = this,
+            title = "Configurar Gemini Live",
+            subtitle = "Assistente de voz bidirecional em tempo real",
+            content = layout,
+            positiveText = "Salvar",
+            negativeText = "Cancelar",
+            widthFraction = 0.56f,
+            maxWidthDp = 620
+        ) {
+            prefs.geminiApiKey = etApiKey.text.toString()
+            prefs.geminiLiveModel = etModel.text.toString()
+            prefs.geminiLiveVoice = etVoice.text.toString()
+            etTimeout.text.toString().toIntOrNull()?.let { prefs.geminiLiveIdleTimeoutSec = it }
+            if (binding.etGeminiApiKey.text?.toString() != prefs.geminiApiKey) {
+                binding.etGeminiApiKey.setText(prefs.geminiApiKey)
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+            refreshGeminiLiveMcpStatus()
+            refreshTtsStatusLine()
+            toast("Configurações Gemini Live salvas!")
+        }
     }
 
     private fun setupDiagnosticsControls() {
@@ -1655,27 +1947,37 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupConfigTabs() {
+        val iconSizePx = (18 * resources.displayMetrics.density).toInt()
         val tabs = listOf(
-            binding.tabConfigGeneral to binding.tabPanelGeneral,
-            binding.tabConfigDriving to binding.tabPanelDriving,
-            binding.tabConfigAudio to binding.tabPanelAudio,
-            binding.tabConfigAdvanced to binding.tabPanelAdvanced
+            Triple(binding.tabConfigGeneral, binding.tabPanelGeneral, br.com.songplus.companion.R.drawable.ic_settings),
+            Triple(binding.tabConfigDriving, binding.tabPanelDriving, br.com.songplus.companion.R.drawable.ic_split),
+            Triple(binding.tabConfigAudio, binding.tabPanelAudio, br.com.songplus.companion.R.drawable.ic_equalizer),
+            Triple(binding.tabConfigAdvanced, binding.tabPanelAdvanced, br.com.songplus.companion.R.drawable.ic_cloud_sync)
         )
 
+        // Attach crisp 18dp compound start icons matching Obsidian Graphite HMI rail
+        tabs.forEach { (tab, _, iconRes) ->
+            val icon = ContextCompat.getDrawable(this, iconRes)?.mutate()
+            icon?.setBounds(0, 0, iconSizePx, iconSizePx)
+            tab.setCompoundDrawablesRelative(icon, null, null, null)
+        }
+
         fun selectTab(activeIndex: Int) {
-            tabs.forEachIndexed { idx, (tab, panel) ->
+            tabs.forEachIndexed { idx, (tab, panel, _) ->
                 val active = idx == activeIndex
+                val fgColor = if (active) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT
                 tab.setBackgroundResource(
                     if (active) br.com.songplus.companion.R.drawable.bg_seg_active
                     else br.com.songplus.companion.R.drawable.bg_seg_inactive
                 )
-                tab.setTextColor(if (active) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT)
+                tab.setTextColor(fgColor)
+                TextViewCompat.setCompoundDrawableTintList(tab, ColorStateList.valueOf(fgColor))
                 panel.visibility = if (active) android.view.View.VISIBLE else android.view.View.GONE
             }
             binding.configScrollView.post { binding.configScrollView.scrollTo(0, 0) }
         }
 
-        tabs.forEachIndexed { idx, (tab, _) ->
+        tabs.forEachIndexed { idx, (tab, _, _) ->
             tab.setOnClickListener { selectTab(idx) }
         }
         selectTab(0)
@@ -1688,6 +1990,14 @@ class MainActivity : AppCompatActivity() {
                 else br.com.songplus.companion.R.drawable.bg_btn_secondary_obsidian
             )
             btn.setTextColor(if (active) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE)
+        }
+
+        fun styleSegPill(btn: TextView, active: Boolean) {
+            btn.setBackgroundResource(
+                if (active) br.com.songplus.companion.R.drawable.bg_seg_active
+                else br.com.songplus.companion.R.drawable.bg_seg_inactive
+            )
+            btn.setTextColor(if (active) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT)
         }
 
         val laneMode = prefs.laneAssistMode
@@ -1711,18 +2021,19 @@ class MainActivity : AppCompatActivity() {
         stylePill(binding.btnCfgModeSport, driveMode.equals("Sport", ignoreCase = true))
 
         val splitMode = prefs.splitMode
-        stylePill(
+        styleSegPill(
             binding.btnCfgSplitNative,
             splitMode == br.com.songplus.companion.split.FreeformSplitManager.MODE_NATIVE
         )
-        stylePill(
+        styleSegPill(
             binding.btnCfgSplitOverlay,
             splitMode == br.com.songplus.companion.split.FreeformSplitManager.MODE_OVERLAY
         )
-        stylePill(
+        styleSegPill(
             binding.btnCfgSplitFreeform,
             splitMode == br.com.songplus.companion.split.FreeformSplitManager.MODE_FREEFORM
         )
+        binding.btnCfgQuickSplit.text = "Split ${prefs.splitRatioPercent}/${100 - prefs.splitRatioPercent}"
 
         val eqPreset = prefs.eqPreset
         listOf(

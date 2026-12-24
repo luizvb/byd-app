@@ -56,4 +56,16 @@
     <color name="text_primary">@color/obsidian_on_surface</color>
     <color name="text_secondary">@color/obsidian_on_surface_variant</color>
     <color name="text_muted">@color/obsidian_outline</color>
+
+    <!-- Ocean Translúcido theme palette (default Cockpit theme) -->
+    <color name="ocean_deep">#061325</color>
+    <color name="ocean_glass">#C70C1D36</color>
+    <color name="ocean_border">#3894D2FF</color>
+    <color name="ocean_cyan">#22D3EE</color>
+    <color name="ocean_mint">#34D399</color>
+    <color name="ocean_ink">#F0F9FF</color>
+    <color name="ocean_muted">#94A3B8</color>
+    <color name="ocean_surface_pill">#1AFFFFFF</color>
+    <color name="ocean_surface_track">#0DFFFFFF</color>
+    <color name="ocean_divider">#33FFFFFF</color>
 </resources>

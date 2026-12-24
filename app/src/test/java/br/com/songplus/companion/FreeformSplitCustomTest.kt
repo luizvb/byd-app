@@ -460,6 +460,74 @@ class FreeformSplitCustomTest {
     }
 
     @Test
+    fun nativeSplitMode_reportsHonestDiagnosticsWhenDiLinkKeepsBothFullscreen() = runTest {
+        registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
+        registerLauncherApp("com.google.android.youtube", "com.google.android.youtube.HomeActivity")
+        prefs.splitMode = FreeformSplitManager.MODE_NATIVE
+
+        val fullscreenDump = """
+            Stack id=12 bounds=[0,0][1920,1080] displayId=0 userId=0
+             configuration={1.0 winConfig={ mWindowingMode=fullscreen }}
+              taskId=41: com.waze/com.waze.FreeMapAppActivity bounds=[0,0][1920,1080]
+            Stack id=13 bounds=[0,0][1920,1080] displayId=0 userId=0
+             configuration={1.0 winConfig={ mWindowingMode=fullscreen }}
+              taskId=42: com.google.android.youtube/com.google.android.youtube.HomeActivity bounds=[0,0][1920,1080]
+        """.trimIndent()
+
+        val fakeAdb = FakeAdb(context) { cmd ->
+            when {
+                cmd == "wm size" -> ShellResult(0, "Physical size: 1920x1080")
+                cmd.contains("AdbWindowTool native_dock") -> ShellResult(0, "ERR_NATIVE_DOCK\nAPP1: com.waze#41 rsz=OK dock=returned_false | stack#12 mode=fullscreen bounds=Rect(0, 0 - 1920, 1080)")
+                cmd.contains("AdbWindowTool native_split") -> ShellResult(0, "ERR_NATIVE_SPLIT\nAPP1: com.waze#41 dock=returned_false | stack#12 mode=fullscreen\nAPP2: com.google.android.youtube#42 sec=returned_false | stack#13 mode=fullscreen")
+                cmd == "am stack list" -> ShellResult(0, fullscreenDump)
+                else -> ShellResult(0, "ok")
+            }
+        }
+
+        val manager = FreeformSplitManager(context, fakeAdb, prefs).apply {
+            accessibilityRunningProvider = { true }
+            accessibilityActionRunner = { true }
+            localActivityLauncher = { true }
+        }
+        val res = manager.launchCustomSplit("com.waze", "com.google.android.youtube", ratioPercent = 65)
+        assertFalse(res.success)
+        assertTrue(res.message.contains("returned_false"))
+        assertTrue(res.message.contains("Stacks: com.waze=fullscreen"))
+        assertTrue(res.message.contains("Freeform"))
+    }
+
+    @Test
+    fun isPackageInSplitOrResized_detectsSecondaryBoundsWithoutFalsePositiveOnFullscreen() {
+        val mixedDump = """
+            Stack id=12 bounds=[0,0][1240,1080] displayId=0 userId=0
+             configuration={1.0 winConfig={ mWindowingMode=split-screen-primary }}
+              taskId=41: com.waze/com.waze.FreeMapAppActivity bounds=[0,0][1240,1080]
+            Stack id=13 bounds=[1248,0][1920,1080] displayId=0 userId=0
+             configuration={1.0 winConfig={ mWindowingMode=fullscreen }}
+              taskId=42: com.spotify.music/com.spotify.music.MainActivity bounds=[1248,0][1920,1080]
+            Stack id=14 bounds=[0,0][1920,1080] displayId=0 userId=0
+             configuration={1.0 winConfig={ mWindowingMode=fullscreen }}
+              taskId=43: com.google.android.youtube/com.google.android.youtube.HomeActivity bounds=[0,0][1920,1080]
+        """.trimIndent()
+
+        assertTrue(FreeformSplitManager.isPackageInSplitScreen(mixedDump, "com.waze"))
+        assertTrue(FreeformSplitManager.isPackageInSplitOrResized(mixedDump, "com.spotify.music", 1920, 1080))
+        assertFalse(FreeformSplitManager.isPackageInSplitOrResized(mixedDump, "com.google.android.youtube", 1920, 1080))
+    }
+
+    @Test
+    fun escapeShellComponent_escapesDollarInYouTubeActivityName() {
+        assertEquals(
+            "com.google.android.youtube/.app.honeycomb.Shell\\\$HomeActivity",
+            FreeformSplitManager.escapeShellComponent("com.google.android.youtube/.app.honeycomb.Shell\$HomeActivity")
+        )
+        assertEquals(
+            "com.waze/com.waze.FreeMapAppActivity",
+            FreeformSplitManager.escapeShellComponent("com.waze/com.waze.FreeMapAppActivity")
+        )
+    }
+
+    @Test
     fun freeformAndroid10Fallback_reportsHonestFailureWhenDiLinkKeepsFullscreen() = runTest {
         registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
         registerLauncherApp("com.google.android.youtube", "com.google.android.youtube.HomeActivity")
