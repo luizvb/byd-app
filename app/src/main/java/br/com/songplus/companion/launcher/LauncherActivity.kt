@@ -83,6 +83,10 @@ class LauncherActivity : AppCompatActivity() {
     private var bound = false
     private var isResumed = false
     private var serviceForegroundNotified = false
+    private var isManualSyncRunning = false
+    private val ptBr = Locale("pt", "BR")
+    private val viewBgCache = java.util.IdentityHashMap<View, Int>()
+    private val viewTextColorCache = java.util.IdentityHashMap<TextView, Int>()
     private var telemetryPollJob: Job? = null
     private var stateObserverJob: Job? = null
     private var tripStartObserverJob: Job? = null
@@ -184,20 +188,29 @@ class LauncherActivity : AppCompatActivity() {
                 serviceForegroundNotified = true
             }
         }
-        activeStateStore().update {
-            it.copy(
-                driveMode = prefs.driveMode,
-                highRegen = prefs.highRegenEnabled,
-                evHevMode = prefs.evHevMode,
-                steeringFeel = prefs.steeringFeel,
-                brakeFeel = prefs.brakeFeel,
-                laneAssistMode = prefs.laneAssistMode,
-                laneAssistFeel = prefs.laneAssistFeel,
-                socTargetPercent = prefs.socTargetPercent,
-                sentryArmed = prefs.sentryEnabled,
-                dashcamRecording = prefs.dashcamEnabled
-            )
+        activeStateStore().update { s ->
+            if (s.telemetryLive) {
+                // Never clobber live car button states with stale SharedPreferences on resume
+                s.copy(
+                    sentryArmed = prefs.sentryEnabled,
+                    dashcamRecording = prefs.dashcamEnabled
+                )
+            } else {
+                s.copy(
+                    driveMode = prefs.driveMode,
+                    highRegen = prefs.highRegenEnabled,
+                    evHevMode = prefs.evHevMode,
+                    steeringFeel = prefs.steeringFeel,
+                    brakeFeel = prefs.brakeFeel,
+                    laneAssistMode = prefs.laneAssistMode,
+                    laneAssistFeel = prefs.laneAssistFeel,
+                    socTargetPercent = prefs.socTargetPercent,
+                    sentryArmed = prefs.sentryEnabled,
+                    dashcamRecording = prefs.dashcamEnabled
+                )
+            }
         }
+        companionService?.requestTelemetryRefreshIfStale(maxAgeMs = 2_000L)
         updateGreetingAndDate()
         refreshProfilePill()
         rebuildDock()
@@ -322,13 +335,11 @@ class LauncherActivity : AppCompatActivity() {
         val activeName = prefs.driverDisplayName.ifBlank { profileRepo.getActive(prefs).name }
         binding.tvGreeting.text = "$greeting, $activeName"
 
-        val ptBr = Locale("pt", "BR")
         val dateStr = SimpleDateFormat("EEEE · dd MMMM", ptBr).format(Date()).uppercase(ptBr)
         binding.tvTopDate.text = dateStr
     }
 
     private fun renderHeroSnapshot(s: VehicleSnapshot) {
-        val ptBr = Locale("pt", "BR")
         val motionLabel = when {
             s.isCharging -> "Carregando · ${"%.1f".format(ptBr, s.chargingPowerKw)} kW"
             s.speedKmh >= 1f -> "Em movimento · ${s.gear} · ${s.speedKmh.toInt()} km/h"
@@ -417,42 +428,50 @@ class LauncherActivity : AppCompatActivity() {
         )
 
         binding.tvTileWindowsState.text = if (s.windowsState == WindowState.CLOSED) "Vidros" else s.windowsState.labelPt
-        binding.tileWindows.setBackgroundResource(
+        setBgIfChanged(
+            binding.tileWindows,
             if (s.windowsState != WindowState.CLOSED) R.drawable.bg_shortcut_tile_active else R.drawable.bg_luxury_card
         )
 
         binding.tvTileSunroofState.text = if (s.sunroofState == SunroofState.CLOSED) "Teto Solar" else s.sunroofState.labelPt
-        binding.tileSunroof.setBackgroundResource(
+        setBgIfChanged(
+            binding.tileSunroof,
             if (s.sunroofState != SunroofState.CLOSED) R.drawable.bg_shortcut_tile_active else R.drawable.bg_luxury_card
         )
 
         binding.tvTileSunshadeState.text = if (s.sunshadeOpen) "Cort. Aberta" else "Cortina"
-        binding.tileSunshade.setBackgroundResource(
+        setBgIfChanged(
+            binding.tileSunshade,
             if (s.sunshadeOpen) R.drawable.bg_shortcut_tile_active else R.drawable.bg_luxury_card
         )
 
         binding.tvTileTrunkState.text = if (s.trunkOpen) "Malas Aberto" else "Malas"
-        binding.tileTrunk.setBackgroundResource(
+        setBgIfChanged(
+            binding.tileTrunk,
             if (s.trunkOpen) R.drawable.bg_shortcut_tile_active else R.drawable.bg_luxury_card
         )
 
         binding.tvTileLocksState.text = if (s.doorsLocked) "Travado" else "Aberto"
-        binding.tileLocks.setBackgroundResource(
+        setBgIfChanged(
+            binding.tileLocks,
             if (!s.doorsLocked) R.drawable.bg_shortcut_tile_active else R.drawable.bg_luxury_card
         )
 
         binding.tvTileClimateState.text = s.climateShortLabel()
-        binding.tileClimate.setBackgroundResource(
+        setBgIfChanged(
+            binding.tileClimate,
             if (s.acOn) R.drawable.bg_shortcut_tile_active else R.drawable.bg_luxury_card
         )
 
         binding.tvTileSeatsState.text = s.seatShortLabel()
-        binding.tileSeats.setBackgroundResource(
+        setBgIfChanged(
+            binding.tileSeats,
             if (s.hasAnySeatActive()) R.drawable.bg_shortcut_tile_active else R.drawable.bg_luxury_card
         )
 
         binding.tvTileLightsState.text = if (s.lightsFlashing) "Piscando" else "Farol"
-        binding.tileLights.setBackgroundResource(
+        setBgIfChanged(
+            binding.tileLights,
             if (s.lightsFlashing) R.drawable.bg_shortcut_tile_active else R.drawable.bg_luxury_card
         )
 
@@ -460,10 +479,12 @@ class LauncherActivity : AppCompatActivity() {
         binding.tvHeroBodyStatus.text = "Cabine ${s.cabinTempC}°C · ${s.bodyStatusLine()}"
         binding.tvLauncherSubtitle.text = s.lastActionStatus
         binding.btnQuickBassToggle.text = if (prefs.eqEnabled) "Bass ON" else "Bass OFF"
-        binding.btnQuickBassToggle.setBackgroundResource(
+        setBgIfChanged(
+            binding.btnQuickBassToggle,
             if (prefs.eqEnabled) R.drawable.bg_seg_active else R.drawable.bg_seg_container
         )
-        binding.btnQuickBassToggle.setTextColor(
+        setTextColorIfChanged(
+            binding.btnQuickBassToggle,
             if (prefs.eqEnabled) Color.parseColor("#0B0F17") else Color.parseColor("#38BDF8")
         )
 
@@ -511,22 +532,35 @@ class LauncherActivity : AppCompatActivity() {
         if (s.routeRecording) {
             val slopeTxt = s.routeSlopePercent?.let { " ${if (it >= 0f) "+" else ""}${"%.0f".format(ptBr, it)}%" }.orEmpty()
             binding.btnOpenRouteMap.text = "● Rota$slopeTxt"
-            binding.btnOpenRouteMap.setBackgroundResource(R.drawable.bg_seg_warm_active)
-            binding.btnOpenRouteMap.setTextColor(Color.parseColor("#0B0F17"))
+            setBgIfChanged(binding.btnOpenRouteMap, R.drawable.bg_seg_warm_active)
+            setTextColorIfChanged(binding.btnOpenRouteMap, Color.parseColor("#0B0F17"))
         } else {
             binding.btnOpenRouteMap.text = "Mapa"
-            binding.btnOpenRouteMap.setBackgroundResource(R.drawable.bg_seg_container)
-            binding.btnOpenRouteMap.setTextColor(Color.parseColor("#38BDF8"))
+            setBgIfChanged(binding.btnOpenRouteMap, R.drawable.bg_seg_container)
+            setTextColorIfChanged(binding.btnOpenRouteMap, Color.parseColor("#38BDF8"))
         }
     }
 
+    private fun setBgIfChanged(view: View, resId: Int) {
+        if (viewBgCache[view] == resId) return
+        viewBgCache[view] = resId
+        view.setBackgroundResource(resId)
+    }
+
+    private fun setTextColorIfChanged(view: TextView, color: Int) {
+        if (viewTextColorCache[view] == color) return
+        viewTextColorCache[view] = color
+        view.setTextColor(color)
+    }
+
     private fun styleSeg(view: TextView, active: Boolean) {
-        view.setBackgroundResource(if (active) R.drawable.bg_seg_active else R.drawable.bg_seg_inactive)
-        view.setTextColor(if (active) Color.parseColor("#0B0F17") else Color.parseColor("#CBD5E1"))
+        setBgIfChanged(view, if (active) R.drawable.bg_seg_active else R.drawable.bg_seg_inactive)
+        setTextColorIfChanged(view, if (active) Color.parseColor("#0B0F17") else Color.parseColor("#CBD5E1"))
     }
 
     private fun setLayoutWeight(view: View, weight: Float) {
         val lp = view.layoutParams as? LinearLayout.LayoutParams ?: return
+        if (lp.weight == weight) return
         lp.weight = weight
         view.layoutParams = lp
     }
@@ -648,10 +682,17 @@ class LauncherActivity : AppCompatActivity() {
         // Center Column: Sync Telemetry + 8 Body/Comfort Shortcuts + Quick Bass/EQ
         val syncNow: (View) -> Unit = {
             val svc = companionService
-            if (svc != null) {
+            if (svc != null && !isManualSyncRunning) {
+                isManualSyncRunning = true
+                binding.tvHeroBatteryBadge.text = "↻ Sync..."
                 lifecycleScope.launch {
-                    val r = svc.refreshLiveTelemetryNow()
-                    toast("Live: SoC ${r.socPercent ?: "--"}% · EV ${r.evRangeKm ?: "--"}km · Comb ${r.fuelRangeKm ?: "--"}km · ${r.gear ?: "--"}")
+                    try {
+                        val r = svc.refreshLiveTelemetryNow(priority = true)
+                        toast("Live: SoC ${r.socPercent ?: "--"}% · EV ${r.evRangeKm ?: "--"}km · Comb ${r.fuelRangeKm ?: "--"}km · ${r.gear ?: "--"}")
+                    } finally {
+                        isManualSyncRunning = false
+                        renderHeroSnapshot(svc.stateStore.current)
+                    }
                 }
             }
         }
@@ -1058,7 +1099,7 @@ class LauncherActivity : AppCompatActivity() {
                 if (svc == null) {
                     "Serviço inicializando..."
                 } else {
-                    val r = svc.vehicleController.refreshLiveTelemetry()
+                    val r = svc.refreshClimateQuickNow(priority = true)
                     renderHeroSnapshot(svc.stateStore.current)
                     "Live · A/C ${if (r.acOn == true) "ON" else if (r.acOn == false) "OFF" else "--"} · ${r.acTargetTempC ?: "--"}°C · Vent ${r.acFanLevel ?: "--"} · Mot V${r.seatDriverVentLevel ?: "-"}/A${r.seatDriverHeatLevel ?: "-"}"
                 }
@@ -1067,7 +1108,7 @@ class LauncherActivity : AppCompatActivity() {
                 companionService?.vehicleController?.autoservice?.dumpClimateAndSeatCatalog()
                     ?: "Serviço ainda inicializando. Tente novamente em instantes."
             }
-        ).show(initialTab)
+        ).show(initialTab, autoSyncOnOpen = companionService?.adbClient?.isConnected() == true)
     }
 
     private fun showProfileSelectorDialog() {

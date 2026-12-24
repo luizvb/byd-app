@@ -55,6 +55,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -86,10 +87,17 @@ class CompanionService : Service() {
     private var telemetryPollJob: Job? = null
     private var cloudSyncJob: Job? = null
     private val adbCheckTrigger = Channel<Unit>(Channel.CONFLATED)
+    private val telemetryTrigger = Channel<Unit>(Channel.CONFLATED)
     private val foregroundActivities = AtomicInteger(0)
 
     @Volatile
     private var autoConnectTriedWhileOpen = false
+
+    @Volatile
+    private var lastFullPollMs: Long = 0L
+
+    @Volatile
+    private var forceNextFullPoll: Boolean = false
 
     lateinit var prefs: AppPrefs
         private set
@@ -265,7 +273,7 @@ class CompanionService : Service() {
             onAction = { cmdKey -> executeRemoteCommandKey(cmdKey) }
         )
 
-        // Sync initial snapshot from persisted prefs
+        // Restore initial state from prefs synchronously; load last real autonomy snapshot off the main thread
         stateStore.update {
             it.copy(
                 driveMode = prefs.driveMode,
@@ -275,9 +283,35 @@ class CompanionService : Service() {
                 brakeFeel = prefs.brakeFeel,
                 laneAssistMode = prefs.laneAssistMode,
                 laneAssistFeel = prefs.laneAssistFeel,
+                socTargetPercent = prefs.socTargetPercent,
                 sentryArmed = prefs.sentryEnabled,
-                dashcamRecording = prefs.dashcamEnabled
+                dashcamRecording = prefs.dashcamEnabled,
+                telemetryLive = false
             )
+        }
+        serviceScope.launch {
+            val lastSample = withContext(Dispatchers.IO) {
+                autonomyRepo.loadSamples(limit = 1).lastOrNull()
+            }
+            if (lastSample != null && !stateStore.current.telemetryLive) {
+                stateStore.update { s ->
+                    if (s.telemetryLive) s else s.copy(
+                        socPercent = lastSample.socPercent,
+                        socExactPercent = lastSample.socExactPercent,
+                        evRangeKm = lastSample.evRangeKm,
+                        fuelRangeKm = lastSample.fuelRangeKm,
+                        fuelPercent = lastSample.fuelPercent,
+                        totalRangeKm = lastSample.totalRangeKm,
+                        battery12vVolts = lastSample.battery12vVolts.takeIf { v -> v > 0f } ?: s.battery12vVolts,
+                        outsideTempC = lastSample.outsideTempC,
+                        avgFuel50KmLPer100Km = lastSample.avg50KmPerL.takeIf { kmL -> kmL > 0.1f }?.let { kmL -> 100f / kmL } ?: s.avgFuel50KmLPer100Km,
+                        consumptionKwhPer100 = lastSample.consumptionKwhPer100.takeIf { k -> k > 0.1f } ?: s.consumptionKwhPer100
+                    )
+                }
+            }
+            withContext(Dispatchers.IO) {
+                autonomyRepo.recordIfChanged(stateStore.current)
+            }
         }
 
         createNotificationChannel()
@@ -300,7 +334,6 @@ class CompanionService : Service() {
         startAdbMonitor()
         startTelemetryPolling()
         startCloudSyncLoop()
-        autonomyRepo.recordIfChanged(stateStore.current)
 
         if (prefs.routeTrackingEnabled && routeTracker.hasLocationPermission()) {
             routeTracker.startTracking()
@@ -313,6 +346,7 @@ class CompanionService : Service() {
     fun onActivityForeground() {
         foregroundActivities.incrementAndGet()
         overlayManager.hideTripSummaryOverlay()
+        requestTelemetryRefreshIfStale(maxAgeMs = 2_000L)
     }
 
     fun onActivityBackground() {
@@ -321,10 +355,32 @@ class CompanionService : Service() {
 
     fun isAnyActivityInForeground(): Boolean = foregroundActivities.get() > 0
 
-    suspend fun refreshLiveTelemetryNow(): LiveTelemetryReading {
-        val reading = vehicleController.refreshLiveTelemetry()
+    fun requestTelemetryRefreshNow() {
+        forceNextFullPoll = true
+        telemetryTrigger.trySend(Unit)
+    }
+
+    fun requestTelemetryRefreshIfStale(maxAgeMs: Long = 2_000L) {
+        if (!adbClient.isConnected()) return
+        val age = System.currentTimeMillis() - lastFullPollMs
+        if (lastFullPollMs == 0L || age >= maxAgeMs || !stateStore.current.telemetryLive) {
+            requestTelemetryRefreshNow()
+        }
+    }
+
+    suspend fun refreshLiveTelemetryNow(priority: Boolean = true): LiveTelemetryReading {
+        val reading = vehicleController.refreshLiveTelemetry(priority = priority)
         tripTracker.onLiveTelemetry(reading)
+        val snap = stateStore.current
+        withContext(Dispatchers.IO) { autonomyRepo.recordIfChanged(snap) }
+        reading.socPercent?.let { dashcamEngine.onBatterySocUpdated(it) }
+        lastFullPollMs = System.currentTimeMillis()
+        forceNextFullPoll = false
         return reading
+    }
+
+    suspend fun refreshClimateQuickNow(priority: Boolean = true): LiveTelemetryReading {
+        return vehicleController.refreshClimateQuick(priority = priority)
     }
 
     private fun observeTripEvents() {
@@ -361,36 +417,68 @@ class CompanionService : Service() {
     private fun startTelemetryPolling() {
         telemetryPollJob?.cancel()
         telemetryPollJob = serviceScope.launch {
-            var lastFullPollMs = 0L
             var lastGear: String? = null
             while (isActive) {
                 if (adbClient.isConnected()) {
                     // Yield immediately while the driver is tapping cockpit / A/C buttons
-                    if (adbClient.isUserActivityRecent()) {
-                        delay(500L)
+                    if (adbClient.isUserActivityRecent() && !forceNextFullPoll) {
+                        withTimeoutOrNull(400L) { telemetryTrigger.receive() }
                         continue
                     }
                     val now = System.currentTimeMillis()
-                    val gear = vehicleController.autoservice.readGearQuick()
-                    val gearChanged = gear != null && gear != lastGear
+                    val fg = isAnyActivityInForeground()
                     val routeActive = routeTracker.isRecording.value
-                    val fullPollIntervalMs = if (routeActive) 5_000L else 10_000L
-                    val shouldFullPoll = !adbClient.isUserActivityRecent() &&
-                        (gearChanged || (now - lastFullPollMs >= fullPollIntervalMs))
+                    val fullPollIntervalMs = when {
+                        routeActive && fg -> 3_000L
+                        routeActive || fg -> 5_000L
+                        else -> 10_000L
+                    }
+                    val forced = forceNextFullPoll
+                    val shouldFullPoll = forced ||
+                        lastFullPollMs == 0L ||
+                        (now - lastFullPollMs >= fullPollIntervalMs)
+
                     if (shouldFullPoll) {
-                        val reading = vehicleController.refreshLiveTelemetry()
+                        forceNextFullPoll = false
+                        val reading = vehicleController.refreshLiveTelemetry(priority = forced)
                         tripTracker.onLiveTelemetry(reading)
-                        autonomyRepo.recordIfChanged(stateStore.current)
+                        val snap = stateStore.current
+                        withContext(Dispatchers.IO) { autonomyRepo.recordIfChanged(snap) }
                         reading.socPercent?.let { dashcamEngine.onBatterySocUpdated(it) }
                         lastFullPollMs = System.currentTimeMillis()
-                        lastGear = reading.gear ?: gear
-                    } else if (gear != null) {
-                        stateStore.update { if (it.gear != gear) it.copy(gear = gear) else it }
-                        lastGear = gear
+                        lastGear = reading.gear ?: lastGear
+                    } else if (fg) {
+                        // Fast 1-batch autonomy & gear refresh between full polls while UI is visible
+                        val quick = vehicleController.refreshAutonomyQuick(priority = false)
+                        tripTracker.onLiveTelemetry(quick)
+                        quick.socPercent?.let { dashcamEngine.onBatterySocUpdated(it) }
+                        val gear = quick.gear
+                        if (gear != null && lastGear != null && gear != lastGear) {
+                            forceNextFullPoll = true
+                            lastGear = gear
+                            continue
+                        }
+                        if (gear != null) lastGear = gear
+                    } else {
+                        val gear = vehicleController.autoservice.readGearQuick()
+                        if (gear != null && lastGear != null && gear != lastGear) {
+                            forceNextFullPoll = true
+                            lastGear = gear
+                            continue
+                        }
+                        if (gear != null) {
+                            stateStore.update { if (it.gear != gear) it.copy(gear = gear) else it }
+                            lastGear = gear
+                        }
                     }
-                    delay(if (routeActive) 2_500L else 4_000L)
+
+                    val sleepMs = when {
+                        fg || routeActive -> 2_500L
+                        else -> 4_000L
+                    }
+                    withTimeoutOrNull(sleepMs) { telemetryTrigger.receive() }
                 } else {
-                    delay(3_000L)
+                    withTimeoutOrNull(3_000L) { telemetryTrigger.receive() }
                 }
             }
         }
@@ -402,9 +490,13 @@ class CompanionService : Service() {
             var wasConnected = false
             adbClient.connectionState.collectLatest { state ->
                 val isConnected = state is AdbConnectionState.Connected
-                if (isConnected && !wasConnected && prefs.customNavBarEnabled && prefs.hideSystemNavBarViaAdb) {
-                    serviceScope.launch {
-                        SystemNavBarController.applyHideSystemNavBar(adbClient, prefs)
+                if (isConnected && !wasConnected) {
+                    // Immediately fetch live autonomy & button states upon ADB connection
+                    requestTelemetryRefreshNow()
+                    if (prefs.customNavBarEnabled && prefs.hideSystemNavBarViaAdb) {
+                        serviceScope.launch {
+                            SystemNavBarController.applyHideSystemNavBar(adbClient, prefs)
+                        }
                     }
                 }
                 wasConnected = isConnected
@@ -756,6 +848,14 @@ class CompanionService : Service() {
                     }
                 }
 
+                override fun onSwitchToFreeformSplit() {
+                    prefs.splitMode = FreeformSplitManager.MODE_FREEFORM
+                    serviceScope.launch {
+                        val res = splitManager.launchCustomSplit(modeOverride = FreeformSplitManager.MODE_FREEFORM)
+                        notifySplitResult(res)
+                    }
+                }
+
                 override fun onCloseOverlay() {
                     splitManager.clearActiveSession()
                 }
@@ -936,7 +1036,8 @@ class CompanionService : Service() {
     }
 
     suspend fun syncCloudNow(): Result<String> {
-        autonomyRepo.recordIfChanged(stateStore.current)
+        val snap = stateStore.current
+        withContext(Dispatchers.IO) { autonomyRepo.recordIfChanged(snap) }
         val push = cloudSyncManager.pushTelemetryNow()
         if (push.isSuccess) {
             cloudSyncManager.pollAndExecuteRemoteCommand { cmd -> executeRemoteCommandKey(cmd) }

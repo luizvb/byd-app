@@ -22,6 +22,9 @@ class ConsumptionSparklineView @JvmOverloads constructor(
 ) : View(context, attrs, defStyleAttr) {
 
     private var samples: List<Float> = listOf(18.5f, 19.2f, 20.4f, 19.8f, 18.9f, 20.1f, 21.0f, 19.2f)
+    private val linePath = Path()
+    private val fillPath = Path()
+    private var lastGradientHeight = -1f
 
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#F1F5F9")
@@ -53,7 +56,7 @@ class ConsumptionSparklineView @JvmOverloads constructor(
     }
 
     fun setSamples(values: List<Float>) {
-        if (values.size >= 2) {
+        if (values.size >= 2 && values != samples) {
             samples = values
             invalidate()
         }
@@ -79,8 +82,8 @@ class ConsumptionSparklineView @JvmOverloads constructor(
         val avgY = padTop + plotH * (1f - ((avgV - minV) / span).coerceIn(0f, 1f))
         canvas.drawLine(padX, avgY, w - padX, avgY, avgPaint)
 
-        val linePath = Path()
-        val fillPath = Path()
+        linePath.reset()
+        fillPath.reset()
         var lastX = padX
         var lastY = padTop + plotH * 0.5f
 
@@ -102,12 +105,15 @@ class ConsumptionSparklineView @JvmOverloads constructor(
         fillPath.lineTo(lastX, h - padBottom)
         fillPath.close()
 
-        fillPaint.shader = LinearGradient(
-            0f, padTop, 0f, h - padBottom,
-            Color.parseColor("#4038BDF8"),
-            Color.parseColor("#00090C11"),
-            Shader.TileMode.CLAMP
-        )
+        if (lastGradientHeight != h) {
+            lastGradientHeight = h
+            fillPaint.shader = LinearGradient(
+                0f, padTop, 0f, h - padBottom,
+                Color.parseColor("#4038BDF8"),
+                Color.parseColor("#00090C11"),
+                Shader.TileMode.CLAMP
+            )
+        }
         canvas.drawPath(fillPath, fillPaint)
         canvas.drawPath(linePath, linePaint)
 

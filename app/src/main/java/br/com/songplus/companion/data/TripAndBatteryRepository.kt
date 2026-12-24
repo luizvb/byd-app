@@ -365,6 +365,13 @@ class TripAndBatteryRepository(context: Context, private val prefs: AppPrefs) {
     private val keyTrips = "trips_json"
     private val keyCharges = "charges_json"
     private val keyLastSoh = "last_soh_percent"
+
+    @Volatile
+    private var cachedTotals: TripTotals? = null
+
+    private fun invalidateTotalsCache() {
+        cachedTotals = null
+    }
     private val keyActiveTrip = "active_trip_json"
 
     fun loadTrips(): MutableList<TripRecord> {
@@ -390,6 +397,7 @@ class TripAndBatteryRepository(context: Context, private val prefs: AppPrefs) {
         val arr = JSONArray()
         all.forEach { arr.put(it.toJson()) }
         sp.edit().putString(keyTrips, arr.toString()).apply()
+        invalidateTotalsCache()
         return record
     }
 
@@ -400,6 +408,7 @@ class TripAndBatteryRepository(context: Context, private val prefs: AppPrefs) {
             val arr = JSONArray()
             all.forEach { arr.put(it.toJson()) }
             sp.edit().putString(keyTrips, arr.toString()).apply()
+            invalidateTotalsCache()
         }
         return removed
     }
@@ -411,6 +420,7 @@ class TripAndBatteryRepository(context: Context, private val prefs: AppPrefs) {
             val arr = JSONArray()
             all.forEach { arr.put(it.toJson()) }
             sp.edit().putString(keyCharges, arr.toString()).apply()
+            invalidateTotalsCache()
         }
         return removed
     }
@@ -519,6 +529,7 @@ class TripAndBatteryRepository(context: Context, private val prefs: AppPrefs) {
             edit.putFloat(keyLastSoh, soh)
         }
         edit.apply()
+        invalidateTotalsCache()
         return session
     }
 
@@ -544,6 +555,7 @@ class TripAndBatteryRepository(context: Context, private val prefs: AppPrefs) {
     }
 
     fun getTotals(): TripTotals {
+        cachedTotals?.let { return it }
         val trips = loadTrips()
         val charges = loadCharges()
         val totalElecCost = trips.sumOf { it.electricCostBrl.toDouble() }.toFloat()
@@ -563,7 +575,7 @@ class TripAndBatteryRepository(context: Context, private val prefs: AppPrefs) {
             totalTripCostBrl = totalElecCost + totalFuelCost,
             totalChargeKwh = charges.sumOf { it.kwhAdded.toDouble() }.toFloat(),
             autoTripCount = trips.count { it.isAutoGear }
-        )
+        ).also { cachedTotals = it }
     }
 
     fun exportJson(): String {
@@ -768,5 +780,6 @@ class TripAndBatteryRepository(context: Context, private val prefs: AppPrefs) {
         obj.optJSONArray("charges")?.let { editor.putString(keyCharges, it.toString()) }
         if (obj.has("lastSoh")) editor.putFloat(keyLastSoh, obj.optDouble("lastSoh").toFloat())
         editor.apply()
+        invalidateTotalsCache()
     }
 }

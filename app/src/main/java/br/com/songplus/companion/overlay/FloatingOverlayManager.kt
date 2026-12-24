@@ -190,13 +190,17 @@ class FloatingOverlayManager(private val context: Context) {
     fun updateTelemetry(snapshot: VehicleSnapshot) {
         val primary = telemetryPrimaryText ?: return
         val secondary = telemetrySecondaryText ?: return
+        val pText: String
+        val sText: String
         if (snapshot.isCharging) {
-            primary.text = "⚡ ${snapshot.socPercent}% · +${"%.1f".format(snapshot.chargingPowerKw)} kW"
-            secondary.text = "ETA ${snapshot.chargeEtaMin} min · ${snapshot.evRangeKm} km EV"
+            pText = "⚡ ${snapshot.socPercent}% · +${"%.1f".format(snapshot.chargingPowerKw)} kW"
+            sText = "ETA ${snapshot.chargeEtaMin} min · ${snapshot.evRangeKm} km EV"
         } else {
-            primary.text = "${snapshot.socPercent}% · ${"%.1f".format(snapshot.powerKw)} kW · ${snapshot.evRangeKm} km"
-            secondary.text = "${"%.1f".format(snapshot.consumptionKwhPer100)} kWh/100 · ${snapshot.driveMode} · ${snapshot.evHevMode}"
+            pText = "${snapshot.socPercent}% · ${"%.1f".format(snapshot.powerKw)} kW · ${snapshot.evRangeKm} km"
+            sText = "${"%.1f".format(snapshot.consumptionKwhPer100)} kWh/100 · ${snapshot.driveMode} · ${snapshot.evHevMode}"
         }
+        if (primary.text.toString() != pText) primary.text = pText
+        if (secondary.text.toString() != sText) secondary.text = sText
     }
 
     fun hideTelemetryMini() {

@@ -577,6 +577,152 @@ class SongPlusLogicTest {
         assertEquals(merged, mergedAgain)
     }
 
+    @Test
+    fun bydAutoserviceBridge_streamsProgressiveBatchesAndSkipsEcoSettingByDefault() = runTest {
+        val batchAdb = FakeAdbClient(context) { cmd ->
+            when {
+                cmd.contains("@@gear") -> ShellResult(
+                    0,
+                    """
+                    @@gear
+                    Result: Parcel(00000000 00000004   '........')
+                    @@soc
+                    Result: Parcel(00000000 00000000 40500000   '............')
+                    @@evRange
+                    Result: Parcel(00000000 0000002d   '........')
+                    @@fuelRange
+                    Result: Parcel(00000000 000002bc   '........')
+                    @@fuelPct
+                    Result: Parcel(00000000 0000004b   '........')
+                    """.trimIndent()
+                )
+                cmd.contains("@@acPower") -> ShellResult(
+                    0,
+                    """
+                    @@acPower
+                    Result: Parcel(00000000 00000001   '........')
+                    @@acTempMain
+                    Result: Parcel(00000000 00000015   '........')
+                    """.trimIndent()
+                )
+                cmd.contains("@@driveMode") -> ShellResult(
+                    0,
+                    """
+                    @@driveMode
+                    Result: Parcel(00000000 00000002   '........')
+                    @@regen
+                    Result: Parcel(00000000 00000002   '........')
+                    """.trimIndent()
+                )
+                else -> ShellResult(
+                    0,
+                    """
+                    @@proto
+                    CANFD
+                    """.trimIndent()
+                )
+            }
+        }
+        val bridge = br.com.songplus.companion.automation.BydAutoserviceBridge(batchAdb, prefs)
+        val partials = mutableListOf<br.com.songplus.companion.automation.LiveTelemetryReading>()
+        bridge.readLiveTelemetry(onPartial = { partials.add(it) })
+
+        // Progressive callbacks emit Batch 1 (autonomy), Batch 2 (climate), Batch 3 (controls)
+        assertEquals(3, partials.size)
+        assertEquals("D", partials[0].gear)
+        assertEquals(64, partials[0].socPercent)
+        assertEquals(45, partials[0].evRangeKm)
+        assertEquals(700, partials[0].fuelRangeKm)
+        assertEquals(true, partials[1].acOn)
+        assertEquals(21, partials[1].acTargetTempC)
+        assertEquals("Sport", partials[2].driveMode)
+        assertEquals(true, partials[2].highRegen)
+        // Routine polling skips expensive `settings get global key_eco_sport_state`
+        assertFalse(batchAdb.commands.any { it.contains("key_eco_sport_state") })
+
+        // Fast single-batch autonomy and climate queries use exactly 1 shell roundtrip each
+        batchAdb.commands.clear()
+        val quickAuto = bridge.readAutonomyQuick(priority = true)
+        assertEquals(1, batchAdb.commands.size)
+        assertEquals(45, quickAuto.evRangeKm)
+        assertEquals(700, quickAuto.fuelRangeKm)
+
+        batchAdb.commands.clear()
+        val quickAc = bridge.readClimateAndSeatsQuick(priority = true)
+        assertEquals(1, batchAdb.commands.size)
+        assertEquals(true, quickAc.acOn)
+        assertEquals(21, quickAc.acTargetTempC)
+    }
+
+    @Test
+    fun vehicleController_rollsBackOptimisticStateAndPrefsOnFailedWrite() = runTest {
+        prefs.applyOnlyInPark = false
+        prefs.driveMode = "Eco"
+        prefs.ecoModeEnabled = true
+
+        val store = br.com.songplus.companion.data.VehicleStateStore(
+            br.com.songplus.companion.data.VehicleSnapshot(
+                driveMode = "Eco",
+                acOn = true,
+                acTargetTempC = 22
+            )
+        )
+        val failAdb = FakeAdbClient(context) { cmd ->
+            if (cmd.contains("settings put")) {
+                ShellResult(-1, "", "rejected")
+            } else {
+                ShellResult(0, "Result: Parcel(00000000 ffffd8e5   '........')") // -10011 hard reject
+            }
+        }
+        val controller = BydVehicleController(failAdb, prefs, store)
+
+        val driveRes = controller.executeAction(br.com.songplus.companion.automation.VehicleAction.DRIVE_MODE_SPORT)
+        assertFalse(driveRes.success)
+        assertEquals("Eco", store.current.driveMode)
+        assertEquals("Eco", prefs.driveMode)
+        assertTrue(prefs.ecoModeEnabled)
+
+        val climateRes = controller.executeClimateCommand(
+            br.com.songplus.companion.automation.ClimateCommand.SetDriverTemp(18)
+        )
+        assertFalse(climateRes.success)
+        assertEquals(22, store.current.acTargetTempC)
+    }
+
+    @Test
+    fun bydAutoserviceBridge_backsOffBackgroundPollingWhenAutoserviceUnavailable() = runTest {
+        var denied = true
+        val adb = FakeAdbClient(context) {
+            if (denied) {
+                ShellResult(1, "", "Error: Service autoservice does not exist")
+            } else {
+                ShellResult(
+                    0,
+                    "@@gear\nResult: Parcel(00000000 00000001   '........')"
+                )
+            }
+        }
+        val bridge = br.com.songplus.companion.automation.BydAutoserviceBridge(adb, prefs)
+
+        // First background call hits ADB and activates cooldown
+        bridge.readAutonomyQuick(priority = false)
+        assertEquals(1, adb.commands.size)
+
+        // Immediate subsequent background calls are skipped while on cooldown
+        bridge.readAutonomyQuick(priority = false)
+        bridge.readGearQuick()
+        assertEquals(1, adb.commands.size)
+
+        // Explicit priority sync still runs and clears the cooldown once autoservice responds
+        denied = false
+        val manual = bridge.readAutonomyQuick(priority = true)
+        assertEquals(2, adb.commands.size)
+        assertEquals("P", manual.gear)
+
+        bridge.readAutonomyQuick(priority = false)
+        assertEquals(3, adb.commands.size)
+    }
+
     private fun registerFakeApp(pkg: String, activityName: String) {
         val spm = shadowOf(context.packageManager)
         val appInfo = ApplicationInfo().apply { packageName = pkg }

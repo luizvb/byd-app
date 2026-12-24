@@ -177,8 +177,10 @@ class CustomNavBarOverlay(
     }
 
     fun updateVehicleSnapshot(snapshot: VehicleSnapshot) {
+        val changed = latestSnapshot.acOn != snapshot.acOn ||
+            latestSnapshot.acTargetTempC != snapshot.acTargetTempC
         latestSnapshot = snapshot
-        applyClimateVisuals()
+        if (changed) applyClimateVisuals()
     }
 
     fun updateActiveIndicators(isHomeForeground: Boolean, isSplitActive: Boolean) {

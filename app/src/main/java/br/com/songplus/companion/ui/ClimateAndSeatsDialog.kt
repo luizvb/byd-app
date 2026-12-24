@@ -54,7 +54,7 @@ class ClimateAndSeatsDialog(
         private const val STEP_DEBOUNCE_MS = 160L
     }
 
-    fun show(initialTab: Tab = Tab.AC) {
+    fun show(initialTab: Tab = Tab.AC, autoSyncOnOpen: Boolean = false) {
         activeTab = initialTab
         val binding = DialogClimateSeatsBinding.inflate(LayoutInflater.from(context))
         val dialog = Dialog(context).apply {
@@ -218,6 +218,14 @@ class ClimateAndSeatsDialog(
             val w = (dm.widthPixels * 0.90f).toInt().coerceAtMost(dp(1060))
             val h = (dm.heightPixels * 0.90f).toInt().coerceAtMost(dp(640))
             win.setLayout(w, h)
+        }
+        if (autoSyncOnOpen) {
+            scope.launch {
+                val msg = onSyncLive()
+                if (dialog.isShowing) {
+                    binding.tvClimateStatusFooter.text = msg
+                }
+            }
         }
     }
 

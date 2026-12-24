@@ -53,11 +53,56 @@ class BydVehicleController(
 
     /**
      * Reads complete real-time DM-i telemetry (EV & Fuel range, SoC %, Fuel %, Gear, Speed,
-     * 12V battery, TPMS bar/PSI, Outside Temp, A/C, Fuel/Elec consumption) and updates [stateStore].
+     * 12V battery, TPMS bar/PSI, Outside Temp, A/C, Fuel/Elec consumption) and updates [stateStore]
+     * progressively as each batch completes so autonomy and button states appear immediately.
      */
-    suspend fun refreshLiveTelemetry(): LiveTelemetryReading {
-        val r = autoservice.readLiveTelemetry()
-        val hasAny = r.socPercent != null || r.evRangeKm != null || r.gear != null || r.outsideTempC != null || r.battery12vVolts != null
+    suspend fun refreshLiveTelemetry(priority: Boolean = false): LiveTelemetryReading {
+        val r = autoservice.readLiveTelemetry(
+            priority = priority,
+            onPartial = { partial ->
+                if (hasAnyTelemetryField(partial)) {
+                    applyTelemetryReading(partial, isFinal = false)
+                }
+            }
+        )
+        applyTelemetryReading(r, isFinal = true)
+        return r
+    }
+
+    /** Fast single-batch autonomy, gear, charging, speed, 12V, and outside temp refresh. */
+    suspend fun refreshAutonomyQuick(priority: Boolean = false): LiveTelemetryReading {
+        val r = autoservice.readAutonomyQuick(priority = priority)
+        if (hasAnyTelemetryField(r)) {
+            applyTelemetryReading(r, isFinal = false)
+        }
+        return r
+    }
+
+    /** Fast single-batch climate (A/C) & front seats refresh for instant dialog sync. */
+    suspend fun refreshClimateQuick(priority: Boolean = false): LiveTelemetryReading {
+        val r = autoservice.readClimateAndSeatsQuick(priority = priority)
+        if (hasAnyTelemetryField(r)) {
+            applyTelemetryReading(r, isFinal = false)
+        }
+        return r
+    }
+
+    private fun hasAnyTelemetryField(r: LiveTelemetryReading): Boolean =
+        r.socPercent != null || r.evRangeKm != null || r.fuelRangeKm != null ||
+            r.fuelPercent != null || r.gear != null || r.outsideTempC != null ||
+            r.battery12vVolts != null || r.acOn != null || r.acTargetTempC != null ||
+            r.acFanLevel != null || r.seatDriverVentLevel != null || r.seatDriverHeatLevel != null ||
+            r.seatPassVentLevel != null || r.seatPassHeatLevel != null || r.driveMode != null ||
+            r.evHevMode != null || r.highRegen != null || r.steeringFeel != null ||
+            r.brakeFeel != null || r.laneAssistMode != null || r.laneAssistFeel != null ||
+            r.socTargetPercent != null || r.doorsLocked != null || r.trunkOpen != null ||
+            r.windowLevels != null || r.sunroofPercent != null || r.sunshadePercent != null ||
+            r.tpmsBar != null
+
+    private fun applyTelemetryReading(r: LiveTelemetryReading, isFinal: Boolean) {
+        val hasAny = r.socPercent != null || r.evRangeKm != null || r.gear != null ||
+            r.outsideTempC != null || r.battery12vVolts != null ||
+            (!isFinal && hasAnyTelemetryField(r))
         stateStore.update { s ->
             val nextEv = r.evRangeKm ?: s.evRangeKm
             val nextFuelRange = r.fuelRangeKm ?: s.fuelRangeKm
@@ -97,6 +142,9 @@ class BydVehicleController(
                 }
             } ?: s.socTargetPercent
 
+            val statusLine = buildTelemetryStatusLine(r, nextTotal)
+            val hasStatusMetrics = r.socPercent != null || r.evRangeKm != null || r.fuelRangeKm != null ||
+                r.battery12vVolts != null || r.gear != null || r.outsideTempC != null
             s.copy(
                 socPercent = r.socPercent ?: s.socPercent,
                 socExactPercent = r.socExactPercent ?: (r.socPercent?.toFloat() ?: s.socExactPercent),
@@ -146,11 +194,10 @@ class BydVehicleController(
                 sunshadeOpen = nextSunshade,
                 trunkOpen = r.trunkOpen ?: s.trunkOpen,
                 doorsLocked = r.doorsLocked ?: s.doorsLocked,
-                telemetryLive = hasAny,
-                lastActionStatus = buildTelemetryStatusLine(r, nextTotal)
+                telemetryLive = if (isFinal) hasAny else (s.telemetryLive || hasAny),
+                lastActionStatus = if (isFinal || hasStatusMetrics) statusLine else s.lastActionStatus
             )
         }
-        return r
     }
 
     private fun buildTelemetryStatusLine(r: LiveTelemetryReading, totalKm: Int): String {
@@ -291,8 +338,10 @@ class BydVehicleController(
         if (customCmd.isNotBlank()) {
             val res = adb.shellPriority(customCmd, prefs.adbHost, prefs.adbPort)
             val msg = if (res.isSuccess) {
+                persistActionPref(action)
                 "${action.label}: aplicado (${res.output.ifBlank { "ok" }})"
             } else {
+                revertActionState(action, prevSnapshot)
                 "${action.label}: erro ADB (${res.error.ifBlank { res.output }})"
             }
             stateStore.update { it.copy(lastActionStatus = msg) }
@@ -322,11 +371,15 @@ class BydVehicleController(
                 if (settingsFallback.isNotBlank()) {
                     val res = adb.shellPriority(settingsFallback, prefs.adbHost, prefs.adbPort)
                     if (res.isSuccess) {
+                        persistActionPref(action)
                         val msg = "${action.label}: aplicado via key_eco_sport_state"
                         stateStore.update { it.copy(lastActionStatus = msg) }
                         return AutomationReport(success = true, summary = msg)
                     }
                 }
+                revertActionState(action, prevSnapshot)
+            } else {
+                persistActionPref(action)
             }
             val msg = if (batch.accepted) {
                 "${action.label}: aplicado (${batch.summary})"
@@ -342,14 +395,17 @@ class BydVehicleController(
         if (settingsFallback.isNotBlank()) {
             val res = adb.shellPriority(settingsFallback, prefs.adbHost, prefs.adbPort)
             val msg = if (res.isSuccess) {
+                persistActionPref(action)
                 "${action.label}: aplicado via key_eco_sport_state"
             } else {
+                revertActionState(action, prevSnapshot)
                 "${action.label}: erro (${res.error.ifBlank { res.output }})"
             }
             stateStore.update { it.copy(lastActionStatus = msg) }
             return AutomationReport(success = res.isSuccess, summary = msg)
         }
 
+        persistActionPref(action)
         val msg = "${action.label}: atualizado na UI · rode Diagnóstico para listar FID '${action.key}'"
         stateStore.update { it.copy(lastActionStatus = msg) }
         return AutomationReport(success = true, summary = msg)
@@ -358,10 +414,12 @@ class BydVehicleController(
     /**
      * Executes any granular climate or seat command ([ClimateCommand]) with optimistic UI state,
      * automatic SYNC/DUAL zone coupling, mutual exclusion between heating/ventilation, custom
-     * command override support, and read-back-verified `autoservice` binder reply reporting.
+     * command override support, read-back-verified `autoservice` binder reply reporting, and
+     * state rollback when the car rejects or fails to confirm the command.
      */
     suspend fun executeClimateCommand(cmd: ClimateCommand): AutomationReport {
-        val wasDualZone = stateStore.current.acDualZone
+        val prevSnapshot = stateStore.current
+        val wasDualZone = prevSnapshot.acDualZone
         val syncMode = !wasDualZone
         applyOptimisticClimateState(cmd)
 
@@ -371,6 +429,7 @@ class BydVehicleController(
             val msg = if (res.isSuccess) {
                 "${cmd.label}: aplicado (${res.output.ifBlank { "ok" }})"
             } else {
+                revertClimateState(prevSnapshot)
                 "${cmd.label}: erro ADB (${res.error.ifBlank { res.output }})"
             }
             stateStore.update { it.copy(lastActionStatus = msg) }
@@ -384,6 +443,9 @@ class BydVehicleController(
         )
         if (writes.isNotEmpty()) {
             val batch = autoservice.executeWriteBatch(writes)
+            if (!batch.accepted) {
+                revertClimateState(prevSnapshot)
+            }
             val msg = if (batch.accepted) {
                 "${cmd.label}: aplicado"
             } else {
@@ -393,9 +455,158 @@ class BydVehicleController(
             return AutomationReport(success = batch.accepted, summary = msg)
         }
 
+        revertClimateState(prevSnapshot)
         val msg = "${cmd.label}: UI atualizada · FID não encontrado nesta ROM (${cmd.prefKey})"
         stateStore.update { it.copy(lastActionStatus = msg) }
         return AutomationReport(success = false, summary = msg)
+    }
+
+    private fun revertClimateState(prev: br.com.songplus.companion.data.VehicleSnapshot) {
+        stateStore.update { s ->
+            s.copy(
+                acOn = prev.acOn,
+                acAutoMode = prev.acAutoMode,
+                acCompressorOn = prev.acCompressorOn,
+                acMaxCool = prev.acMaxCool,
+                acDualZone = prev.acDualZone,
+                acTargetTempC = prev.acTargetTempC,
+                acPassengerTempC = prev.acPassengerTempC,
+                acFanLevel = prev.acFanLevel,
+                acCycleMode = prev.acCycleMode,
+                acFrontDefrost = prev.acFrontDefrost,
+                acRearDefrost = prev.acRearDefrost,
+                acAirPurifier = prev.acAirPurifier,
+                seatVentLevel = prev.seatVentLevel,
+                seatHeatLevel = prev.seatHeatLevel,
+                seatPassVentLevel = prev.seatPassVentLevel,
+                seatPassHeatLevel = prev.seatPassHeatLevel
+            )
+        }
+    }
+
+    private fun persistActionPref(action: VehicleAction) {
+        when (action) {
+            VehicleAction.DRIVE_MODE_ECO -> {
+                prefs.driveMode = "Eco"
+                prefs.ecoModeEnabled = true
+            }
+            VehicleAction.DRIVE_MODE_NORMAL -> {
+                prefs.driveMode = "Normal"
+                prefs.ecoModeEnabled = false
+            }
+            VehicleAction.DRIVE_MODE_SPORT -> {
+                prefs.driveMode = "Sport"
+                prefs.ecoModeEnabled = false
+            }
+            VehicleAction.DRIVE_MODE_SNOW -> {
+                prefs.driveMode = "Neve"
+                prefs.ecoModeEnabled = false
+            }
+            VehicleAction.REGEN_HIGH -> prefs.highRegenEnabled = true
+            VehicleAction.REGEN_STANDARD -> prefs.highRegenEnabled = false
+            VehicleAction.STEERING_COMFORT -> prefs.steeringFeel = "Comfort"
+            VehicleAction.STEERING_SPORT -> prefs.steeringFeel = "Sport"
+            VehicleAction.BRAKE_COMFORT -> prefs.brakeFeel = "Normal"
+            VehicleAction.BRAKE_SPORT -> prefs.brakeFeel = "Sport"
+            VehicleAction.LKA_OFF -> prefs.laneAssistMode = "Off"
+            VehicleAction.LANE_ASSIST_WARNING -> prefs.laneAssistMode = "Avisos"
+            VehicleAction.LANE_ASSIST_KEEP -> prefs.laneAssistMode = "Manutencao"
+            VehicleAction.LANE_ASSIST_NORMAL -> prefs.laneAssistFeel = "Normal"
+            VehicleAction.LANE_ASSIST_SPORT -> prefs.laneAssistFeel = "Sport"
+            VehicleAction.EV_MODE -> prefs.evHevMode = "EV"
+            VehicleAction.HEV_MODE -> prefs.evHevMode = "HEV"
+            VehicleAction.SOC_TARGET_OFF -> prefs.socTargetPercent = 0
+            VehicleAction.SOC_TARGET_30 -> prefs.socTargetPercent = 30
+            VehicleAction.SOC_TARGET_50 -> prefs.socTargetPercent = 50
+            VehicleAction.SOC_TARGET_70 -> prefs.socTargetPercent = 70
+            else -> Unit
+        }
+    }
+
+    private fun revertActionState(
+        action: VehicleAction,
+        prev: br.com.songplus.companion.data.VehicleSnapshot
+    ) {
+        stateStore.update { s ->
+            when (action) {
+                VehicleAction.WINDOWS_OPEN_ALL,
+                VehicleAction.WINDOWS_VENT,
+                VehicleAction.WINDOWS_CLOSE_ALL,
+                VehicleAction.WINDOW_FL_TOGGLE,
+                VehicleAction.WINDOW_FR_TOGGLE,
+                VehicleAction.WINDOW_RL_TOGGLE,
+                VehicleAction.WINDOW_RR_TOGGLE -> s.copy(
+                    windowsState = prev.windowsState,
+                    windowLevels = prev.windowLevels
+                )
+                VehicleAction.SUNROOF_OPEN,
+                VehicleAction.SUNROOF_TILT,
+                VehicleAction.SUNROOF_CLOSE -> s.copy(
+                    sunroofState = prev.sunroofState,
+                    sunshadeOpen = prev.sunshadeOpen
+                )
+                VehicleAction.SUNSHADE_OPEN,
+                VehicleAction.SUNSHADE_CLOSE -> s.copy(sunshadeOpen = prev.sunshadeOpen)
+                VehicleAction.TRUNK_TOGGLE -> s.copy(trunkOpen = prev.trunkOpen)
+                VehicleAction.DOORS_LOCK,
+                VehicleAction.DOORS_UNLOCK -> s.copy(doorsLocked = prev.doorsLocked)
+                VehicleAction.LIGHTS_FLASH_HORN -> s.copy(lightsFlashing = prev.lightsFlashing)
+                VehicleAction.AC_ON,
+                VehicleAction.AC_MAX_COOL,
+                VehicleAction.AC_OFF,
+                VehicleAction.AC_AUTO_ON,
+                VehicleAction.AC_DEFROST,
+                VehicleAction.AC_DEFROST_REAR,
+                VehicleAction.AC_RECIRC_TOGGLE,
+                VehicleAction.AC_DUAL_TOGGLE,
+                VehicleAction.AC_PURIFIER_TOGGLE -> s.copy(
+                    acOn = prev.acOn,
+                    acAutoMode = prev.acAutoMode,
+                    acCompressorOn = prev.acCompressorOn,
+                    acMaxCool = prev.acMaxCool,
+                    acDualZone = prev.acDualZone,
+                    acTargetTempC = prev.acTargetTempC,
+                    acPassengerTempC = prev.acPassengerTempC,
+                    acFanLevel = prev.acFanLevel,
+                    acCycleMode = prev.acCycleMode,
+                    acFrontDefrost = prev.acFrontDefrost,
+                    acRearDefrost = prev.acRearDefrost,
+                    acAirPurifier = prev.acAirPurifier
+                )
+                VehicleAction.SEAT_VENT_DRIVER,
+                VehicleAction.SEAT_HEAT_DRIVER,
+                VehicleAction.SEAT_VENT_PASSENGER,
+                VehicleAction.SEAT_HEAT_PASSENGER,
+                VehicleAction.SEAT_ALL_OFF -> s.copy(
+                    seatVentLevel = prev.seatVentLevel,
+                    seatHeatLevel = prev.seatHeatLevel,
+                    seatPassVentLevel = prev.seatPassVentLevel,
+                    seatPassHeatLevel = prev.seatPassHeatLevel
+                )
+                VehicleAction.DRIVE_MODE_ECO,
+                VehicleAction.DRIVE_MODE_NORMAL,
+                VehicleAction.DRIVE_MODE_SPORT,
+                VehicleAction.DRIVE_MODE_SNOW -> s.copy(driveMode = prev.driveMode)
+                VehicleAction.REGEN_HIGH,
+                VehicleAction.REGEN_STANDARD -> s.copy(highRegen = prev.highRegen)
+                VehicleAction.STEERING_COMFORT,
+                VehicleAction.STEERING_SPORT -> s.copy(steeringFeel = prev.steeringFeel)
+                VehicleAction.BRAKE_COMFORT,
+                VehicleAction.BRAKE_SPORT -> s.copy(brakeFeel = prev.brakeFeel)
+                VehicleAction.LKA_OFF,
+                VehicleAction.LANE_ASSIST_WARNING,
+                VehicleAction.LANE_ASSIST_KEEP -> s.copy(laneAssistMode = prev.laneAssistMode)
+                VehicleAction.LANE_ASSIST_NORMAL,
+                VehicleAction.LANE_ASSIST_SPORT -> s.copy(laneAssistFeel = prev.laneAssistFeel)
+                VehicleAction.EV_MODE,
+                VehicleAction.HEV_MODE -> s.copy(evHevMode = prev.evHevMode)
+                VehicleAction.SOC_TARGET_OFF,
+                VehicleAction.SOC_TARGET_30,
+                VehicleAction.SOC_TARGET_50,
+                VehicleAction.SOC_TARGET_70 -> s.copy(socTargetPercent = prev.socTargetPercent)
+                else -> s
+            }
+        }
     }
 
     private fun applyOptimisticClimateState(cmd: ClimateCommand) {
@@ -557,94 +768,27 @@ class BydVehicleController(
                     seatPassVentLevel = 0,
                     seatPassHeatLevel = 0
                 )
-                VehicleAction.DRIVE_MODE_ECO -> {
-                    prefs.driveMode = "Eco"
-                    prefs.ecoModeEnabled = true
-                    s.copy(driveMode = "Eco")
-                }
-                VehicleAction.DRIVE_MODE_NORMAL -> {
-                    prefs.driveMode = "Normal"
-                    prefs.ecoModeEnabled = false
-                    s.copy(driveMode = "Normal")
-                }
-                VehicleAction.DRIVE_MODE_SPORT -> {
-                    prefs.driveMode = "Sport"
-                    prefs.ecoModeEnabled = false
-                    s.copy(driveMode = "Sport")
-                }
-                VehicleAction.DRIVE_MODE_SNOW -> {
-                    prefs.driveMode = "Neve"
-                    prefs.ecoModeEnabled = false
-                    s.copy(driveMode = "Neve")
-                }
-                VehicleAction.REGEN_HIGH -> {
-                    prefs.highRegenEnabled = true
-                    s.copy(highRegen = true)
-                }
-                VehicleAction.REGEN_STANDARD -> {
-                    prefs.highRegenEnabled = false
-                    s.copy(highRegen = false)
-                }
-                VehicleAction.STEERING_COMFORT -> {
-                    prefs.steeringFeel = "Comfort"
-                    s.copy(steeringFeel = "Comfort")
-                }
-                VehicleAction.STEERING_SPORT -> {
-                    prefs.steeringFeel = "Sport"
-                    s.copy(steeringFeel = "Sport")
-                }
-                VehicleAction.BRAKE_COMFORT -> {
-                    prefs.brakeFeel = "Normal"
-                    s.copy(brakeFeel = "Normal")
-                }
-                VehicleAction.BRAKE_SPORT -> {
-                    prefs.brakeFeel = "Sport"
-                    s.copy(brakeFeel = "Sport")
-                }
-                VehicleAction.LKA_OFF -> {
-                    prefs.laneAssistMode = "Off"
-                    s.copy(laneAssistMode = "Off")
-                }
-                VehicleAction.LANE_ASSIST_WARNING -> {
-                    prefs.laneAssistMode = "Avisos"
-                    s.copy(laneAssistMode = "Avisos")
-                }
-                VehicleAction.LANE_ASSIST_KEEP -> {
-                    prefs.laneAssistMode = "Manutencao"
-                    s.copy(laneAssistMode = "Manutencao")
-                }
-                VehicleAction.LANE_ASSIST_NORMAL -> {
-                    prefs.laneAssistFeel = "Normal"
-                    s.copy(laneAssistFeel = "Normal")
-                }
-                VehicleAction.LANE_ASSIST_SPORT -> {
-                    prefs.laneAssistFeel = "Sport"
-                    s.copy(laneAssistFeel = "Sport")
-                }
-                VehicleAction.EV_MODE -> {
-                    prefs.evHevMode = "EV"
-                    s.copy(evHevMode = "EV")
-                }
-                VehicleAction.HEV_MODE -> {
-                    prefs.evHevMode = "HEV"
-                    s.copy(evHevMode = "HEV")
-                }
-                VehicleAction.SOC_TARGET_OFF -> {
-                    prefs.socTargetPercent = 0
-                    s.copy(socTargetPercent = 0)
-                }
-                VehicleAction.SOC_TARGET_30 -> {
-                    prefs.socTargetPercent = 30
-                    s.copy(socTargetPercent = 30)
-                }
-                VehicleAction.SOC_TARGET_50 -> {
-                    prefs.socTargetPercent = 50
-                    s.copy(socTargetPercent = 50)
-                }
-                VehicleAction.SOC_TARGET_70 -> {
-                    prefs.socTargetPercent = 70
-                    s.copy(socTargetPercent = 70)
-                }
+                VehicleAction.DRIVE_MODE_ECO -> s.copy(driveMode = "Eco")
+                VehicleAction.DRIVE_MODE_NORMAL -> s.copy(driveMode = "Normal")
+                VehicleAction.DRIVE_MODE_SPORT -> s.copy(driveMode = "Sport")
+                VehicleAction.DRIVE_MODE_SNOW -> s.copy(driveMode = "Neve")
+                VehicleAction.REGEN_HIGH -> s.copy(highRegen = true)
+                VehicleAction.REGEN_STANDARD -> s.copy(highRegen = false)
+                VehicleAction.STEERING_COMFORT -> s.copy(steeringFeel = "Comfort")
+                VehicleAction.STEERING_SPORT -> s.copy(steeringFeel = "Sport")
+                VehicleAction.BRAKE_COMFORT -> s.copy(brakeFeel = "Normal")
+                VehicleAction.BRAKE_SPORT -> s.copy(brakeFeel = "Sport")
+                VehicleAction.LKA_OFF -> s.copy(laneAssistMode = "Off")
+                VehicleAction.LANE_ASSIST_WARNING -> s.copy(laneAssistMode = "Avisos")
+                VehicleAction.LANE_ASSIST_KEEP -> s.copy(laneAssistMode = "Manutencao")
+                VehicleAction.LANE_ASSIST_NORMAL -> s.copy(laneAssistFeel = "Normal")
+                VehicleAction.LANE_ASSIST_SPORT -> s.copy(laneAssistFeel = "Sport")
+                VehicleAction.EV_MODE -> s.copy(evHevMode = "EV")
+                VehicleAction.HEV_MODE -> s.copy(evHevMode = "HEV")
+                VehicleAction.SOC_TARGET_OFF -> s.copy(socTargetPercent = 0)
+                VehicleAction.SOC_TARGET_30 -> s.copy(socTargetPercent = 30)
+                VehicleAction.SOC_TARGET_50 -> s.copy(socTargetPercent = 50)
+                VehicleAction.SOC_TARGET_70 -> s.copy(socTargetPercent = 70)
                 else -> s
             }
         }
@@ -751,7 +895,7 @@ class BydVehicleController(
         }
 
         sb.appendLine("=== Telemetria Real (autoservice) ===")
-        val live = autoservice.readLiveTelemetry()
+        val live = autoservice.readLiveTelemetry(includeEcoSetting = true)
         sb.appendLine("Marcha: ${live.gear ?: "(n/d)"} | SoC: ${live.socPercent ?: "(n/d)"}% | EV: ${live.evRangeKm ?: "(n/d)"} km | Combustível: ${live.fuelRangeKm ?: "(n/d)"} km (${live.fuelPercent ?: "(n/d)"}%)")
         sb.appendLine("Modo: ${live.driveMode ?: "(n/d)"} | Energia: ${live.evHevMode ?: "(n/d)"} | Meta SOC: ${live.socTargetPercent ?: "(n/d)"}% | Potência: ${live.powerKw ?: "(n/d)"} kW")
         sb.appendLine("Regen Alta: ${live.highRegen ?: "(n/d)"} | Direção: ${live.steeringFeel ?: "(n/d)"} | Freio: ${live.brakeFeel ?: "(n/d)"} | Faixa: ${live.laneAssistMode ?: "(n/d)"} (${live.laneAssistFeel ?: "(n/d)"})")

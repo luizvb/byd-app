@@ -526,6 +526,28 @@ class BydAutoserviceBridge(
     @Volatile
     private var cachedProtocol: String? = null
 
+    @Volatile
+    private var tpmsFallbackCooldownUntilMs: Long = 0L
+
+    @Volatile
+    private var canSocFallbackCooldownUntilMs: Long = 0L
+
+    @Volatile
+    private var canRangeFallbackCooldownUntilMs: Long = 0L
+
+    @Volatile
+    private var autoserviceUnavailableUntilMs: Long = 0L
+
+    private fun isAutoserviceUnavailableOutput(output: String, error: String): Boolean {
+        val combined = "$output $error"
+        return combined.contains("does not exist", ignoreCase = true) ||
+            combined.contains("not found", ignoreCase = true) ||
+            combined.contains("permission denied", ignoreCase = true) ||
+            combined.contains("avc: denied", ignoreCase = true) ||
+            combined.contains("securityexception", ignoreCase = true) ||
+            combined.contains("could not get service", ignoreCase = true)
+    }
+
     private fun reflectDeviceInt(className: String, fieldName: String, fallback: Int): Int {
         return runCatching {
             val cls = Class.forName(className)
@@ -1772,14 +1794,32 @@ class BydAutoserviceBridge(
         }.trim()
     }
 
+    private suspend fun getIntBackground(deviceType: Int, featureId: Int): Int? {
+        val res = adb.shellBackground("service call autoservice 5 i32 $deviceType i32 $featureId", prefs.adbHost, prefs.adbPort)
+        if (!res.isSuccess) return null
+        return parseParcelInt(res.output)
+    }
+
+    private suspend fun getDoubleBackground(deviceType: Int, featureId: Int): Double? {
+        val res = adb.shellBackground("service call autoservice 7 i32 $deviceType i32 $featureId", prefs.adbHost, prefs.adbPort)
+        if (!res.isSuccess) return null
+        return parseParcelNumber(res.output)
+    }
+
     /** Fast single-IPC gear query ("P", "R", "N", "D") for low-overhead D/P transition polling. */
     suspend fun readGearQuick(): String? {
+        if (System.currentTimeMillis() < autoserviceUnavailableUntilMs) return null
         val res = adb.shellBackground(
             "service call autoservice 5 i32 $DEV_GEARBOX i32 $FID_GEAR_AUTO_MODE",
             prefs.adbHost,
             prefs.adbPort
         )
-        if (!res.isSuccess) return null
+        if (!res.isSuccess) {
+            if (isAutoserviceUnavailableOutput(res.output, res.error)) {
+                autoserviceUnavailableUntilMs = System.currentTimeMillis() + 30_000L
+            }
+            return null
+        }
         return decodeGear(parseParcelInt(res.output))
     }
 
@@ -1792,32 +1832,223 @@ class BydAutoserviceBridge(
         TelemetryQuery(key, "service call autoservice 7 i32 $devId i32 $fidVal")
 
     /**
-     * Executes a compact batch of telemetry shell commands in a single background ADB roundtrip.
+     * Executes a compact batch of telemetry shell commands in a single ADB roundtrip.
      * Falls back to individual calls ONLY when a simple unit-test mock returns exitCode 0 without
      * `@@<key>` framing markers. Returns `null` on transport error so callers can abort fast.
      */
-    private suspend fun runTelemetryBatch(queries: List<TelemetryQuery>): Map<String, String>? {
+    private suspend fun runTelemetryBatch(
+        queries: List<TelemetryQuery>,
+        priority: Boolean = false
+    ): Map<String, String>? {
         if (queries.isEmpty()) return emptyMap()
+        if (!priority && System.currentTimeMillis() < autoserviceUnavailableUntilMs) return null
         val script = queries.joinToString("; ") { "echo @@${it.key}; ${it.command}" }
-        val res = adb.shellBackground(script, prefs.adbHost, prefs.adbPort)
-        if (!res.isSuccess) return null
+        val res = if (priority) {
+            adb.shellPriority(script, prefs.adbHost, prefs.adbPort)
+        } else {
+            adb.shellBackground(script, prefs.adbHost, prefs.adbPort)
+        }
+        if (!res.isSuccess) {
+            if (isAutoserviceUnavailableOutput(res.output, res.error)) {
+                autoserviceUnavailableUntilMs = System.currentTimeMillis() + 30_000L
+            }
+            return null
+        }
+        autoserviceUnavailableUntilMs = 0L
         val sections = parseBatchSections(res.output)
         if (sections.isNotEmpty()) return sections
 
         // Fallback for unit-test mocks that match single commands and don't execute shell `echo`
         val out = linkedMapOf<String, String>()
         for (q in queries) {
-            val r = adb.shellBackground(q.command, prefs.adbHost, prefs.adbPort)
+            val r = if (priority) {
+                adb.shellPriority(q.command, prefs.adbHost, prefs.adbPort)
+            } else {
+                adb.shellBackground(q.command, prefs.adbHost, prefs.adbPort)
+            }
             if (r.isSuccess) out[q.key] = r.output
         }
         return out
     }
 
     /**
+     * Fast single-batch autonomy + gear + charging + speed query (~8 calls, 1 ADB roundtrip)
+     * so EV/Fuel range, SoC%, and gear stay crisp without running all 55+ telemetry FIDs.
+     */
+    suspend fun readAutonomyQuick(priority: Boolean = false): LiveTelemetryReading {
+        val statDev = dev("STATISTIC", DEV_STATISTIC)
+        val bodyDev = dev("BODYWORK", DEV_BODYWORK)
+        val acDev = dev("AC", DEV_AC)
+        val fuelRangeFid = fid(listOf("STATISTIC_FUEL_DRIVING_RANGE"), "STATISTIC_", listOf("FUEL", "RANGE"), mustBeSet = false)?.second
+            ?: FID_FUEL_RANGE_READ
+        val fuelPctFid = fid(listOf("STATISTIC_FUEL_PERCENTAGE"), "STATISTIC_", listOf("FUEL", "PERCENT"), mustBeSet = false)?.second
+            ?: FID_FUEL_PERCENT_READ
+
+        val b = runTelemetryBatch(
+            listOf(
+                intQuery("gear", DEV_GEARBOX, FID_GEAR_AUTO_MODE),
+                dblQuery("soc", statDev, FID_CANFD_SOC),
+                intQuery("evRange", statDev, FID_CANFD_RANGE),
+                intQuery("fuelRange", statDev, fuelRangeFid),
+                intQuery("fuelPct", statDev, fuelPctFid),
+                intQuery("chg", DEV_CHARGING, FID_CANFD_CHARGING),
+                dblQuery("speed", DEV_SPEED, FID_SPEED_FLOAT),
+                intQuery("powerKw", DEV_ENGINE, FID_ENGINE_POWER_KW),
+                dblQuery("volt12v", bodyDev, FID_12V_BATTERY_VOLT),
+                intQuery("outTemp", acDev, FID_AC_TEMP_OUT)
+            ),
+            priority = priority
+        ) ?: return LiveTelemetryReading()
+
+        fun rInt(key: String): Int? = b[key]?.let { parseParcelInt(it) }
+        fun rDbl(key: String): Double? = b[key]?.let { parseParcelNumber(it) }
+        fun rNum(key: String): Double? = rDbl(key) ?: rInt(key)?.toDouble()
+
+        val socRaw = rDbl("soc")?.takeIf { it in 0.0..100.0 }
+            ?: rInt("soc")?.toDouble()?.takeIf { it in 0.0..100.0 }
+        val rawVolt = rNum("volt12v")
+        val volts12v = when {
+            rawVolt == null -> null
+            rawVolt in 8.0..16.5 -> rawVolt.toFloat()
+            rawVolt in 80.0..165.0 -> (rawVolt / 10.0).toFloat()
+            rawVolt in 8000.0..16500.0 -> (rawVolt / 1000.0).toFloat()
+            else -> null
+        }
+
+        return LiveTelemetryReading(
+            gear = decodeGear(rInt("gear")),
+            socPercent = socRaw?.toInt(),
+            socExactPercent = socRaw?.toFloat(),
+            evRangeKm = rInt("evRange")?.takeIf { it in 0..2000 },
+            fuelRangeKm = rNum("fuelRange")?.toInt()?.takeIf { it in 0..2500 },
+            fuelPercent = rNum("fuelPct")?.toInt()?.takeIf { it in 0..100 },
+            isCharging = parseBool01(rInt("chg")),
+            speedKmh = rDbl("speed")?.takeIf { it in 0.0..300.0 }?.toFloat(),
+            powerKw = rInt("powerKw")?.takeIf { it in -200..350 }?.toFloat(),
+            battery12vVolts = volts12v,
+            outsideTempC = rInt("outTemp")?.takeIf { it in -40..70 }
+        )
+    }
+
+    /**
+     * Fast single-batch climate (A/C) & front seats read so opening the Climate dialog
+     * syncs immediately in 1 roundtrip instead of 4 full telemetry batches.
+     */
+    suspend fun readClimateAndSeatsQuick(priority: Boolean = false): LiveTelemetryReading {
+        val acDev = dev("AC", DEV_AC)
+        val settingDev = dev("SETTING", DEV_SETTING)
+
+        val acAutoFid = fid(listOf("AC_CTRL_MODE"), mustBeSet = false)?.second ?: FID_AC_CTRL_MODE
+        val acCompFid = fid(listOf("AC_COMPRESSOR_MODE", "AC_COMPRESSOR_STATE"), mustBeSet = false)?.second ?: FID_AC_COMPRESSOR_MODE
+        val acMaxFid = fid(listOf("AC_MAX_COOLING_STATE"), mustBeSet = false)?.second ?: FID_AC_MAX_COOLING_STATE
+        val acDualFid = fid(listOf("AC_TEMPCTRL_SEPARATE_STATE", "AC_SEPARATE_STATE"), mustBeSet = false)?.second ?: FID_AC_TEMPCTRL_SEPARATE_STATE
+        val acPassFid = fid(listOf("AC_TEMP_DEPUTY", "AC_DEPUTY_TEMP"), mustBeSet = false)?.second ?: FID_AC_TEMP_DEPUTY
+        val acFanFid = fid(listOf("AC_WIND_LEVEL", "AC_FAN_LEVEL"), mustBeSet = false)?.second ?: FID_AC_WIND_LEVEL
+        val acCycleFid = fid(listOf("AC_CYCLE_MODE"), mustBeSet = false)?.second ?: FID_AC_CYCLE_MODE
+        val acDefFrontFid = fid(listOf("AC_DEFROST_FRONT_STATE"), mustBeSet = false)?.second ?: FID_AC_DEFROST_FRONT_STATE
+        val acDefRearFid = fid(listOf("AC_DEFROST_REAR_STATE"), mustBeSet = false)?.second ?: FID_AC_DEFROST_REAR_STATE
+        val acPurifFid = fid(listOf("AC_QUICK_CLEAN_AIR", "AC_AIR_PURIFY_STATE"), mustBeSet = false)?.second ?: FID_AC_QUICK_CLEAN_AIR
+
+        val seatDVFid = fid(listOf("SET_DRIVER_SEAT_VENTILATING_STATE"), mustBeSet = false)?.second ?: FID_SEAT_VENT_DRIVER_READ
+        val seatDHFid = fid(listOf("SET_DRIVER_SEAT_HEATING_STATE"), mustBeSet = false)?.second ?: FID_SEAT_HEAT_DRIVER_READ
+        val seatPVFid = fid(listOf("SET_PASSENGER_SEAT_VENTILATING_STATE"), mustBeSet = false)?.second ?: FID_SEAT_VENT_PASSENGER_READ
+        val seatPHFid = fid(listOf("SET_PASSENGER_SEAT_HEATING_STATE"), mustBeSet = false)?.second ?: FID_SEAT_HEAT_PASSENGER_READ
+
+        val b2 = runTelemetryBatch(
+            listOf(
+                intQuery("acPower", acDev, FID_AC_POWER_STATE),
+                intQuery("acTempMain", acDev, FID_AC_TEMP_MAIN),
+                intQuery("acTempPass", acDev, acPassFid),
+                intQuery("acAuto", acDev, acAutoFid),
+                intQuery("acComp", acDev, acCompFid),
+                intQuery("acMaxCool", acDev, acMaxFid),
+                intQuery("acDual", acDev, acDualFid),
+                intQuery("acFan", acDev, acFanFid),
+                intQuery("acCycle", acDev, acCycleFid),
+                intQuery("acDefFront", acDev, acDefFrontFid),
+                intQuery("acDefRear", acDev, acDefRearFid),
+                intQuery("acPurif", acDev, acPurifFid),
+                intQuery("seatDV", settingDev, seatDVFid),
+                intQuery("seatDH", settingDev, seatDHFid),
+                intQuery("seatPV", settingDev, seatPVFid),
+                intQuery("seatPH", settingDev, seatPHFid)
+            ),
+            priority = priority
+        ) ?: return LiveTelemetryReading()
+
+        return parseClimateSection(b2)
+    }
+
+    private fun parseClimateSection(all: Map<String, String>): LiveTelemetryReading {
+        fun rInt(key: String): Int? = all[key]?.let { parseParcelInt(it) }
+        return LiveTelemetryReading(
+            acOn = parseBool01(rInt("acPower")),
+            acTargetTempC = rInt("acTempMain")?.takeIf { it in 15..34 },
+            acPassengerTempC = rInt("acTempPass")?.takeIf { it in 15..34 },
+            acAutoMode = when (rInt("acAuto")) {
+                0 -> true
+                1 -> false
+                else -> null
+            },
+            acCompressorOn = parseBool01(rInt("acComp")),
+            acMaxCool = parseBool01(rInt("acMaxCool")),
+            acDualZone = parseBool01(rInt("acDual")),
+            acFanLevel = rInt("acFan")?.takeIf { it in 0..7 },
+            acCycleMode = AcCycleMode.fromSdk(rInt("acCycle")),
+            acFrontDefrost = parseBool01(rInt("acDefFront")),
+            acRearDefrost = parseBool01(rInt("acDefRear")),
+            acAirPurifier = parseBool01(rInt("acPurif")),
+            seatDriverVentLevel = sdkToSeatLevel(rInt("seatDV")),
+            seatDriverHeatLevel = sdkToSeatLevel(rInt("seatDH")),
+            seatPassVentLevel = sdkToSeatLevel(rInt("seatPV")),
+            seatPassHeatLevel = sdkToSeatLevel(rInt("seatPH"))
+        )
+    }
+
+    private fun parseControlsSection(all: Map<String, String>): LiveTelemetryReading {
+        fun rInt(key: String): Int? = all[key]?.let { parseParcelInt(it) }
+        val wFl = rInt("wFl")?.takeIf { it in 0..100 }
+        val wFr = rInt("wFr")?.takeIf { it in 0..100 }
+        val wRl = rInt("wRl")?.takeIf { it in 0..100 }
+        val wRr = rInt("wRr")?.takeIf { it in 0..100 }
+        val winLevels = if (wFl != null || wFr != null || wRl != null || wRr != null) {
+            mapOf("FL" to (wFl ?: 0), "FR" to (wFr ?: 0), "RL" to (wRl ?: 0), "RR" to (wRr ?: 0))
+        } else {
+            null
+        }
+        return LiveTelemetryReading(
+            driveMode = decodeDriveMode(rInt("driveMode"), rInt("roadSurf")),
+            evHevMode = decodeEnergyMode(rInt("evHev")) ?: decodeEnergyMode(rInt("evHev50")),
+            highRegen = decodeRegenHigh(rInt("regen"), regenStandardVal, regenLargeVal),
+            steeringFeel = decodeSteeringFeel(rInt("steer")),
+            brakeFeel = decodeBrakeFeel(rInt("brake")),
+            laneAssistMode = decodeLaneAssistMode(rInt("lksMode")),
+            laneAssistFeel = decodeLaneAssistFeel(rInt("lksSens")),
+            socTargetPercent = rInt("socTarget")?.takeIf { it in 0..80 },
+            sunroofPercent = rInt("sunroof")?.takeIf { it in 0..100 } ?: rInt("sunroofAlt")?.takeIf { it in 0..100 },
+            sunshadePercent = rInt("sunshade")?.takeIf { it in 0..100 },
+            trunkOpen = parseBool01(rInt("trunk")),
+            doorsLocked = when (rInt("lockDoor") ?: rInt("lockOta")) {
+                1 -> false
+                2 -> true
+                else -> null
+            },
+            windowLevels = winLevels
+        )
+    }
+
+    /**
      * Reads complete live DM-i telemetry directly from the car's `autoservice` binder using
      * 4 compact batched ADB shell calls instead of 55+ sequential roundtrips.
+     *
+     * When [onPartial] is supplied, each completed batch is emitted immediately so the UI
+     * updates autonomy, climate, and button states progressively instead of waiting for all 4 batches.
      */
-    suspend fun readLiveTelemetry(): LiveTelemetryReading {
+    suspend fun readLiveTelemetry(
+        priority: Boolean = false,
+        includeEcoSetting: Boolean = false,
+        onPartial: ((LiveTelemetryReading) -> Unit)? = null
+    ): LiveTelemetryReading {
         val statDev = dev("STATISTIC", DEV_STATISTIC)
         val instDev = dev("INSTRUMENT", DEV_INSTRUMENT)
         val bodyDev = dev("BODYWORK", DEV_BODYWORK)
@@ -1872,7 +2103,9 @@ class BydAutoserviceBridge(
         val lksSensFid = fid(listOf("ADAS_LKS_SENSITIVITY"), mustBeSet = false)?.second ?: FID_LKS_SENSITIVITY_READ
         val sunroofPctFid = fid(listOf("BODYWORK_MOON_ROOF_OPEN_PERCENT"), mustBeSet = false)?.second ?: FID_SUNROOF_OPEN_PERCENT_READ
 
-        // --- Batch 1: Core Powertrain, Battery, Range, 12V, TPMS (~980 bytes) ---
+        val nowMs = System.currentTimeMillis()
+
+        // --- Batch 1: Core Powertrain, Battery, Range, 12V, TPMS ---
         val b1 = runTelemetryBatch(
             listOf(
                 intQuery("gear", DEV_GEARBOX, FID_GEAR_AUTO_MODE),
@@ -1891,10 +2124,101 @@ class BydAutoserviceBridge(
                 intQuery("tpmsFr", bodyDev, FID_TIRE_KPA_FR),
                 intQuery("tpmsRl", bodyDev, FID_TIRE_KPA_RL),
                 intQuery("tpmsRr", bodyDev, FID_TIRE_KPA_RR)
-            )
+            ),
+            priority = priority
         ) ?: return LiveTelemetryReading()
 
-        // --- Batch 2: Climate (A/C) & Front Seats (~980 bytes) ---
+        fun b1Int(key: String): Int? = b1[key]?.let { parseParcelInt(it) }
+        fun b1Dbl(key: String): Double? = b1[key]?.let { parseParcelNumber(it) }
+        fun b1Num(key: String): Double? = b1Dbl(key) ?: b1Int(key)?.toDouble()
+
+        val gear = decodeGear(b1Int("gear"))
+
+        // Exact SoC % (CANFD primary; CAN fallback only if needed & not on cooldown)
+        var socRaw = b1Dbl("soc")?.takeIf { it in 0.0..100.0 }
+            ?: b1Int("soc")?.toDouble()?.takeIf { it in 0.0..100.0 }
+        if (socRaw == null && gear != null && nowMs >= canSocFallbackCooldownUntilMs) {
+            socRaw = (if (priority) getDouble(statDev, FID_CAN_SOC) else getDoubleBackground(statDev, FID_CAN_SOC))
+                ?.takeIf { it in 0.0..100.0 }
+            if (socRaw == null) canSocFallbackCooldownUntilMs = nowMs + 60_000L
+        }
+
+        // EV Driving Range (km)
+        var evRange = b1Int("evRange")?.takeIf { it in 0..2000 }
+        if (evRange == null && gear != null && nowMs >= canRangeFallbackCooldownUntilMs) {
+            evRange = (if (priority) getIntPriority(statDev, FID_CAN_RANGE) else getIntBackground(statDev, FID_CAN_RANGE))
+                ?.takeIf { it in 0..2000 }
+            if (evRange == null) canRangeFallbackCooldownUntilMs = nowMs + 60_000L
+        }
+
+        // Fuel Driving Range (km) & Fuel Tank %
+        val fuelRange = b1Num("fuelRange")?.toInt()?.takeIf { it in 0..2500 }
+            ?: b1Num("fuelRangeYun")?.toInt()?.takeIf { it in 0..2500 }
+        val fuelPct = b1Num("fuelPct")?.toInt()?.takeIf { it in 0..100 }
+
+        // Charging, Speed, Live Power kW, Remaining kWh
+        val isCharging = parseBool01(b1Int("chg"))
+        val speed = b1Dbl("speed")?.takeIf { it in 0.0..300.0 }?.toFloat()
+        val powerKw = b1Int("powerKw")?.takeIf { it in -200..350 }?.toFloat()
+        val remainKwh = b1Dbl("remainKwh")?.takeIf { it in 0.0..200.0 }?.toFloat()
+        val outTemp = b1Int("outTemp")?.takeIf { it in -40..70 }
+
+        // 12V Battery Voltage
+        val rawVolt = b1Num("volt12v")
+        val volts12v = when {
+            rawVolt == null -> null
+            rawVolt in 8.0..16.5 -> rawVolt.toFloat()
+            rawVolt in 80.0..165.0 -> (rawVolt / 10.0).toFloat()
+            rawVolt in 8000.0..16500.0 -> (rawVolt / 1000.0).toFloat()
+            else -> null
+        }
+
+        // 4-wheel TPMS (dev 1001 kPa primary; instrument tenths-of-PSI fallback with 60s cooldown)
+        val rawKpa = listOf("tpmsFl", "tpmsFr", "tpmsRl", "tpmsRr")
+            .mapNotNull { b1Int(it)?.takeIf { kpa -> kpa in 50..500 } }
+        val (tpmsPsi, tpmsBar) = if (rawKpa.size == 4) {
+            rawKpa.map { Math.round(it * 0.145038).toInt() } to rawKpa.map { it / 100f }
+        } else if (nowMs >= tpmsFallbackCooldownUntilMs) {
+            val corners = listOf("LF", "RF", "LB", "RB")
+            val instQueries = corners.mapNotNull { c ->
+                val tfid = fid(listOf("INSTRUMENT_2IN1_${c}_TYRE_PRESSURE"), mustBeSet = false)?.second
+                tfid?.let { intQuery("t_$c", instDev, it) }
+            }
+            val rawTenths = if (instQueries.size == 4) {
+                val tMap = runTelemetryBatch(instQueries, priority = priority).orEmpty()
+                corners.mapNotNull { c -> tMap["t_$c"]?.let { parseParcelInt(it) }?.takeIf { it in 50..800 } }
+            } else {
+                emptyList()
+            }
+            if (rawTenths.size == 4) {
+                rawTenths.map { Math.round(it / 10.0).toInt() } to rawTenths.map { ((it / 10.0) * 0.0689476).toFloat() }
+            } else {
+                tpmsFallbackCooldownUntilMs = nowMs + 60_000L
+                null to null
+            }
+        } else {
+            null to null
+        }
+
+        val partial1 = LiveTelemetryReading(
+            socPercent = socRaw?.toInt(),
+            socExactPercent = socRaw?.toFloat(),
+            evRangeKm = evRange,
+            fuelRangeKm = fuelRange,
+            fuelPercent = fuelPct,
+            gear = gear,
+            isCharging = isCharging,
+            speedKmh = speed,
+            powerKw = powerKw,
+            remainKwh = remainKwh,
+            battery12vVolts = volts12v,
+            outsideTempC = outTemp,
+            tpmsPsi = tpmsPsi,
+            tpmsBar = tpmsBar
+        )
+        onPartial?.invoke(partial1)
+
+        // --- Batch 2: Climate (A/C) & Front Seats ---
         val b2 = runTelemetryBatch(
             listOf(
                 intQuery("acPower", acDev, FID_AC_POWER_STATE),
@@ -1913,10 +2237,13 @@ class BydAutoserviceBridge(
                 intQuery("seatDH", settingDev, seatDHFid),
                 intQuery("seatPV", settingDev, seatPVFid),
                 intQuery("seatPH", settingDev, seatPHFid)
-            )
+            ),
+            priority = priority
         ) ?: emptyMap()
+        val partial2 = parseClimateSection(b2)
+        if (b2.isNotEmpty()) onPartial?.invoke(partial2)
 
-        // --- Batch 3: Driving, ADAS & Bodywork (~1,150 bytes) ---
+        // --- Batch 3: Driving, ADAS & Bodywork ---
         val b3 = runTelemetryBatch(
             listOf(
                 intQuery("driveMode", energyDev, FID_DRIVE_MODE_READ),
@@ -1939,10 +2266,13 @@ class BydAutoserviceBridge(
                 intQuery("wFr", bodyDev, FID_WINDOW_FR_READ),
                 intQuery("wRl", bodyDev, FID_WINDOW_RL_READ),
                 intQuery("wRr", bodyDev, FID_WINDOW_RR_READ)
-            )
+            ),
+            priority = priority
         ) ?: emptyMap()
+        val partial3 = parseControlsSection(b3)
+        if (b3.isNotEmpty()) onPartial?.invoke(partial3)
 
-        // --- Batch 4: Consumption, Odometer, Settings & Protocol (~560 bytes) ---
+        // --- Batch 4: Consumption, Odometer & Protocol (settings query only on diagnostics!) ---
         val b4Queries = mutableListOf(
             dblQuery("instFuel", statDev, instFuelFid),
             dblQuery("avg50Fuel", statDev, avg50FuelFid),
@@ -1950,193 +2280,77 @@ class BydAutoserviceBridge(
             dblQuery("elecCon", statDev, elecConFid),
             dblQuery("elecConTot", statDev, elecConTotFid),
             dblQuery("instEv", statDev, instEvFid),
-            intQuery("odo", statDev, odoFid),
-            TelemetryQuery("ecoSet", "settings get global key_eco_sport_state")
+            intQuery("odo", statDev, odoFid)
         )
+        if (includeEcoSetting) {
+            b4Queries.add(TelemetryQuery("ecoSet", "settings get global key_eco_sport_state"))
+        }
         if (cachedProtocol == null) {
             b4Queries.add(TelemetryQuery("proto", "getprop ro.car.protocol"))
         }
-        val b4 = runTelemetryBatch(b4Queries) ?: emptyMap()
+        val b4 = runTelemetryBatch(b4Queries, priority = priority) ?: emptyMap()
 
-        val all = LinkedHashMap<String, String>(b1.size + b2.size + b3.size + b4.size).apply {
-            putAll(b1)
-            putAll(b2)
-            putAll(b3)
-            putAll(b4)
-        }
-        fun rInt(key: String): Int? = all[key]?.let { parseParcelInt(it) }
-        fun rDbl(key: String): Double? = all[key]?.let { parseParcelNumber(it) }
-        fun rNum(key: String): Double? = rDbl(key) ?: rInt(key)?.toDouble()
+        fun b4Int(key: String): Int? = b4[key]?.let { parseParcelInt(it) }
+        fun b4Dbl(key: String): Double? = b4[key]?.let { parseParcelNumber(it) }
+        fun b4Num(key: String): Double? = b4Dbl(key) ?: b4Int(key)?.toDouble()
 
-        val proto = (all["proto"]?.trim()?.also { cachedProtocol = it }) ?: cachedProtocol.orEmpty()
-        val gear = decodeGear(rInt("gear"))
-
-        // Exact SoC % (CANFD primary; CAN fallback only if needed)
-        val socRaw = rDbl("soc")?.takeIf { it in 0.0..100.0 }
-            ?: rInt("soc")?.toDouble()?.takeIf { it in 0.0..100.0 }
-            ?: if (gear != null) getDouble(statDev, FID_CAN_SOC)?.takeIf { it in 0.0..100.0 } else null
-
-        // EV Driving Range (km)
-        val evRange = rInt("evRange")?.takeIf { it in 0..2000 }
-            ?: if (gear != null) getInt(statDev, FID_CAN_RANGE)?.takeIf { it in 0..2000 } else null
-
-        // Fuel Driving Range (km) & Fuel Tank %
-        val fuelRange = rNum("fuelRange")?.toInt()?.takeIf { it in 0..2500 }
-            ?: rNum("fuelRangeYun")?.toInt()?.takeIf { it in 0..2500 }
-        val fuelPct = rNum("fuelPct")?.toInt()?.takeIf { it in 0..100 }
-
-        // Charging, Speed, Live Power kW, Remaining kWh
-        val isCharging = parseBool01(rInt("chg"))
-        val speed = rDbl("speed")?.takeIf { it in 0.0..300.0 }?.toFloat()
-        val powerKw = rInt("powerKw")?.takeIf { it in -200..350 }?.toFloat()
-        val remainKwh = rDbl("remainKwh")?.takeIf { it in 0.0..200.0 }?.toFloat()
-
-        // Outside Temp & Granular A/C
-        val outTemp = rInt("outTemp")?.takeIf { it in -40..70 }
-        val acPower = parseBool01(rInt("acPower"))
-        val acTarget = rInt("acTempMain")?.takeIf { it in 15..34 }
-        val acPassTemp = rInt("acTempPass")?.takeIf { it in 15..34 }
-        val acAutoMode = when (rInt("acAuto")) {
-            0 -> true
-            1 -> false
-            else -> null
-        }
-        val acCompressor = parseBool01(rInt("acComp"))
-        val acMaxCool = parseBool01(rInt("acMaxCool"))
-        val acDualZone = parseBool01(rInt("acDual"))
-        val acFanLevel = rInt("acFan")?.takeIf { it in 0..7 }
-        val acCycleMode = AcCycleMode.fromSdk(rInt("acCycle"))
-        val acFrontDefrost = parseBool01(rInt("acDefFront"))
-        val acRearDefrost = parseBool01(rInt("acDefRear"))
-        val acPurifier = parseBool01(rInt("acPurif"))
-
-        // Front Seats (0=off, 1=lvl1, 2=lvl2 via SDK 1..3)
-        val seatDriverVent = sdkToSeatLevel(rInt("seatDV"))
-        val seatDriverHeat = sdkToSeatLevel(rInt("seatDH"))
-        val seatPassVent = sdkToSeatLevel(rInt("seatPV"))
-        val seatPassHeat = sdkToSeatLevel(rInt("seatPH"))
-
-        // 12V Battery Voltage
-        val rawVolt = rNum("volt12v")
-        val volts12v = when {
-            rawVolt == null -> null
-            rawVolt in 8.0..16.5 -> rawVolt.toFloat()
-            rawVolt in 80.0..165.0 -> (rawVolt / 10.0).toFloat()
-            rawVolt in 8000.0..16500.0 -> (rawVolt / 1000.0).toFloat()
-            else -> null
-        }
-
-        // 4-wheel TPMS (dev 1001 kPa primary; instrument tenths-of-PSI fallback only if needed)
-        val rawKpa = listOf("tpmsFl", "tpmsFr", "tpmsRl", "tpmsRr")
-            .mapNotNull { rInt(it)?.takeIf { kpa -> kpa in 50..500 } }
-        val (tpmsPsi, tpmsBar) = if (rawKpa.size == 4) {
-            rawKpa.map { Math.round(it * 0.145038).toInt() } to rawKpa.map { it / 100f }
-        } else {
-            val corners = listOf("LF", "RF", "LB", "RB")
-            val instQueries = corners.mapNotNull { c ->
-                val tfid = fid(listOf("INSTRUMENT_2IN1_${c}_TYRE_PRESSURE"), mustBeSet = false)?.second
-                tfid?.let { intQuery("t_$c", instDev, it) }
-            }
-            val rawTenths = if (instQueries.size == 4) {
-                val tMap = runTelemetryBatch(instQueries).orEmpty()
-                corners.mapNotNull { c -> tMap["t_$c"]?.let { parseParcelInt(it) }?.takeIf { it in 50..800 } }
-            } else {
-                emptyList()
-            }
-            if (rawTenths.size == 4) {
-                rawTenths.map { Math.round(it / 10.0).toInt() } to rawTenths.map { ((it / 10.0) * 0.0689476).toFloat() }
-            } else {
-                null to null
-            }
-        }
-
-        // Driving, Energy, ADAS, Body states
-        val liveDriveMode = decodeDriveMode(rInt("driveMode"), rInt("roadSurf"))
-        val liveEvHev = decodeEnergyMode(rInt("evHev")) ?: decodeEnergyMode(rInt("evHev50"))
-        val liveHighRegen = decodeRegenHigh(rInt("regen"), regenStandardVal, regenLargeVal)
-        val liveSteering = decodeSteeringFeel(rInt("steer"))
-        val liveBrake = decodeBrakeFeel(rInt("brake"))
-        val liveLaneMode = decodeLaneAssistMode(rInt("lksMode"))
-        val liveLaneFeel = decodeLaneAssistFeel(rInt("lksSens"))
-        val liveSocTarget = rInt("socTarget")?.takeIf { it in 0..80 }
-
-        val sunroofPct = rInt("sunroof")?.takeIf { it in 0..100 } ?: rInt("sunroofAlt")?.takeIf { it in 0..100 }
-        val sunshadePct = rInt("sunshade")?.takeIf { it in 0..100 }
-        val trunkOpen = parseBool01(rInt("trunk"))
-        val doorsLocked = when (rInt("lockDoor") ?: rInt("lockOta")) {
-            1 -> false
-            2 -> true
-            else -> null
-        }
-
-        val wFl = rInt("wFl")?.takeIf { it in 0..100 }
-        val wFr = rInt("wFr")?.takeIf { it in 0..100 }
-        val wRl = rInt("wRl")?.takeIf { it in 0..100 }
-        val wRr = rInt("wRr")?.takeIf { it in 0..100 }
-        val winLevels = if (wFl != null || wFr != null || wRl != null || wRr != null) {
-            mapOf("FL" to (wFl ?: 0), "FR" to (wFr ?: 0), "RL" to (wRl ?: 0), "RR" to (wRr ?: 0))
-        } else {
-            null
-        }
-
-        // Fuel & Electric Consumption (L/100km & kWh/100km)
-        val instFuel = rNum("instFuel")?.takeIf { it in 0.1..50.0 }?.toFloat()
-        val avg50Fuel = (rNum("avg50Fuel")?.takeIf { it in 0.1..40.0 }
-            ?: rNum("avg50FuelAlt")?.takeIf { it in 0.1..40.0 })?.toFloat()
-        val instElec = (rNum("elecCon")?.takeIf { it in 1.0..80.0 }
-            ?: rNum("elecConTot")?.takeIf { it in 1.0..80.0 }
-            ?: rNum("instEv")?.takeIf { it in 1.0..80.0 })?.toFloat()
-
-        val ecoState = all["ecoSet"]?.trim()?.toIntOrNull()
-        val odometerKm = rNum("odo")?.takeIf { it in 0.0..2_000_000.0 }?.toFloat()
+        val proto = (b4["proto"]?.trim()?.also { cachedProtocol = it }) ?: cachedProtocol.orEmpty()
+        val instFuel = b4Num("instFuel")?.takeIf { it in 0.1..50.0 }?.toFloat()
+        val avg50Fuel = (b4Num("avg50Fuel")?.takeIf { it in 0.1..40.0 }
+            ?: b4Num("avg50FuelAlt")?.takeIf { it in 0.1..40.0 })?.toFloat()
+        val instElec = (b4Num("elecCon")?.takeIf { it in 1.0..80.0 }
+            ?: b4Num("elecConTot")?.takeIf { it in 1.0..80.0 }
+            ?: b4Num("instEv")?.takeIf { it in 1.0..80.0 })?.toFloat()
+        val ecoState = b4["ecoSet"]?.trim()?.toIntOrNull()
+        val odometerKm = b4Num("odo")?.takeIf { it in 0.0..2_000_000.0 }?.toFloat()
 
         return LiveTelemetryReading(
-            socPercent = socRaw?.toInt(),
-            socExactPercent = socRaw?.toFloat(),
-            evRangeKm = evRange,
-            fuelRangeKm = fuelRange,
-            fuelPercent = fuelPct,
-            gear = gear,
-            isCharging = isCharging,
-            speedKmh = speed,
-            powerKw = powerKw,
-            remainKwh = remainKwh,
-            battery12vVolts = volts12v,
-            outsideTempC = outTemp,
-            acOn = acPower,
-            acAutoMode = acAutoMode,
-            acCompressorOn = acCompressor,
-            acMaxCool = acMaxCool,
-            acDualZone = acDualZone,
-            acTargetTempC = acTarget,
-            acPassengerTempC = acPassTemp,
-            acFanLevel = acFanLevel,
-            acCycleMode = acCycleMode,
-            acFrontDefrost = acFrontDefrost,
-            acRearDefrost = acRearDefrost,
-            acAirPurifier = acPurifier,
-            seatDriverVentLevel = seatDriverVent,
-            seatDriverHeatLevel = seatDriverHeat,
-            seatPassVentLevel = seatPassVent,
-            seatPassHeatLevel = seatPassHeat,
-            tpmsPsi = tpmsPsi,
-            tpmsBar = tpmsBar,
+            socPercent = partial1.socPercent,
+            socExactPercent = partial1.socExactPercent,
+            evRangeKm = partial1.evRangeKm,
+            fuelRangeKm = partial1.fuelRangeKm,
+            fuelPercent = partial1.fuelPercent,
+            gear = partial1.gear,
+            isCharging = partial1.isCharging,
+            speedKmh = partial1.speedKmh,
+            powerKw = partial1.powerKw,
+            remainKwh = partial1.remainKwh,
+            battery12vVolts = partial1.battery12vVolts,
+            outsideTempC = partial1.outsideTempC,
+            acOn = partial2.acOn,
+            acAutoMode = partial2.acAutoMode,
+            acCompressorOn = partial2.acCompressorOn,
+            acMaxCool = partial2.acMaxCool,
+            acDualZone = partial2.acDualZone,
+            acTargetTempC = partial2.acTargetTempC,
+            acPassengerTempC = partial2.acPassengerTempC,
+            acFanLevel = partial2.acFanLevel,
+            acCycleMode = partial2.acCycleMode,
+            acFrontDefrost = partial2.acFrontDefrost,
+            acRearDefrost = partial2.acRearDefrost,
+            acAirPurifier = partial2.acAirPurifier,
+            seatDriverVentLevel = partial2.seatDriverVentLevel,
+            seatDriverHeatLevel = partial2.seatDriverHeatLevel,
+            seatPassVentLevel = partial2.seatPassVentLevel,
+            seatPassHeatLevel = partial2.seatPassHeatLevel,
+            tpmsPsi = partial1.tpmsPsi,
+            tpmsBar = partial1.tpmsBar,
             instantFuelLPer100Km = instFuel,
             avgFuel50KmLPer100Km = avg50Fuel,
             instantElecKwhPer100Km = instElec,
-            driveMode = liveDriveMode,
-            evHevMode = liveEvHev,
-            highRegen = liveHighRegen,
-            steeringFeel = liveSteering,
-            brakeFeel = liveBrake,
-            laneAssistMode = liveLaneMode,
-            laneAssistFeel = liveLaneFeel,
-            socTargetPercent = liveSocTarget,
-            sunroofPercent = sunroofPct,
-            sunshadePercent = sunshadePct,
-            trunkOpen = trunkOpen,
-            doorsLocked = doorsLocked,
-            windowLevels = winLevels,
+            driveMode = partial3.driveMode,
+            evHevMode = partial3.evHevMode,
+            highRegen = partial3.highRegen,
+            steeringFeel = partial3.steeringFeel,
+            brakeFeel = partial3.brakeFeel,
+            laneAssistMode = partial3.laneAssistMode,
+            laneAssistFeel = partial3.laneAssistFeel,
+            socTargetPercent = partial3.socTargetPercent,
+            sunroofPercent = partial3.sunroofPercent,
+            sunshadePercent = partial3.sunshadePercent,
+            trunkOpen = partial3.trunkOpen,
+            doorsLocked = partial3.doorsLocked,
+            windowLevels = partial3.windowLevels,
             ecoSportSetting = ecoState,
             odometerKm = odometerKm,
             protocol = proto
