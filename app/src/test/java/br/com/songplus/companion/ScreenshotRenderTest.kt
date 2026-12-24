@@ -35,15 +35,15 @@ class ScreenshotRenderTest {
     fun renderLauncherV2AllContextsAndEditMode() {
         val prefs = AppPrefs(ApplicationProvider.getApplicationContext())
 
-        // 0. Default Ocean Translúcido spatial cockpit (Parked P + Expanded Autonomy + Road Mode D)
+        // 0. Default Ocean Translúcido spatial cockpit (Expanded Autonomy default + Collapsed + Road Mode D)
         prefs.cockpitTheme = CockpitTheme.OCEAN_SPATIAL.key
         val oceanActivity = Robolectric.buildActivity(LauncherActivity::class.java).setup().get()
         renderAndSave(oceanActivity, 1280, 720, "launcher_ocean_default.png")
         assertTrue("launcher_ocean_default.png missing or tiny", File(outDir, "launcher_ocean_default.png").length() > 4096)
 
-        oceanActivity.findViewById<View>(R.id.btnOceanAutonomyExpand).performClick()
         oceanActivity.findViewById<View>(R.id.btnOceanSoc50).performClick()
-        oceanActivity.findViewById<View>(R.id.btnOceanLaneBoth).performClick()
+        oceanActivity.findViewById<View>(R.id.btnOceanLkaToggle).performClick()
+        oceanActivity.findViewById<View>(R.id.btnOceanSteerSport).performClick()
         renderAndSave(oceanActivity, 1280, 720, "launcher_ocean_autonomy_expanded.png")
         assertTrue("launcher_ocean_autonomy_expanded.png missing or tiny", File(outDir, "launcher_ocean_autonomy_expanded.png").length() > 4096)
         oceanActivity.findViewById<View>(R.id.btnOceanAutonomyExpand).performClick()

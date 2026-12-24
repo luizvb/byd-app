@@ -103,7 +103,7 @@ class LauncherActivity : AppCompatActivity() {
     private var activeSection: HomeSection = HomeSection.COCKPIT
     private var activeTheme: CockpitTheme = CockpitTheme.OCEAN_SPATIAL
     private var oceanRoadPreviewOverride: Boolean? = null
-    private var oceanAutonomyExpanded: Boolean = false
+    private var oceanAutonomyExpanded: Boolean = true
     private var lastObservedLiveGear: String? = null
     private lateinit var climateController: ClimateAndSeatsController
     private lateinit var oceanClimateController: OceanClimateAndSeatsController
@@ -764,8 +764,8 @@ class LauncherActivity : AppCompatActivity() {
         binding.oceanParkedOverlay.visibility = if (inRoadMode) View.GONE else View.VISIBLE
         binding.oceanRoadOverlay.visibility = if (inRoadMode) View.VISIBLE else View.GONE
 
-        binding.tvOceanStatusGear.text = "${s.gear} · "
-        binding.tvOceanStatusTemp.text = " · ${s.outsideTempC}°C"
+        val avgTpmsBar = if (s.tpmsBar.isNotEmpty()) s.tpmsBar.average().toFloat() else 0f
+        binding.tvOceanStatusTpms.text = "TPMS ${"%.2f".format(ptBr, avgTpmsBar)} bar"
         binding.tvOceanTotalRange.text = s.totalRangeKm.toString()
         binding.tvOceanConsumption.text = consumptionTxt
 
@@ -788,13 +788,6 @@ class LauncherActivity : AppCompatActivity() {
 
         binding.tvOceanElecRate.text = "${"%.1f".format(ptBr, s.consumptionKwhPer100)} kWh/100km"
         binding.tvOceanBatteryKwh.text = "${"%.1f".format(ptBr, s.remainingBatteryKwh())} kWh rest."
-        val costKm = s.estimatedCostPerKmBrl(prefs.gasPriceBrl, prefs.acTariffBrl)
-        binding.tvOceanCostPerKm.text = "R$ ${"%.2f".format(ptBr, costKm)}/km"
-        binding.tvOceanAvg50Km.text = if (prefs.showKmPerLiter) {
-            "${"%.1f".format(ptBr, s.avg50KmPerL)} km/L"
-        } else {
-            "${"%.1f".format(ptBr, s.avgFuel50KmLPer100Km)} L/100"
-        }
 
         fun styleOceanTrackBtn(view: TextView, active: Boolean, activeBg: Int) {
             setBgIfChanged(view, if (active) activeBg else 0)
@@ -807,16 +800,20 @@ class LauncherActivity : AppCompatActivity() {
         styleOceanTrackBtn(binding.btnOceanSoc50, s.socTargetPercent == 50, R.drawable.bg_ocean_btn_cyan_sm)
         styleOceanTrackBtn(binding.btnOceanSoc70, s.socTargetPercent == 70, R.drawable.bg_ocean_btn_cyan_sm)
 
-        val laneMode = s.laneAssistMode
-        val isLaneOff = laneMode.equals("Off", ignoreCase = true)
-        val isLaneWarn = laneMode.equals("Avisos", ignoreCase = true) || laneMode.equals("Aviso", ignoreCase = true)
-        val isLaneKeep = laneMode.equals("Manutencao", ignoreCase = true) || laneMode.equals("Manutenção", ignoreCase = true)
-        val isLaneBoth = laneMode.equals("Ambos", ignoreCase = true)
+        val isLkaActive = !s.laneAssistMode.equals("Off", ignoreCase = true)
+        setBgIfChanged(
+            binding.btnOceanLkaToggle,
+            if (isLkaActive) R.drawable.bg_ocean_btn_mint else R.drawable.bg_ocean_btn_ghost_sm
+        )
+        val lkaFg = if (isLkaActive) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_MUTED
+        setTextColorIfChanged(binding.tvOceanLkaLabel, lkaFg)
+        setTextColorIfChanged(binding.tvOceanLkaState, lkaFg)
+        binding.tvOceanLkaLabel.typeface = HmiFonts.sans(isLkaActive)
+        binding.tvOceanLkaState.text = if (isLkaActive) "Ativo" else "Off"
 
-        styleOceanTrackBtn(binding.btnOceanLaneOff, isLaneOff, R.drawable.bg_ocean_btn_mint)
-        styleOceanTrackBtn(binding.btnOceanLaneWarn, isLaneWarn, R.drawable.bg_ocean_btn_mint)
-        styleOceanTrackBtn(binding.btnOceanLaneKeep, isLaneKeep, R.drawable.bg_ocean_btn_mint)
-        styleOceanTrackBtn(binding.btnOceanLaneBoth, isLaneBoth, R.drawable.bg_ocean_btn_mint)
+        val isSteerSport = s.steeringFeel.equals("Sport", ignoreCase = true)
+        styleOceanTrackBtn(binding.btnOceanSteerComfort, !isSteerSport, R.drawable.bg_ocean_btn_cyan_sm)
+        styleOceanTrackBtn(binding.btnOceanSteerSport, isSteerSport, R.drawable.bg_ocean_btn_cyan_sm)
 
         fun styleOceanDrive(view: TextView, active: Boolean) {
             setBgIfChanged(view, if (active) R.drawable.bg_ocean_btn_cyan else R.drawable.bg_ocean_btn_ghost)
@@ -1155,10 +1152,12 @@ class LauncherActivity : AppCompatActivity() {
         binding.btnOceanSoc30.setOnClickListener { runVehicleAction(VehicleAction.SOC_TARGET_30) }
         binding.btnOceanSoc50.setOnClickListener { runVehicleAction(VehicleAction.SOC_TARGET_50) }
         binding.btnOceanSoc70.setOnClickListener { runVehicleAction(VehicleAction.SOC_TARGET_70) }
-        binding.btnOceanLaneOff.setOnClickListener { runVehicleAction(VehicleAction.LKA_OFF) }
-        binding.btnOceanLaneWarn.setOnClickListener { runVehicleAction(VehicleAction.LANE_ASSIST_WARNING) }
-        binding.btnOceanLaneKeep.setOnClickListener { runVehicleAction(VehicleAction.LANE_ASSIST_KEEP) }
-        binding.btnOceanLaneBoth.setOnClickListener { runVehicleAction(VehicleAction.LANE_ASSIST_BOTH) }
+        binding.btnOceanLkaToggle.setOnClickListener {
+            val isLkaActive = !activeStateStore().current.laneAssistMode.equals("Off", ignoreCase = true)
+            runVehicleAction(if (isLkaActive) VehicleAction.LKA_OFF else VehicleAction.LANE_ASSIST_KEEP)
+        }
+        binding.btnOceanSteerComfort.setOnClickListener { runVehicleAction(VehicleAction.STEERING_COMFORT) }
+        binding.btnOceanSteerSport.setOnClickListener { runVehicleAction(VehicleAction.STEERING_SPORT) }
         binding.btnOceanParkedGearStatus.setOnClickListener { toggleOceanRoadPreview() }
         binding.tvOceanConsumption.setOnClickListener(toggleKmLUnit)
         binding.tvOceanBattery12v.setOnClickListener { triggerLiveTelemetrySync() }
