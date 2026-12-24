@@ -34,6 +34,7 @@ class FloatingOverlayManager(private val context: Context) {
     private var telemetryPrimaryText: TextView? = null
     private var telemetrySecondaryText: TextView? = null
     private val splitResizeOverlay = SplitResizeOverlay(context)
+    private val splitAppOverlay = SplitAppOverlay(context)
 
     fun canDrawOverlays(): Boolean = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
 
@@ -362,10 +363,20 @@ class FloatingOverlayManager(private val context: Context) {
 
     fun isSplitResizeHandleVisible(): Boolean = splitResizeOverlay.isVisible()
 
+    fun showOrUpdateSplitAppOverlay(
+        session: br.com.songplus.companion.split.ActiveSplitSession,
+        callbacks: SplitAppOverlay.Callbacks
+    ): Boolean = splitAppOverlay.showOrUpdate(session, callbacks)
+
+    fun hideSplitAppOverlay() = splitAppOverlay.hide()
+
+    fun isSplitAppOverlayVisible(): Boolean = splitAppOverlay.isVisible()
+
     fun releaseAll() {
         hideQuickButton()
         hideTelemetryMini()
         hideTripSummaryOverlay()
         hideSplitResizeHandle()
+        hideSplitAppOverlay()
     }
 }

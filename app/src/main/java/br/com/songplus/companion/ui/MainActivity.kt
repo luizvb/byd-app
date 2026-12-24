@@ -137,6 +137,7 @@ class MainActivity : AppCompatActivity() {
         setupAdbAndHomeControls()
         setupProfileAndOverlayControls()
         setupAutomationControls()
+        setupSplitControls()
         setupClimateControls()
         setupTripsAndCameraControls()
         setupConnectedAndExtrasControls()
@@ -269,6 +270,7 @@ class MainActivity : AppCompatActivity() {
                 binding.btnConnectAdb.text = "Conectar agora"
             }
         }
+        refreshSplitModeStatus()
     }
 
     private fun persistTextFields() {
@@ -295,6 +297,8 @@ class MainActivity : AppCompatActivity() {
             binding.switchHighRegen.isChecked = prefs.highRegenEnabled
             binding.switchOnlyPark.isChecked = prefs.applyOnlyInPark
             binding.switchAutoBoot.isChecked = prefs.autoApplyOnBoot
+            binding.switchSplitResizeHandle.isChecked = prefs.splitResizeHandleEnabled
+            binding.switchSplitAutoBoot.isChecked = prefs.autoLaunchSplitOnBoot
 
             binding.switchHotDayStart.isChecked = prefs.hotDayStartEnabled
             binding.switchSeatAuto.isChecked = prefs.seatAutoTempEnabled
@@ -322,6 +326,7 @@ class MainActivity : AppCompatActivity() {
 
             refreshProfileInfo()
             refreshTripsSummary()
+            refreshSplitModeStatus()
             refreshPresetPillHighlights()
         } finally {
             isSyncingUi = false
@@ -668,6 +673,145 @@ class MainActivity : AppCompatActivity() {
                 binding.tvAutomationLog.text = report.summary
             }
         }
+    }
+
+    private fun setupSplitControls() {
+        fun selectSplitMode(mode: String) {
+            prefs.splitMode = mode
+            refreshPresetPillHighlights()
+            refreshSplitModeStatus()
+            toast("Modo Split salvo: ${br.com.songplus.companion.split.FreeformSplitManager.splitModeShortLabel(mode)}")
+        }
+
+        binding.btnCfgSplitNative.setOnClickListener {
+            selectSplitMode(br.com.songplus.companion.split.FreeformSplitManager.MODE_NATIVE)
+        }
+        binding.btnCfgSplitOverlay.setOnClickListener {
+            selectSplitMode(br.com.songplus.companion.split.FreeformSplitManager.MODE_OVERLAY)
+        }
+        binding.btnCfgSplitFreeform.setOnClickListener {
+            selectSplitMode(br.com.songplus.companion.split.FreeformSplitManager.MODE_FREEFORM)
+        }
+
+        binding.switchSplitResizeHandle.setOnCheckedChangeListener { _, checked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            prefs.splitResizeHandleEnabled = checked
+            companionService?.syncSplitResizeOverlay()
+            toast(if (checked) "Alça de redimensionamento: ATIVADA" else "Alça de redimensionamento: DESATIVADA")
+        }
+
+        binding.switchSplitAutoBoot.setOnCheckedChangeListener { _, checked ->
+            if (!isSyncingUi) prefs.autoLaunchSplitOnBoot = checked
+        }
+
+        binding.btnSplitTestNow.setOnClickListener {
+            val svc = companionService
+            if (svc == null) {
+                toast("Serviço ainda inicializando...")
+                return@setOnClickListener
+            }
+            val modeLabel = br.com.songplus.companion.split.FreeformSplitManager.splitModeShortLabel(prefs.splitMode)
+            binding.tvSplitLog.text = "Abrindo $modeLabel..."
+            lifecycleScope.launch {
+                val res = svc.splitManager.launchCustomSplit()
+                binding.tvSplitLog.text = res.message
+                toast(res.message.lines().firstOrNull().orEmpty().ifBlank { "Split concluído." })
+            }
+        }
+
+        binding.btnSplitConfigureApps.setOnClickListener {
+            val repo = companionService?.splitPresetRepo ?: br.com.songplus.companion.data.SplitPresetRepository(this)
+            SplitDialogs.showSplitComposerDialog(
+                context = this,
+                prefs = prefs,
+                splitPresetRepo = repo
+            ) { pkg1, pkg2, ratio, orientation ->
+                prefs.app1Package = pkg1
+                prefs.app2Package = pkg2
+                prefs.splitRatioPercent = ratio
+                prefs.splitOrientation = orientation
+                refreshSplitModeStatus()
+                refreshPresetPillHighlights()
+                val svc = companionService ?: return@showSplitComposerDialog
+                binding.tvSplitLog.text = "Abrindo Split..."
+                lifecycleScope.launch {
+                    val res = svc.splitManager.launchCustomSplit(
+                        app1Pkg = pkg1,
+                        app2Pkg = pkg2,
+                        ratioPercent = ratio,
+                        orientation = orientation
+                    )
+                    binding.tvSplitLog.text = res.message
+                    toast(res.message.lines().firstOrNull().orEmpty())
+                }
+            }
+        }
+
+        binding.btnSplitDimensions.setOnClickListener {
+            SplitDialogs.showCustomDimensionsDialog(
+                context = this,
+                prefs = prefs
+            ) {
+                refreshSplitModeStatus()
+                toast("Dimensões do Split salvas!")
+            }
+        }
+
+        binding.btnSplitGrantOverlay.setOnClickListener {
+            if (runCatching { Settings.canDrawOverlays(this) }.getOrDefault(false)) {
+                toast("Permissão 'Sobrepor a outros apps' já está ativa ✓")
+                refreshSplitModeStatus()
+                return@setOnClickListener
+            }
+            val svc = companionService
+            if (svc != null && svc.adbClient.isConnected()) {
+                lifecycleScope.launch {
+                    svc.adbClient.shell("appops set $packageName SYSTEM_ALERT_WINDOW allow", prefs.adbHost, prefs.adbPort)
+                    refreshSplitModeStatus()
+                    if (runCatching { Settings.canDrawOverlays(this@MainActivity) }.getOrDefault(false)) {
+                        toast("Permissão 'Sobrepor a outros apps' concedida via ADB ✓")
+                    } else {
+                        openOverlayPermissionSettings()
+                    }
+                }
+            } else {
+                openOverlayPermissionSettings()
+            }
+        }
+    }
+
+    private fun openOverlayPermissionSettings() {
+        runCatching {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:$packageName")
+                )
+            )
+        }.onFailure {
+            toast("Abra Configurações > Apps > Song Plus Companion > Sobrepor a outros apps.")
+        }
+    }
+
+    private fun refreshSplitModeStatus() {
+        val mode = prefs.splitMode
+        val desc = br.com.songplus.companion.split.FreeformSplitManager.splitModeDescription(mode)
+        val a11yOk = SongPlusAccessibilityService.isServiceRunning() || SongPlusAccessibilityService.isEnabledInSettings(this)
+        val adbOk = companionService?.adbClient?.isConnected() == true
+        val overlayOk = runCatching { Settings.canDrawOverlays(this) }.getOrDefault(false)
+        val app1 = br.com.songplus.companion.split.InstalledAppsCatalog.getAppLabel(this, prefs.app1Package)
+        val app2 = br.com.songplus.companion.split.InstalledAppsCatalog.getAppLabel(this, prefs.app2Package)
+
+        val prereq = when (mode) {
+            br.com.songplus.companion.split.FreeformSplitManager.MODE_NATIVE ->
+                "Acessibilidade: ${if (a11yOk) "OK ✓" else "desativada"} · ADB: ${if (adbOk) "conectado ✓" else "desconectado"}"
+            br.com.songplus.companion.split.FreeformSplitManager.MODE_OVERLAY ->
+                "Permissão Sobrepor Apps: ${if (overlayOk) "OK ✓" else "pendente"} · ADB: opcional"
+            else ->
+                "ADB local: ${if (adbOk) "conectado ✓" else "desconectado"} · Janelas Livres (modo 5)"
+        }
+        binding.tvSplitModeStatus.text =
+            "$desc\nApps: $app1 + $app2 (${prefs.splitRatioPercent}/${100 - prefs.splitRatioPercent}%) · $prereq"
     }
 
     private fun setupClimateControls() {
@@ -1252,6 +1396,20 @@ class MainActivity : AppCompatActivity() {
         stylePill(binding.btnCfgModeEco, driveMode.equals("Eco", ignoreCase = true))
         stylePill(binding.btnCfgModeNormal, driveMode.equals("Normal", ignoreCase = true))
         stylePill(binding.btnCfgModeSport, driveMode.equals("Sport", ignoreCase = true))
+
+        val splitMode = prefs.splitMode
+        stylePill(
+            binding.btnCfgSplitNative,
+            splitMode == br.com.songplus.companion.split.FreeformSplitManager.MODE_NATIVE
+        )
+        stylePill(
+            binding.btnCfgSplitOverlay,
+            splitMode == br.com.songplus.companion.split.FreeformSplitManager.MODE_OVERLAY
+        )
+        stylePill(
+            binding.btnCfgSplitFreeform,
+            splitMode == br.com.songplus.companion.split.FreeformSplitManager.MODE_FREEFORM
+        )
 
         val eqPreset = prefs.eqPreset
         listOf(

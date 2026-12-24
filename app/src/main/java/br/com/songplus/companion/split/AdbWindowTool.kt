@@ -26,6 +26,12 @@ import kotlin.math.abs
  *   app_process /system/bin br.com.songplus.companion.split.AdbWindowTool \
  *       resize <pkg1> <l1> <t1> <r1> <b1> <pkg2> <l2> <t2> <r2> <b2>
  *   app_process /system/bin br.com.songplus.companion.split.AdbWindowTool \
+ *       native_dock <pkg1> <l1> <t1> <r1> <b1>
+ *   app_process /system/bin br.com.songplus.companion.split.AdbWindowTool \
+ *       native_split <pkg1> <l1> <t1> <r1> <b1> <pkg2> <l2> <t2> <r2> <b2>
+ *   app_process /system/bin br.com.songplus.companion.split.AdbWindowTool \
+ *       native_resize <pkg1> <l1> <t1> <r1> <b1> <pkg2> <l2> <t2> <r2> <b2>
+ *   app_process /system/bin br.com.songplus.companion.split.AdbWindowTool \
  *       single <pkg> <l> <t> <r> <b>
  *   app_process /system/bin br.com.songplus.companion.split.AdbWindowTool \
  *       fullscreen <pkg>
@@ -33,7 +39,11 @@ import kotlin.math.abs
 object AdbWindowTool {
 
     private const val WINDOWING_MODE_FULLSCREEN = 1
+    private const val WINDOWING_MODE_PINNED = 2
+    private const val WINDOWING_MODE_SPLIT_SCREEN_PRIMARY = 3
+    private const val WINDOWING_MODE_SPLIT_SCREEN_SECONDARY = 4
     private const val WINDOWING_MODE_FREEFORM = 5
+    private const val SPLIT_SCREEN_CREATE_MODE_TOP_OR_LEFT = 0
     private const val RESIZE_MODE_FORCE_RESIZEABLE = 3
     private const val RESIZE_MODE_FORCED = 1
     private const val RESIZE_MODE_USER = 2
@@ -53,7 +63,7 @@ object AdbWindowTool {
     @JvmStatic
     fun main(args: Array<String>) {
         if (args.isEmpty()) {
-            println("ERR usage: split|resize <pkg1> <l1> <t1> <r1> <b1> <pkg2> <l2> <t2> <r2> <b2> | single <pkg> <l> <t> <r> <b> | fullscreen <pkg>")
+            println("ERR usage: split|resize|native_split|native_resize <pkg1> <l1> <t1> <r1> <b1> <pkg2> <l2> <t2> <r2> <b2> | native_dock|single <pkg> <l> <t> <r> <b> | fullscreen <pkg>")
             return
         }
         val cmd = args[0]
@@ -139,6 +149,105 @@ object AdbWindowTool {
                     println("APP2: $log2 | ${describeTaskInfo(final2)}")
                 }
 
+                "native_dock" -> {
+                    if (args.size < 6) {
+                        println("ERR usage: native_dock <pkg> <l> <t> <r> <b>")
+                        return
+                    }
+                    val pkg = args[1]
+                    val r = Rect(args[2].toInt(), args[3].toInt(), args[4].toInt(), args[5].toInt())
+                    val found = waitForTaskInfo(iAtm, pkg, TASK_POLL_TIMEOUT_MS)
+                    if (found == null) {
+                        println("ERR_NATIVE_DOCK")
+                        println("APP1: $pkg taskId=NOT_FOUND | bounds=?")
+                        return
+                    }
+                    val rsz = forceResizeable(iAtm, found.taskId)
+                    val dockRes = dockTaskInSplitScreenPrimary(iAtm, found, r)
+                    Thread.sleep(180)
+                    val after = findTaskInfo(iAtm, pkg)
+                    val ok = after != null && isSplitScreenMode(after.windowingMode)
+                    println(if (ok) "OK_NATIVE_DOCK" else "ERR_NATIVE_DOCK")
+                    println("APP1: $pkg#${found.taskId} rsz=$rsz dock=$dockRes | ${describeTaskInfo(after)}")
+                }
+
+                "native_split", "native_resize" -> {
+                    if (args.size < 11) {
+                        println("ERR usage: $cmd <pkg1> <l1> <t1> <r1> <b1> <pkg2> <l2> <t2> <r2> <b2>")
+                        return
+                    }
+                    val pkg1 = args[1]
+                    val r1 = Rect(args[2].toInt(), args[3].toInt(), args[4].toInt(), args[5].toInt())
+                    val pkg2 = args[6]
+                    val r2 = Rect(args[7].toInt(), args[8].toInt(), args[9].toInt(), args[10].toInt())
+
+                    val isLiveResize = cmd == "native_resize"
+                    val waitMs = if (isLiveResize) 350L else TASK_POLL_TIMEOUT_MS
+                    val info1 = waitForTaskInfo(iAtm, pkg1, waitMs)
+                    val info2 = waitForTaskInfo(iAtm, pkg2, waitMs)
+
+                    if (info1 == null || info2 == null) {
+                        println(if (isLiveResize) "ERR_NATIVE_RESIZE" else "ERR_NATIVE_SPLIT")
+                        println("APP1: ${if (info1 == null) "$pkg1 taskId=NOT_FOUND" else describeTaskInfo(info1)}")
+                        println("APP2: ${if (info2 == null) "$pkg2 taskId=NOT_FOUND" else describeTaskInfo(info2)}")
+                        return
+                    }
+
+                    val rsz1 = forceResizeable(iAtm, info1.taskId)
+                    val rsz2 = forceResizeable(iAtm, info2.taskId)
+                    val dockLog = if (!isLiveResize && !isSplitScreenMode(info1.windowingMode)) {
+                        val res = dockTaskInSplitScreenPrimary(iAtm, info1, r1)
+                        Thread.sleep(160)
+                        res
+                    } else {
+                        "KEEP"
+                    }
+
+                    val refreshed2 = findTaskInfo(iAtm, pkg2) ?: info2
+                    val secLog = if (!isLiveResize && refreshed2.windowingMode != "split-screen-secondary") {
+                        val res = placeTaskInSplitScreenSecondary(iAtm, refreshed2, r2)
+                        Thread.sleep(140)
+                        res
+                    } else {
+                        "KEEP"
+                    }
+
+                    val resizeLog = resizeNativeDockedStack(
+                        iAtm = iAtm,
+                        primary = findTaskInfo(iAtm, pkg1) ?: info1,
+                        secondary = findTaskInfo(iAtm, pkg2) ?: refreshed2,
+                        r1 = r1,
+                        r2 = r2
+                    )
+                    Thread.sleep(100)
+
+                    val final1 = findTaskInfo(iAtm, pkg1)
+                    val final2 = findTaskInfo(iAtm, pkg2)
+                    bringToFront(iAtm, final1)
+                    bringToFront(iAtm, final2)
+                    Thread.sleep(80)
+
+                    val checked1 = findTaskInfo(iAtm, pkg1) ?: final1
+                    val checked2 = findTaskInfo(iAtm, pkg2) ?: final2
+                    val primarySplit = checked1 != null && isSplitScreenMode(checked1.windowingMode)
+                    val secondaryReady = checked2 != null && (isSplitScreenMode(checked2.windowingMode) || checked2.isVisible)
+                    val ok = if (isLiveResize) {
+                        resizeLog == "OK" || primarySplit
+                    } else {
+                        primarySplit && secondaryReady
+                    }
+
+                    println(
+                        if (ok) {
+                            if (isLiveResize) "OK_NATIVE_RESIZE" else "OK_NATIVE_SPLIT"
+                        } else {
+                            if (isLiveResize) "ERR_NATIVE_RESIZE" else "ERR_NATIVE_SPLIT"
+                        }
+                    )
+                    println("APP1: $pkg1#${info1.taskId} rsz=$rsz1 dock=$dockLog rszDock=$resizeLog | ${describeTaskInfo(checked1)}")
+                    println("APP2: $pkg2#${info2.taskId} rsz=$rsz2 sec=$secLog | ${describeTaskInfo(checked2)}")
+                }
+
                 "single" -> {
                     if (args.size < 6) {
                         println("ERR usage: single <pkg> <l> <t> <r> <b>")
@@ -155,6 +264,36 @@ object AdbWindowTool {
                     println("APP1: $log | ${describeTaskInfo(finalInfo)}")
                 }
 
+                "pip" -> {
+                    if (args.size < 2) {
+                        println("ERR usage: pip <pkg>")
+                        return
+                    }
+                    val pkg = args[1]
+                    val found = waitForTaskInfo(iAtm, pkg, 1200L)
+                    if (found == null) {
+                        println("ERR_PIP $pkg taskId=NOT_FOUND")
+                        return
+                    }
+                    val pipRes = invokeBySignature(
+                        iAtm,
+                        "setTaskWindowingMode",
+                        listOf(
+                            arrayOf<Class<*>>(Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!),
+                            arrayOf<Class<*>>(Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!)
+                        ),
+                        listOf(
+                            arrayOf<Any>(found.taskId, WINDOWING_MODE_PINNED, true),
+                            arrayOf<Any>(found.taskId, WINDOWING_MODE_PINNED)
+                        )
+                    )
+                    Thread.sleep(120)
+                    val after = findTaskInfo(iAtm, pkg)
+                    val ok = after?.windowingMode == "pinned"
+                    println(if (ok) "OK_PIP" else "ERR_PIP")
+                    println("APP1: $pkg#${found.taskId} mode2=$pipRes | ${describeTaskInfo(after)}")
+                }
+
                 "fullscreen" -> {
                     if (args.size < 2) {
                         println("ERR usage: fullscreen <pkg>")
@@ -165,6 +304,15 @@ object AdbWindowTool {
                     if (found == null) {
                         println("ERR_FULLSCREEN $pkg taskId=NOT_FOUND")
                         return
+                    }
+                    if (isSplitScreenMode(found.windowingMode)) {
+                        invokeQuietly(
+                            iAtm,
+                            "dismissSplitScreenMode",
+                            arrayOf(Boolean::class.javaPrimitiveType!!),
+                            arrayOf(true)
+                        )
+                        Thread.sleep(100)
                     }
                     val (modeRes, usedWct) = switchWindowingMode(
                         iAtm = iAtm,
@@ -527,6 +675,133 @@ object AdbWindowTool {
         return fallbackMatch
     }
 
+    private fun dockTaskInSplitScreenPrimary(iAtm: Any, info: TaskInfoCompat, initialBounds: Rect): String {
+        val primaryRes = invokeBySignatureNullable(
+            iAtm,
+            "setTaskWindowingModeSplitScreenPrimary",
+            listOf(
+                // Android 10 (API 29 / BYD DiLink 3.0)
+                arrayOf<Class<*>>(
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                    Boolean::class.javaPrimitiveType!!,
+                    Boolean::class.javaPrimitiveType!!,
+                    Rect::class.java,
+                    Boolean::class.javaPrimitiveType!!
+                ),
+                // Android 11 variant
+                arrayOf<Class<*>>(
+                    Int::class.javaPrimitiveType!!,
+                    Boolean::class.javaPrimitiveType!!
+                )
+            ),
+            listOf(
+                arrayOf<Any?>(info.taskId, SPLIT_SCREEN_CREATE_MODE_TOP_OR_LEFT, true, false, initialBounds, false),
+                arrayOf<Any?>(info.taskId, true)
+            )
+        )
+        if (primaryRes == "OK") return "OK"
+
+        val (wmRes, _) = switchWindowingMode(
+            iAtm = iAtm,
+            info = info,
+            targetMode = WINDOWING_MODE_SPLIT_SCREEN_PRIMARY,
+            boundsToApply = initialBounds,
+            reorderToFront = true
+        )
+        return if (wmRes == "OK" || wmRes == "WCT_OK") wmRes else "$primaryRes/$wmRes"
+    }
+
+    private fun placeTaskInSplitScreenSecondary(iAtm: Any, info: TaskInfoCompat, bounds: Rect): String {
+        val (wmRes, _) = switchWindowingMode(
+            iAtm = iAtm,
+            info = info,
+            targetMode = WINDOWING_MODE_SPLIT_SCREEN_SECONDARY,
+            boundsToApply = bounds,
+            reorderToFront = true
+        )
+        return wmRes
+    }
+
+    private fun resizeNativeDockedStack(
+        iAtm: Any,
+        primary: TaskInfoCompat,
+        secondary: TaskInfoCompat,
+        r1: Rect,
+        r2: Rect
+    ): String {
+        val dockedRes = invokeBySignatureNullable(
+            iAtm,
+            "resizeDockedStack",
+            listOf(
+                arrayOf<Class<*>>(
+                    Rect::class.java,
+                    Rect::class.java,
+                    Rect::class.java,
+                    Rect::class.java,
+                    Rect::class.java
+                )
+            ),
+            listOf(
+                arrayOf<Any?>(r1, null, null, null, null)
+            )
+        )
+        if (dockedRes == "OK") return "OK"
+
+        // Fallback to resizeStack on primary/secondary stacks
+        var anyOk = false
+        if (primary.stackOrRootId > 0) {
+            val s1 = invokeBySignature(
+                iAtm,
+                "resizeStack",
+                listOf(
+                    arrayOf<Class<*>>(
+                        Int::class.javaPrimitiveType!!,
+                        Rect::class.java,
+                        Boolean::class.javaPrimitiveType!!,
+                        Boolean::class.javaPrimitiveType!!,
+                        Boolean::class.javaPrimitiveType!!,
+                        Int::class.javaPrimitiveType!!
+                    ),
+                    arrayOf<Class<*>>(Int::class.javaPrimitiveType!!, Rect::class.java)
+                ),
+                listOf(
+                    arrayOf<Any>(primary.stackOrRootId, r1, true, true, false, -1),
+                    arrayOf<Any>(primary.stackOrRootId, r1)
+                )
+            )
+            if (s1 == "OK") anyOk = true
+        }
+        if (secondary.stackOrRootId > 0 && secondary.stackOrRootId != primary.stackOrRootId) {
+            val s2 = invokeBySignature(
+                iAtm,
+                "resizeStack",
+                listOf(
+                    arrayOf<Class<*>>(
+                        Int::class.javaPrimitiveType!!,
+                        Rect::class.java,
+                        Boolean::class.javaPrimitiveType!!,
+                        Boolean::class.javaPrimitiveType!!,
+                        Boolean::class.javaPrimitiveType!!,
+                        Int::class.javaPrimitiveType!!
+                    ),
+                    arrayOf<Class<*>>(Int::class.javaPrimitiveType!!, Rect::class.java)
+                ),
+                listOf(
+                    arrayOf<Any>(secondary.stackOrRootId, r2, true, true, false, -1),
+                    arrayOf<Any>(secondary.stackOrRootId, r2)
+                )
+            )
+            if (s2 == "OK") anyOk = true
+        }
+        return if (anyOk) "OK" else dockedRes
+    }
+
+    private fun isSplitScreenMode(windowingMode: String?): Boolean {
+        if (windowingMode.isNullOrBlank()) return false
+        return windowingMode.startsWith("split-screen") || windowingMode == "multi-window"
+    }
+
     private fun isFreeformSatisfied(info: TaskInfoCompat?, target: Rect): Boolean {
         if (info == null) return false
         if (info.windowingMode != "freeform") return false
@@ -563,6 +838,26 @@ object AdbWindowTool {
         methodName: String,
         signatures: List<Array<Class<*>>>,
         argLists: List<Array<Any>>
+    ): String {
+        var lastErr = "no_method"
+        for (i in signatures.indices) {
+            val m = findMethod(target.javaClass, methodName, signatures[i]) ?: continue
+            try {
+                m.invoke(target, *argLists[i])
+                return "OK"
+            } catch (t: Throwable) {
+                val root = (t as? InvocationTargetException)?.targetException ?: t
+                lastErr = "${root.javaClass.simpleName}:${root.message?.take(48)}"
+            }
+        }
+        return lastErr
+    }
+
+    private fun invokeBySignatureNullable(
+        target: Any,
+        methodName: String,
+        signatures: List<Array<Class<*>>>,
+        argLists: List<Array<Any?>>
     ): String {
         var lastErr = "no_method"
         for (i in signatures.indices) {

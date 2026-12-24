@@ -63,6 +63,10 @@ class ScreenshotRenderTest {
 
         renderAndSave(activity, 1280, 1600, "settings_v2_panel.png")
         assertTrue(File(outDir, "settings_v2_panel.png").length() > 4096)
+
+        activity.findViewById<TextView>(R.id.tabConfigDriving).performClick()
+        renderAndSave(activity, 1280, 1200, "settings_v2_driving_split.png")
+        assertTrue(File(outDir, "settings_v2_driving_split.png").length() > 4096)
     }
 
     private fun renderAndSave(activity: Activity, width: Int, height: Int, filename: String) {

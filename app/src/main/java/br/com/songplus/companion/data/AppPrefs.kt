@@ -493,7 +493,26 @@ class AppPrefs(context: Context) {
         prefs.edit().putString("custom_commands_json", obj.toString()).apply()
     }
 
-    // --- Split-screen freeform ---
+    // --- Split-screen (NATIVE / OVERLAY / FREEFORM) ---
+    /** "NATIVE" (Android/BYD split-screen), "OVERLAY" (floating TYPE_APPLICATION_OVERLAY), or "FREEFORM" (ADB mode 5). */
+    var splitMode: String
+        get() {
+            val raw = prefs.getString("split_mode", "NATIVE") ?: "NATIVE"
+            return when (raw.trim().uppercase()) {
+                "OVERLAY" -> "OVERLAY"
+                "FREEFORM" -> "FREEFORM"
+                else -> "NATIVE"
+            }
+        }
+        set(value) {
+            val norm = when (value.trim().uppercase()) {
+                "OVERLAY" -> "OVERLAY"
+                "FREEFORM" -> "FREEFORM"
+                else -> "NATIVE"
+            }
+            prefs.edit().putString("split_mode", norm).apply()
+        }
+
     var app1Package: String
         get() = prefs.getString("split_app1_pkg", "com.waze") ?: "com.waze"
         set(value) = prefs.edit().putString("split_app1_pkg", value.trim()).apply()

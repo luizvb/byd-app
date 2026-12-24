@@ -166,6 +166,7 @@ class SongPlusLogicTest {
         // Register ONLY YouTube ReVanced (not stock YouTube) to verify automatic fallback!
         registerFakeApp("app.revanced.android.youtube", "com.google.android.youtube.HomeActivity")
 
+        prefs.splitMode = FreeformSplitManager.MODE_FREEFORM
         prefs.splitDividerGapPx = 8
         val fakeAdb = FakeAdbClient(context) { cmd ->
             when {

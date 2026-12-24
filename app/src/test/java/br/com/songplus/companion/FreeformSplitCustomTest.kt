@@ -138,6 +138,7 @@ class FreeformSplitCustomTest {
     fun splitManager_resizeActiveSplitAndSwap_useResizeWithoutRelaunching() = runTest {
         registerLauncherApp("com.app.one", "com.app.one.Main")
         registerLauncherApp("com.app.two", "com.app.two.Main")
+        prefs.splitMode = FreeformSplitManager.MODE_FREEFORM
 
         val fakeAdb = FakeAdb(context) { cmd ->
             when {
@@ -150,6 +151,7 @@ class FreeformSplitCustomTest {
         val manager = FreeformSplitManager(context, fakeAdb, prefs)
         val launchRes = manager.launchCustomSplit("com.app.one", "com.app.two", ratioPercent = 65)
         assertTrue(launchRes.success)
+        assertEquals(FreeformSplitManager.MODE_FREEFORM, manager.activeSession?.mode)
         fakeAdb.commands.clear()
 
         // Resize live -> should NOT call `am start` again!
@@ -189,6 +191,7 @@ class FreeformSplitCustomTest {
 
     @Test
     fun splitManager_parsesAndroid13RootTaskFormatAndRejectsErrOrMissingTask() = runTest {
+        prefs.splitMode = FreeformSplitManager.MODE_FREEFORM
         val rootTaskDump = """
             RootTask id=54 bounds=[0,80][1147,990] displayId=0 userId=0
              configuration={1.0 winConfig={ mWindowingMode=freeform }}
@@ -235,6 +238,7 @@ class FreeformSplitCustomTest {
 
     @Test
     fun splitManager_reportsFailureWhenAppExitsBeforeSplit() = runTest {
+        prefs.splitMode = FreeformSplitManager.MODE_FREEFORM
         registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
         registerLauncherApp("com.google.android.youtube", "com.google.android.youtube.HomeActivity")
 
@@ -253,5 +257,190 @@ class FreeformSplitCustomTest {
         val res = manager.launchCustomSplit("com.waze", "com.google.android.youtube", ratioPercent = 70)
         assertFalse(res.success)
         assertTrue(res.message.contains("com.google.android.youtube"))
+    }
+
+    @Test
+    fun splitMode_prefDefaultsToNativeAndNormalizesAllThreeModes() {
+        assertEquals(FreeformSplitManager.MODE_NATIVE, prefs.splitMode)
+        prefs.splitMode = "overlay"
+        assertEquals(FreeformSplitManager.MODE_OVERLAY, prefs.splitMode)
+        prefs.splitMode = "FREEFORM"
+        assertEquals(FreeformSplitManager.MODE_FREEFORM, prefs.splitMode)
+        prefs.splitMode = "invalid_value"
+        assertEquals(FreeformSplitManager.MODE_NATIVE, prefs.splitMode)
+    }
+
+    @Test
+    fun nativeSplitMode_usesAdbNativeDockSecondaryAndResizeDockedStack() = runTest {
+        registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
+        registerLauncherApp("com.google.android.youtube", "com.google.android.youtube.HomeActivity")
+        prefs.splitMode = FreeformSplitManager.MODE_NATIVE
+
+        val fakeAdb = FakeAdb(context) { cmd ->
+            when {
+                cmd == "wm size" -> ShellResult(0, "Physical size: 1920x1080")
+                cmd.contains("AdbWindowTool native_dock") -> ShellResult(0, "OK_NATIVE_DOCK\nAPP1: com.waze#10")
+                cmd.contains("AdbWindowTool native_split") -> ShellResult(
+                    0,
+                    "OK_NATIVE_SPLIT\nAPP1: com.waze#10 stack#3 mode=split-screen-primary\nAPP2: com.google.android.youtube#11 stack#4 mode=split-screen-secondary"
+                )
+                cmd.contains("AdbWindowTool native_resize") -> ShellResult(0, "OK_NATIVE_RESIZE\nAPP1: ok\nAPP2: ok")
+                else -> ShellResult(0, "ok")
+            }
+        }
+
+        val manager = FreeformSplitManager(context, fakeAdb, prefs)
+        val res = manager.launchCustomSplit("com.waze", "com.google.android.youtube", ratioPercent = 65)
+        assertTrue(res.success)
+        assertEquals(FreeformSplitManager.MODE_NATIVE, manager.activeSession?.mode)
+        assertTrue(fakeAdb.commands.any { it.contains("AdbWindowTool native_dock com.waze") })
+        assertTrue(fakeAdb.commands.any { it.contains("am start --windowingMode 4 -f 0x10001000 -n com.google.android.youtube/") })
+        assertTrue(fakeAdb.commands.any { it.contains("AdbWindowTool native_split com.waze") })
+
+        val resizeRes = manager.resizeActiveSplit(ratioPercent = 50)
+        assertTrue(resizeRes.success)
+        assertTrue(fakeAdb.commands.any { it.contains("AdbWindowTool native_resize com.waze") })
+    }
+
+    @Test
+    fun nativeSplitMode_worksWithoutAdbUsingAccessibilityGlobalActionAndLaunchAdjacent() = runTest {
+        registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
+        registerLauncherApp("com.spotify.music", "com.spotify.music.MainActivity")
+        prefs.splitMode = FreeformSplitManager.MODE_NATIVE
+
+        val fakeAdb = FakeAdb(context) { ShellResult(-1, "", "ADB desativado em 127.0.0.1:5555") }
+        val launchedIntents = mutableListOf<Intent>()
+        val actions = mutableListOf<Int>()
+
+        val manager = FreeformSplitManager(context, fakeAdb, prefs).apply {
+            accessibilityRunningProvider = { true }
+            accessibilityActionRunner = { action ->
+                actions.add(action)
+                true
+            }
+            localActivityLauncher = { intent ->
+                launchedIntents.add(intent)
+                true
+            }
+        }
+
+        val res = manager.launchCustomSplit("com.waze", "com.spotify.music", ratioPercent = 60)
+        assertTrue(res.success)
+        assertEquals(FreeformSplitManager.MODE_NATIVE, manager.activeSession?.mode)
+        assertEquals(listOf(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN), actions)
+        assertEquals(2, launchedIntents.size)
+        assertTrue((launchedIntents[1].flags and Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0)
+    }
+
+    @Test
+    fun overlaySplitMode_worksWithoutAdbAndSupportsLiveResizeAndSwap() = runTest {
+        registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
+        registerLauncherApp("com.google.android.youtube", "com.google.android.youtube.HomeActivity")
+        prefs.splitMode = FreeformSplitManager.MODE_OVERLAY
+
+        val fakeAdb = FakeAdb(context) { ShellResult(-1, "", "ADB desativado") }
+        val launchedIntents = mutableListOf<Intent>()
+        val sessions = mutableListOf<br.com.songplus.companion.split.ActiveSplitSession?>()
+
+        val manager = FreeformSplitManager(context, fakeAdb, prefs).apply {
+            canDrawOverlaysProvider = { true }
+            localActivityLauncher = { intent ->
+                launchedIntents.add(intent)
+                true
+            }
+            onSessionChanged = { sessions.add(it) }
+        }
+
+        val res = manager.launchCustomSplit("com.waze", "com.google.android.youtube", ratioPercent = 70)
+        assertTrue(res.success)
+        assertEquals(FreeformSplitManager.MODE_OVERLAY, manager.activeSession?.mode)
+        assertEquals(1, launchedIntents.size)
+        assertEquals("https://m.youtube.com", br.com.songplus.companion.overlay.SplitAppOverlay.resolveOverlayWebUrl("app.revanced.android.youtube"))
+        assertEquals("https://open.spotify.com", br.com.songplus.companion.overlay.SplitAppOverlay.resolveOverlayWebUrl("com.spotify.music"))
+
+        // Live resize in OVERLAY mode updates session bounds immediately without touching ADB
+        val resizeRes = manager.resizeActiveSplit(ratioPercent = 50)
+        assertTrue(resizeRes.success)
+        assertEquals(50, manager.activeSession?.layout?.ratioPercent)
+
+        // Swap in OVERLAY mode launches new App 1 locally and updates overlay App 2
+        val swapRes = manager.swapActiveSplit()
+        assertTrue(swapRes.success)
+        assertEquals("com.google.android.youtube", manager.activeSession?.app1Pkg)
+        assertEquals("com.waze", manager.activeSession?.app2Pkg)
+        assertEquals(2, launchedIntents.size)
+        assertTrue(sessions.size >= 3)
+    }
+
+    @Test
+    fun overlaySplitMode_reportsClearErrorWhenOverlayPermissionMissing() = runTest {
+        registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
+        registerLauncherApp("com.google.android.youtube", "com.google.android.youtube.HomeActivity")
+        prefs.splitMode = FreeformSplitManager.MODE_OVERLAY
+
+        val fakeAdb = FakeAdb(context) { ShellResult(-1, "", "ADB desativado") }
+        val manager = FreeformSplitManager(context, fakeAdb, prefs).apply {
+            canDrawOverlaysProvider = { false }
+        }
+
+        val res = manager.launchCustomSplit("com.waze", "com.google.android.youtube")
+        assertFalse(res.success)
+        assertTrue(res.message.contains("Sobrepor a outros apps"))
+    }
+
+    @Test
+    fun freeformAndroid10Fallback_reportsHonestFailureWhenDiLinkKeepsFullscreen() = runTest {
+        registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
+        registerLauncherApp("com.google.android.youtube", "com.google.android.youtube.HomeActivity")
+        prefs.splitMode = FreeformSplitManager.MODE_FREEFORM
+
+        val android10FullscreenDump = """
+            Stack id=12 bounds=[0,0][1920,1080] displayId=0 userId=0
+             configuration={1.0 winConfig={ mWindowingMode=fullscreen }}
+              taskId=41: com.waze/com.waze.FreeMapAppActivity bounds=[0,0][1920,1080]
+            Stack id=13 bounds=[0,0][1920,1080] displayId=0 userId=0
+             configuration={1.0 winConfig={ mWindowingMode=fullscreen }}
+              taskId=42: com.google.android.youtube/com.google.android.youtube.HomeActivity bounds=[0,0][1920,1080]
+        """.trimIndent()
+
+        val fakeAdb = FakeAdb(context) { cmd ->
+            when {
+                cmd == "wm size" -> ShellResult(0, "Physical size: 1920x1080")
+                cmd.contains("AdbWindowTool split") -> ShellResult(0, "ERR_SPLIT\nAPP1: com.waze#41 mode=fullscreen\nAPP2: com.google.android.youtube#42 mode=fullscreen")
+                cmd == "am stack list" -> ShellResult(0, android10FullscreenDump)
+                else -> ShellResult(0, "ok")
+            }
+        }
+
+        val manager = FreeformSplitManager(context, fakeAdb, prefs)
+        val res = manager.launchCustomSplit("com.waze", "com.google.android.youtube", ratioPercent = 65)
+        assertFalse(res.success)
+        assertTrue(fakeAdb.commands.any { it.contains("am start --windowingMode 5") })
+        assertTrue(res.message.contains("Split Nativo"))
+    }
+
+    @Test
+    fun mainActivity_settingsAllowsSelectingAllThreeSplitModes() {
+        val controller = org.robolectric.Robolectric.buildActivity(br.com.songplus.companion.ui.MainActivity::class.java).setup()
+        val activity = controller.get()
+
+        val btnNative = activity.findViewById<android.widget.TextView>(R.id.btnCfgSplitNative)
+        val btnOverlay = activity.findViewById<android.widget.TextView>(R.id.btnCfgSplitOverlay)
+        val btnFreeform = activity.findViewById<android.widget.TextView>(R.id.btnCfgSplitFreeform)
+        val tvStatus = activity.findViewById<android.widget.TextView>(R.id.tvSplitModeStatus)
+
+        assertEquals(FreeformSplitManager.MODE_NATIVE, prefs.splitMode)
+        assertTrue(tvStatus.text.toString().contains("Acessibilidade"))
+
+        btnOverlay.performClick()
+        assertEquals(FreeformSplitManager.MODE_OVERLAY, prefs.splitMode)
+        assertTrue(tvStatus.text.toString().contains("Permissão Sobrepor Apps"))
+
+        btnFreeform.performClick()
+        assertEquals(FreeformSplitManager.MODE_FREEFORM, prefs.splitMode)
+        assertTrue(tvStatus.text.toString().contains("modo 5"))
+
+        btnNative.performClick()
+        assertEquals(FreeformSplitManager.MODE_NATIVE, prefs.splitMode)
     }
 }

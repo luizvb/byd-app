@@ -392,6 +392,7 @@ object SplitDialogs {
         var ratio = prefs.splitRatioPercent
         var selectedOrientation = prefs.splitOrientation
         var useManualBounds = prefs.splitFreeformManualEnabled
+        var selectedMode = prefs.splitMode
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -416,6 +417,19 @@ object SplitDialogs {
                 setStroke(dp(1), Color.parseColor("#334155"))
             }
         }
+
+        // Split engine mode selector (3 modes: Native / Overlay / Freeform)
+        val btnModeNative = makeBtn("Split Nativo").apply { textSize = 11.5f; setPadding(dp(8), dp(8), dp(8), dp(8)) }
+        val btnModeOverlay = makeBtn("Sobrepor Apps").apply { textSize = 11.5f; setPadding(dp(8), dp(8), dp(8), dp(8)) }
+        val btnModeFreeform = makeBtn("Freeform (ADB)").apply { textSize = 11.5f; setPadding(dp(8), dp(8), dp(8), dp(8)) }
+        val modeRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(8))
+            addView(btnModeNative, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(btnModeOverlay, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
+            addView(btnModeFreeform, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
+        }
+        root.addView(modeRow)
 
         val btnApp1 = makeBtn("")
         val btnSwap = makeBtn("⇄")
@@ -509,11 +523,15 @@ object SplitDialogs {
                 customApp1Bounds = if (useManualBounds) prefs.splitApp1CustomBounds else null,
                 customApp2Bounds = if (useManualBounds) prefs.splitApp2CustomBounds else null
             )
+            val modeShort = FreeformSplitManager.splitModeShortLabel(selectedMode)
             tvRatio.text = if (layout.isManualBounds) {
-                "Dimensões livres: ${layout.app1Rect.width}×${layout.app1Rect.height}px | ${layout.app2Rect.width}×${layout.app2Rect.height}px"
+                "$modeShort · Livre: ${layout.app1Rect.width}×${layout.app1Rect.height}px | ${layout.app2Rect.width}×${layout.app2Rect.height}px"
             } else {
-                "Proporção: ${ratio}% ${l1.take(12)} / ${100 - ratio}% ${l2.take(12)}"
+                "$modeShort · ${ratio}% ${l1.take(12)} / ${100 - ratio}% ${l2.take(12)}"
             }
+            styleSeg(btnModeNative, selectedMode == FreeformSplitManager.MODE_NATIVE)
+            styleSeg(btnModeOverlay, selectedMode == FreeformSplitManager.MODE_OVERLAY)
+            styleSeg(btnModeFreeform, selectedMode == FreeformSplitManager.MODE_FREEFORM)
             styleSeg(btnHoriz, !useManualBounds && selectedOrientation == FreeformSplitManager.ORIENTATION_HORIZONTAL)
             styleSeg(btnVert, !useManualBounds && selectedOrientation == FreeformSplitManager.ORIENTATION_VERTICAL)
             styleSeg(btnManual, useManualBounds)
@@ -521,6 +539,22 @@ object SplitDialogs {
             preview.app1Label = l1
             preview.app2Label = l2
             preview.layout = layout
+        }
+
+        btnModeNative.setOnClickListener {
+            selectedMode = FreeformSplitManager.MODE_NATIVE
+            prefs.splitMode = selectedMode
+            refresh()
+        }
+        btnModeOverlay.setOnClickListener {
+            selectedMode = FreeformSplitManager.MODE_OVERLAY
+            prefs.splitMode = selectedMode
+            refresh()
+        }
+        btnModeFreeform.setOnClickListener {
+            selectedMode = FreeformSplitManager.MODE_FREEFORM
+            prefs.splitMode = selectedMode
+            refresh()
         }
 
         btnApp1.setOnClickListener {
@@ -587,9 +621,10 @@ object SplitDialogs {
         refresh()
 
         AlertDialog.Builder(context)
-            .setTitle("Split · Escolha os 2 Apps")
+            .setTitle("Split · Escolha Modo e Apps")
             .setView(ScrollView(context).apply { addView(root) })
             .setNeutralButton("Salvar preset") { _, _ ->
+                prefs.splitMode = selectedMode
                 prefs.splitResizeHandleEnabled = cbHandle.isChecked
                 prefs.splitFreeformManualEnabled = useManualBounds
                 val l1 = InstalledAppsCatalog.getAppLabel(context, pkg1).take(12)
@@ -609,6 +644,7 @@ object SplitDialogs {
                 onLaunch(pkg1, pkg2, ratio, selectedOrientation)
             }
             .setPositiveButton("Abrir agora") { _, _ ->
+                prefs.splitMode = selectedMode
                 prefs.splitResizeHandleEnabled = cbHandle.isChecked
                 prefs.splitFreeformManualEnabled = useManualBounds
                 onLaunch(pkg1, pkg2, ratio, selectedOrientation)

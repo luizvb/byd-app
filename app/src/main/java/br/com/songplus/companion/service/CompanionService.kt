@@ -207,6 +207,7 @@ class CompanionService : Service() {
         customNavBarOverlay = CustomNavBarOverlay(this, prefs, navBarRepo)
         splitManager.onSessionChanged = { session ->
             mainHandler.post {
+                syncSplitAppOverlay(session)
                 syncSplitResizeOverlay(session)
                 customNavBarOverlay.updateActiveIndicators(
                     isHomeForeground = SongPlusAccessibilityService.currentForegroundPackage == packageName,
@@ -685,6 +686,7 @@ class CompanionService : Service() {
             overlayManager.hideTelemetryMini()
         }
 
+        syncSplitAppOverlay(splitManager.activeSession)
         syncSplitResizeOverlay(splitManager.activeSession)
     }
 
@@ -700,6 +702,59 @@ class CompanionService : Service() {
                 ).show()
             }
         }
+    }
+
+    fun syncSplitAppOverlay(session: br.com.songplus.companion.split.ActiveSplitSession? = splitManager.activeSession) {
+        if (session == null || session.mode != FreeformSplitManager.MODE_OVERLAY || !overlayManager.canDrawOverlays()) {
+            overlayManager.hideSplitAppOverlay()
+            return
+        }
+        overlayManager.showOrUpdateSplitAppOverlay(
+            session = session,
+            callbacks = object : br.com.songplus.companion.overlay.SplitAppOverlay.Callbacks {
+                override fun onSwapApps() {
+                    serviceScope.launch {
+                        val res = splitManager.swapActiveSplit()
+                        stateStore.update { it.copy(lastActionStatus = res.message.lines().firstOrNull().orEmpty()) }
+                    }
+                }
+
+                override fun onOpenAppNative(packageName: String) {
+                    val intent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    if (intent != null) {
+                        runCatching { startActivity(intent) }
+                    }
+                }
+
+                override fun onFullscreenApp(packageName: String) {
+                    serviceScope.launch {
+                        val res = splitManager.makeFullscreen(packageName)
+                        stateStore.update { it.copy(lastActionStatus = res.message.lines().firstOrNull().orEmpty()) }
+                    }
+                }
+
+                override fun onTryPip(packageName: String) {
+                    serviceScope.launch {
+                        val res = splitManager.tryPipApp(packageName)
+                        notifySplitResult(res)
+                    }
+                }
+
+                override fun onSwitchToNativeSplit() {
+                    prefs.splitMode = FreeformSplitManager.MODE_NATIVE
+                    serviceScope.launch {
+                        val res = splitManager.launchCustomSplit(modeOverride = FreeformSplitManager.MODE_NATIVE)
+                        notifySplitResult(res)
+                    }
+                }
+
+                override fun onCloseOverlay() {
+                    splitManager.clearActiveSession()
+                }
+            }
+        )
     }
 
     fun syncSplitResizeOverlay(session: br.com.songplus.companion.split.ActiveSplitSession? = splitManager.activeSession) {

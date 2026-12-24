@@ -1132,17 +1132,19 @@ class LauncherActivity : AppCompatActivity() {
             }
             items.add("${it.name} ($desc)")
         }
+        items.add("⚙️ Modo do Split: ${FreeformSplitManager.splitModeShortLabel(prefs.splitMode)}")
         items.add("➕ Novo split (escolher quaisquer 2 apps)")
         items.add("📐 Dimensões livres (px)")
         items.add("✋ Alça de redimensionamento ao vivo: ${if (prefs.splitResizeHandleEnabled) "ON" else "OFF"}")
 
         AlertDialog.Builder(this)
-            .setTitle("Tela Dividida Livre")
+            .setTitle("Tela Dividida · ${FreeformSplitManager.splitModeShortLabel(prefs.splitMode)}")
             .setItems(items.toTypedArray()) { _, which ->
                 when {
                     which < presets.size -> launchSplitPreset(presets[which])
-                    which == presets.size -> openSplitComposer()
-                    which == presets.size + 1 -> {
+                    which == presets.size -> showSplitModeChooserDialog()
+                    which == presets.size + 1 -> openSplitComposer()
+                    which == presets.size + 2 -> {
                         br.com.songplus.companion.ui.SplitDialogs.showCustomDimensionsDialog(
                             context = this,
                             prefs = prefs
@@ -1159,6 +1161,26 @@ class LauncherActivity : AppCompatActivity() {
                 }
             }
             .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun showSplitModeChooserDialog() {
+        val modes = listOf(
+            FreeformSplitManager.MODE_NATIVE to "Split Nativo (Android / BYD) — mais compatível no DiLink",
+            FreeformSplitManager.MODE_OVERLAY to "Sobrepor Apps (Overlay Flutuante) — sem precisar de ADB",
+            FreeformSplitManager.MODE_FREEFORM to "Freeform (Janelas Livres · Modo 5 via ADB)"
+        )
+        val currentIdx = modes.indexOfFirst { it.first == prefs.splitMode }.coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("Modo da Tela Dividida")
+            .setSingleChoiceItems(modes.map { it.second }.toTypedArray(), currentIdx) { dialog, which ->
+                val chosen = modes[which].first
+                prefs.splitMode = chosen
+                renderHeroSnapshot(activeStateStore().current)
+                toast("Modo Split: ${FreeformSplitManager.splitModeShortLabel(chosen)}")
+                dialog.dismiss()
+            }
+            .setNegativeButton("Fechar", null)
             .show()
     }
 
