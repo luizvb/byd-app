@@ -9,10 +9,12 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.graphics.Typeface
 import android.os.Bundle
 import android.os.IBinder
 import android.provider.Settings
 import android.text.InputType
+import android.view.View
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
@@ -26,12 +28,17 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import br.com.songplus.companion.BuildConfig
+import br.com.songplus.companion.R
 import br.com.songplus.companion.adb.AdbConnectionState
 import br.com.songplus.companion.automation.VehicleAction
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.CockpitTheme
 import br.com.songplus.companion.data.DriverProfileRepository
+import br.com.songplus.companion.data.SunroofState
 import br.com.songplus.companion.data.TripAndBatteryRepository
+import br.com.songplus.companion.data.VehicleSnapshot
+import br.com.songplus.companion.data.VehicleStateStore
+import br.com.songplus.companion.data.WindowState
 import br.com.songplus.companion.databinding.ActivityMainBinding
 import br.com.songplus.companion.extras.OtaUpdateChecker
 import br.com.songplus.companion.launcher.LauncherActivity
@@ -62,6 +69,23 @@ class MainActivity : AppCompatActivity() {
     private var ttsStatusJob: Job? = null
     private var mcpAuditJob: Job? = null
     private var vehicleStateJob: Job? = null
+    private var selectConfigTab: ((Int) -> Unit)? = null
+    private val localFallbackState = VehicleStateStore()
+    private val ptBr = java.util.Locale("pt", "BR")
+
+    private val recordAudioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val svc = companionService
+        if (granted && svc != null) {
+            GeminiLiveDialog.show(this, svc.geminiLiveManager) { reason ->
+                toast(reason)
+            }
+        } else {
+            toast("Permissão de microfone negada — abrindo configurações de voz.")
+            selectConfigTab?.invoke(1)
+        }
+    }
 
     private val cameraPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -131,9 +155,22 @@ class MainActivity : AppCompatActivity() {
         profileRepo = DriverProfileRepository(this)
         tripRepo = TripAndBatteryRepository(this, prefs)
 
-        binding.tvHeaderTitle.text = "Configurações & Sistema"
-        binding.tvHeaderSubtitle.text = "DILINK 3.0 · v${BuildConfig.VERSION_NAME} · PERFIS & DIAGNÓSTICO"
-        binding.tvExtrasLog.text = "Versão atual: ${BuildConfig.VERSION_NAME} · Song Plus DM-i DiLink 3.0"
+        binding.tvHeaderTitle.text = "Song Plus DM-i"
+        binding.tvHeaderSubtitle.text = "DiLink 3.0 · Firmware 13.1.32.2608 · Song Plus Companion v${BuildConfig.VERSION_NAME}"
+        binding.tvExtrasLog.text = "Versão atual: v${BuildConfig.VERSION_NAME} · Song Plus DM-i DiLink 3.0"
+
+        applyCompactDockIconBounds(
+            listOf(
+                binding.btnCfgDockWindows,
+                binding.btnCfgDockSunroof,
+                binding.btnCfgDockTrunk,
+                binding.btnCfgDockLocks,
+                binding.btnCfgQuickWaze,
+                binding.btnCfgDockEq,
+                binding.btnCfgQuickSplit
+            ),
+            sizeDp = 18
+        )
 
         setupConfigTabs()
         setupShellNavigationAndFooter()
@@ -261,13 +298,86 @@ class MainActivity : AppCompatActivity() {
     private fun observeVehicleState() {
         val svc = companionService ?: return
         vehicleStateJob?.cancel()
-        binding.tvTopTemp.text = "${svc.stateStore.current.outsideTempC}°C"
+        renderVehicleSnapshot(svc.stateStore.current)
         vehicleStateJob = lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 svc.stateStore.state.collectLatest { snapshot ->
-                    binding.tvTopTemp.text = "${snapshot.outsideTempC}°C"
+                    renderVehicleSnapshot(snapshot)
                 }
             }
+        }
+    }
+
+    private fun renderVehicleSnapshot(snapshot: VehicleSnapshot) {
+        binding.tvHeaderGear.text = "${snapshot.gear} · "
+        binding.tvTopTemp.text = "${snapshot.outsideTempC}°C"
+        binding.btnNavClimate.text = if (snapshot.acOn) "Clima ${snapshot.acTargetTempC}°C" else "Clima OFF"
+        binding.tvHeader12v.text = "12V ${"%.1f".format(ptBr, snapshot.battery12vVolts)}V"
+
+        val windowsOpen = snapshot.windowsState != WindowState.CLOSED
+        binding.btnCfgDockWindows.setBackgroundResource(
+            if (windowsOpen) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
+        )
+        binding.btnCfgDockWindows.text = if (windowsOpen) snapshot.windowsState.labelPt else "Vidros"
+
+        val sunroofOpen = snapshot.sunroofState != SunroofState.CLOSED
+        binding.btnCfgDockSunroof.setBackgroundResource(
+            if (sunroofOpen) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
+        )
+        binding.btnCfgDockSunroof.text = if (sunroofOpen) snapshot.sunroofState.labelPt else "Teto"
+
+        binding.btnCfgDockTrunk.setBackgroundResource(
+            if (snapshot.trunkOpen) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
+        )
+        binding.btnCfgDockTrunk.text = if (snapshot.trunkOpen) "Aberto" else "Malas"
+
+        binding.btnCfgDockLocks.setBackgroundResource(
+            if (snapshot.doorsLocked) R.drawable.bg_ocean_pill_mint else R.drawable.bg_ocean_pill_ghost
+        )
+        binding.btnCfgDockLocks.text = if (snapshot.doorsLocked) "Travado" else "Aberto"
+        val lockTextColor = if (snapshot.doorsLocked) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_INK
+        val lockIconTint = if (snapshot.doorsLocked) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_CYAN
+        binding.btnCfgDockLocks.setTextColor(lockTextColor)
+        binding.btnCfgDockLocks.setTypeface(null, if (snapshot.doorsLocked) Typeface.BOLD else Typeface.NORMAL)
+        TextViewCompat.setCompoundDrawableTintList(binding.btnCfgDockLocks, ColorStateList.valueOf(lockIconTint))
+
+        refreshDockEqHighlight()
+    }
+
+    private fun refreshDockEqHighlight() {
+        val eqOn = prefs.eqEnabled
+        binding.btnCfgDockEq.setBackgroundResource(
+            if (eqOn) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
+        )
+        val fg = if (eqOn) ObsidianTokens.OCEAN_MINT else ObsidianTokens.OCEAN_INK
+        binding.btnCfgDockEq.setTextColor(fg)
+        binding.btnCfgDockEq.setTypeface(null, if (eqOn) Typeface.BOLD else Typeface.NORMAL)
+        TextViewCompat.setCompoundDrawableTintList(
+            binding.btnCfgDockEq,
+            ColorStateList.valueOf(ObsidianTokens.OCEAN_MINT)
+        )
+    }
+
+    private fun applyCompactDockIconBounds(views: List<TextView>, sizeDp: Int) {
+        val px = (sizeDp * resources.displayMetrics.density).toInt().coerceAtLeast(1)
+        views.forEach { tv ->
+            val drawables = tv.compoundDrawablesRelative
+            val start = drawables[0]?.mutate() ?: return@forEach
+            start.setBounds(0, 0, px, px)
+            tv.setCompoundDrawablesRelative(start, drawables[1], drawables[2], drawables[3])
+        }
+    }
+
+    private fun runDockVehicleAction(action: VehicleAction) {
+        val svc = companionService
+        if (svc == null) {
+            toast("Serviço inicializando...")
+            return
+        }
+        lifecycleScope.launch {
+            val report = svc.vehicleController.executeAction(action)
+            renderVehicleSnapshot(svc.stateStore.current)
+            toast(report.summary)
         }
     }
 
@@ -284,6 +394,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnOpenLauncher.setOnClickListener { openLauncher() }
+        binding.btnOpenLauncher.setOnLongClickListener {
+            selectConfigTab?.invoke(4)
+            true
+        }
         binding.btnNavWidgets.setOnClickListener { openLauncher(CompanionService.EXTRA_OPEN_WIDGETS) }
         binding.btnNavClimate.setOnClickListener { openLauncher(CompanionService.EXTRA_OPEN_CLIMATE) }
         binding.btnNavMap.setOnClickListener {
@@ -293,7 +407,84 @@ class MainActivity : AppCompatActivity() {
             }
             startActivity(intent)
         }
+        binding.tvHeader12v.setOnClickListener {
+            val svc = companionService
+            if (svc != null) {
+                lifecycleScope.launch {
+                    val r = svc.refreshLiveTelemetryNow(priority = true)
+                    renderVehicleSnapshot(svc.stateStore.current)
+                    toast("Telemetria: SoC ${r.socPercent ?: "--"}% · 12V ${"%.1f".format(ptBr, svc.stateStore.current.battery12vVolts)}V")
+                }
+            } else {
+                toast("Serviço ainda inicializando...")
+            }
+        }
         binding.btnHeaderProfile.setOnClickListener { showProfilePickerDialog() }
+        binding.btnHeaderVoice.setOnClickListener {
+            val svc = companionService
+            if (prefs.geminiLiveEnabled && svc != null) {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    GeminiLiveDialog.show(this, svc.geminiLiveManager) { reason -> toast(reason) }
+                } else {
+                    recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            } else if (svc != null && prefs.ttsEnabled) {
+                svc.ttsManager.speakPreview("Painel de configurações Oceano pronto", forceRefresh = false)
+                toast("Voz PT-BR pronta · configure Gemini Live em Conectividade.")
+            } else {
+                selectConfigTab?.invoke(1)
+                toast("Configure a voz do carro ou ative o Gemini Live.")
+            }
+        }
+
+        binding.btnCfgDockWindows.setOnClickListener {
+            val actions = listOf(
+                VehicleAction.WINDOWS_CLOSE_ALL to "Fechar os 4 vidros",
+                VehicleAction.WINDOWS_VENT to "Modo ventilação (15% em P)",
+                VehicleAction.WINDOWS_OPEN_ALL to "Abrir todos os vidros (em P)"
+            )
+            ObsidianDialogs.showOptionList(
+                context = this,
+                title = "Controle dos Vidros",
+                subtitle = "Song Plus DM-i · Comando rápido",
+                options = actions.map { (act, sub) ->
+                    ObsidianDialogs.Option(title = act.label, subtitle = sub)
+                },
+                cancelText = "Cancelar"
+            ) { which ->
+                runDockVehicleAction(actions[which].first)
+            }
+        }
+
+        binding.btnCfgDockSunroof.setOnClickListener {
+            val actions = listOf(
+                VehicleAction.SUNROOF_CLOSE to "Fechar vidro panorâmico",
+                VehicleAction.SUNROOF_TILT to "Inclinar para ventilação",
+                VehicleAction.SUNROOF_OPEN to "Abrir Sky Window (em P)",
+                VehicleAction.SUNSHADE_OPEN to "Recolher cortina elétrica",
+                VehicleAction.SUNSHADE_CLOSE to "Fechar cortina elétrica"
+            )
+            ObsidianDialogs.showOptionList(
+                context = this,
+                title = "Teto Solar & Cortina",
+                subtitle = "Sky Window panorâmico BYD",
+                options = actions.map { (act, sub) ->
+                    ObsidianDialogs.Option(title = act.label, subtitle = sub)
+                },
+                cancelText = "Cancelar"
+            ) { which ->
+                runDockVehicleAction(actions[which].first)
+            }
+        }
+
+        binding.btnCfgDockTrunk.setOnClickListener {
+            runDockVehicleAction(VehicleAction.TRUNK_TOGGLE)
+        }
+
+        binding.btnCfgDockLocks.setOnClickListener {
+            val locked = (companionService?.stateStore ?: localFallbackState).current.doorsLocked
+            runDockVehicleAction(if (locked) VehicleAction.DOORS_UNLOCK else VehicleAction.DOORS_LOCK)
+        }
 
         binding.btnCfgQuickWaze.setOnClickListener {
             val launch = packageManager.getLaunchIntentForPackage("com.waze")
@@ -309,6 +500,21 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        binding.btnCfgDockEq.setOnClickListener {
+            val next = !prefs.eqEnabled
+            prefs.eqEnabled = next
+            companionService?.audioManager?.setEnabled(next)
+            isSyncingUi = true
+            binding.switchEqEnabled.isChecked = next
+            isSyncingUi = false
+            refreshDockEqHighlight()
+            toast(if (next) "Bass Booster & EQ ATIVO" else "Bass Booster & EQ DESATIVADO")
+        }
+        binding.btnCfgDockEq.setOnLongClickListener {
+            selectConfigTab?.invoke(1)
+            true
+        }
+
         binding.btnCfgQuickSplit.setOnClickListener {
             val svc = companionService
             if (svc == null) {
@@ -320,8 +526,14 @@ class MainActivity : AppCompatActivity() {
             lifecycleScope.launch {
                 val res = svc.splitManager.launchCustomSplit()
                 binding.tvSplitLog.text = res.message
+                binding.tvSplitLog.visibility = if (res.message.isBlank()) View.GONE else View.VISIBLE
                 toast(res.message.lines().firstOrNull().orEmpty().ifBlank { "Split concluído." })
             }
+        }
+        binding.btnCfgQuickSplit.setOnLongClickListener {
+            selectConfigTab?.invoke(0)
+            binding.btnSplitConfigureApps.performClick()
+            true
         }
     }
 
@@ -329,17 +541,17 @@ class MainActivity : AppCompatActivity() {
         when (state) {
             is AdbConnectionState.Connected -> {
                 binding.tvAdbStatus.text = "● Conectado (${state.host}:${state.port})"
-                binding.tvAdbStatus.setTextColor(ObsidianTokens.PRIMARY)
+                binding.tvAdbStatus.setTextColor(ObsidianTokens.OCEAN_MINT)
                 binding.tvRailStatus.text = "ADB: OK (${state.host})\nFW: 13.1.32.2608"
-                binding.tvRailStatus.setTextColor(ObsidianTokens.PRIMARY)
+                binding.tvRailStatus.setTextColor(ObsidianTokens.OCEAN_MINT)
                 binding.btnConnectAdb.isEnabled = true
                 binding.btnConnectAdb.text = "Reconectar"
             }
             is AdbConnectionState.Connecting -> {
                 binding.tvAdbStatus.text = "◌ Conectando (${state.host}:${state.port})..."
-                binding.tvAdbStatus.setTextColor(ObsidianTokens.EV_CYAN)
+                binding.tvAdbStatus.setTextColor(ObsidianTokens.OCEAN_CYAN)
                 binding.tvRailStatus.text = "ADB: conectando...\nFW: 13.1.32.2608"
-                binding.tvRailStatus.setTextColor(ObsidianTokens.EV_CYAN)
+                binding.tvRailStatus.setTextColor(ObsidianTokens.OCEAN_CYAN)
                 binding.btnConnectAdb.isEnabled = false
                 binding.btnConnectAdb.text = "Conectando..."
             }
@@ -354,9 +566,9 @@ class MainActivity : AppCompatActivity() {
             is AdbConnectionState.Disconnected -> {
                 val suffix = state.reason?.let { " · $it" }.orEmpty()
                 binding.tvAdbStatus.text = "○ Desconectado (${state.host}:${state.port})$suffix"
-                binding.tvAdbStatus.setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
+                binding.tvAdbStatus.setTextColor(ObsidianTokens.OCEAN_MUTED)
                 binding.tvRailStatus.text = "ADB: desconectado\nFW: 13.1.32.2608"
-                binding.tvRailStatus.setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
+                binding.tvRailStatus.setTextColor(ObsidianTokens.OCEAN_MUTED)
                 binding.btnConnectAdb.isEnabled = true
                 binding.btnConnectAdb.text = "Conectar agora"
             }
@@ -436,7 +648,9 @@ class MainActivity : AppCompatActivity() {
             refreshProfileInfo()
             refreshTripsSummary()
             refreshSplitModeStatus()
+            refreshConnectivityTiles()
             refreshPresetPillHighlights()
+            renderVehicleSnapshot((companionService?.stateStore ?: localFallbackState).current)
             binding.btnCfgQuickSplit.text = "Split ${prefs.splitRatioPercent}/${100 - prefs.splitRatioPercent}"
         } finally {
             isSyncingUi = false
@@ -701,20 +915,23 @@ class MainActivity : AppCompatActivity() {
         val isOcean = active == CockpitTheme.OCEAN_SPATIAL
 
         binding.cardThemeOcean.setBackgroundResource(
-            if (isOcean) br.com.songplus.companion.R.drawable.bg_ocean_card_selected
-            else br.com.songplus.companion.R.drawable.bg_seg_container
+            if (isOcean) R.drawable.bg_ocean_theme_card_selected
+            else R.drawable.bg_ocean_input
         )
         binding.cardThemeObsidian.setBackgroundResource(
-            if (!isOcean) br.com.songplus.companion.R.drawable.bg_obsidian_card_selected
-            else br.com.songplus.companion.R.drawable.bg_seg_container
+            if (!isOcean) R.drawable.bg_ocean_theme_card_selected
+            else R.drawable.bg_ocean_input
         )
 
         binding.tvThemeOceanBadge.text = if (isOcean) "PADRÃO · ATIVO" else "PADRÃO"
         binding.tvThemeObsidianBadge.text = if (!isOcean) "SECUNDÁRIO · ATIVO" else "SECUNDÁRIO"
 
-        binding.tvActiveThemeBadge.text = "ATIVO: ${active.titlePt.uppercase(java.util.Locale("pt", "BR"))}"
+        binding.tvActiveThemeBadge.text = "ATIVO: ${active.titlePt.uppercase(ptBr)}"
         binding.tvActiveThemeBadge.setTextColor(
-            if (isOcean) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.PRIMARY
+            if (isOcean) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.OCEAN_MINT
+        )
+        binding.tvActiveThemeBadge.setBackgroundResource(
+            if (isOcean) R.drawable.bg_ocean_badge_cyan else R.drawable.bg_ocean_badge_mint
         )
     }
 
@@ -774,7 +991,7 @@ class MainActivity : AppCompatActivity() {
         val profiles = profileRepo.loadAll()
         val active = profileRepo.getActive(prefs)
         val activeIdx = profiles.indexOfFirst { it.id == active.id }.coerceAtLeast(0)
-        binding.btnHeaderProfile.text = "P${activeIdx + 1} ▾"
+        binding.btnHeaderProfile.text = "P${activeIdx + 1}"
         binding.tvActiveProfileInfo.text =
             "Ativo: ${active.name} (${active.driveMode} · ${if (active.highRegen) "Regen Alto" else "Regen Padrão"})"
     }
@@ -914,9 +1131,11 @@ class MainActivity : AppCompatActivity() {
             }
             val modeLabel = br.com.songplus.companion.split.FreeformSplitManager.splitModeShortLabel(prefs.splitMode)
             binding.tvSplitLog.text = "Abrindo $modeLabel..."
+            binding.tvSplitLog.visibility = View.VISIBLE
             lifecycleScope.launch {
                 val res = svc.splitManager.launchCustomSplit()
                 binding.tvSplitLog.text = res.message
+                binding.tvSplitLog.visibility = if (res.message.isBlank()) View.GONE else View.VISIBLE
                 toast(res.message.lines().firstOrNull().orEmpty().ifBlank { "Split concluído." })
             }
         }
@@ -936,6 +1155,7 @@ class MainActivity : AppCompatActivity() {
                 refreshPresetPillHighlights()
                 val svc = companionService ?: return@showSplitComposerDialog
                 binding.tvSplitLog.text = "Abrindo Split..."
+                binding.tvSplitLog.visibility = View.VISIBLE
                 lifecycleScope.launch {
                     val res = svc.splitManager.launchCustomSplit(
                         app1Pkg = pkg1,
@@ -944,6 +1164,7 @@ class MainActivity : AppCompatActivity() {
                         orientation = orientation
                     )
                     binding.tvSplitLog.text = res.message
+                    binding.tvSplitLog.visibility = if (res.message.isBlank()) View.GONE else View.VISIBLE
                     toast(res.message.lines().firstOrNull().orEmpty())
                 }
             }
@@ -1003,6 +1224,13 @@ class MainActivity : AppCompatActivity() {
         val overlayOk = runCatching { Settings.canDrawOverlays(this) }.getOrDefault(false)
         val app1 = br.com.songplus.companion.split.InstalledAppsCatalog.getAppLabel(this, prefs.app1Package)
         val app2 = br.com.songplus.companion.split.InstalledAppsCatalog.getAppLabel(this, prefs.app2Package)
+
+        binding.tvSplitEngineBadge.text = when (mode) {
+            br.com.songplus.companion.split.FreeformSplitManager.MODE_NATIVE -> "SPLIT NATIVO"
+            br.com.songplus.companion.split.FreeformSplitManager.MODE_OVERLAY -> "SOBREPOR APPS"
+            else -> "ADB MODE 5"
+        }
+        binding.tvSplitAutoBootSubtitle.text = "Inicia $app1 + $app2 no boot"
 
         val prereq = when (mode) {
             br.com.songplus.companion.split.FreeformSplitManager.MODE_NATIVE ->
@@ -1337,7 +1565,10 @@ class MainActivity : AppCompatActivity() {
             toast("Código de pareamento copiado! Cole no app Song Plus Mobile.")
         }
         binding.switchMqtt.setOnCheckedChangeListener { _, checked ->
-            if (!isSyncingUi) prefs.mqttEnabled = checked
+            if (!isSyncingUi) {
+                prefs.mqttEnabled = checked
+                refreshConnectivityTiles()
+            }
         }
         binding.switchTelegram.setOnCheckedChangeListener { _, checked ->
             if (!isSyncingUi) prefs.telegramAlertsEnabled = checked
@@ -1389,7 +1620,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun refreshConnectivityTiles() {
+        val webOn = prefs.webServerEnabled
+        binding.tvConnWebBadge.text = if (webOn) "Ativo" else "Inativo"
+        binding.tvConnWebBadge.setTextColor(
+            if (webOn) ObsidianTokens.OCEAN_MINT else ObsidianTokens.OCEAN_MUTED
+        )
+
+        val mqttOn = prefs.mqttEnabled
+        binding.tvConnMqttBadge.text = if (mqttOn) "Conectado" else "Inativo"
+        binding.tvConnMqttBadge.setTextColor(
+            if (mqttOn) ObsidianTokens.OCEAN_MINT else ObsidianTokens.OCEAN_MUTED
+        )
+    }
+
     private fun updateRemoteSyncStatusLabel() {
+        refreshConnectivityTiles()
         val svc = companionService ?: return
         val localUrl = svc.getLocalServerUrl()
         val st = svc.cloudSyncManager.syncStatus.value
@@ -1466,6 +1712,7 @@ class MainActivity : AppCompatActivity() {
             prefs.eqEnabled = checked
             val svc = companionService
             svc?.audioManager?.setEnabled(checked)
+            refreshDockEqHighlight()
             binding.tvAudioStatus.text = svc?.audioManager?.lastStatusMessage
                 ?: if (checked) "Bass Booster & EQ: ATIVO (aguardando serviço)" else "Bass Booster & EQ: DESATIVADO"
 
@@ -1748,7 +1995,7 @@ class MainActivity : AppCompatActivity() {
             container.addView(TextView(this).apply {
                 text = "Equalizador aguardando serviço de áudio..."
                 textSize = 12f
-                setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
+                setTextColor(ObsidianTokens.OCEAN_MUTED)
             })
             return
         }
@@ -1758,15 +2005,15 @@ class MainActivity : AppCompatActivity() {
             val freqLabel = if (band.centerFreqHz >= 1000) "${band.centerFreqHz / 1000} kHz" else "${band.centerFreqHz} Hz"
             val label = TextView(this).apply {
                 text = "$freqLabel: ${"%.1f".format(band.currentMb / 100.0)} dB"
-                setTextColor(ObsidianTokens.ON_SURFACE)
+                setTextColor(ObsidianTokens.OCEAN_INK)
                 textSize = 12f
             }
 
             val seek = SeekBar(this).apply {
                 max = range
                 progress = (band.currentMb - band.minMb).coerceIn(0, range)
-                progressTintList = android.content.res.ColorStateList.valueOf(ObsidianTokens.PRIMARY)
-                thumbTintList = android.content.res.ColorStateList.valueOf(0xFFFFFFFF.toInt())
+                progressTintList = ColorStateList.valueOf(ObsidianTokens.OCEAN_CYAN)
+                thumbTintList = ColorStateList.valueOf(ObsidianTokens.OCEAN_INK)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                         val levelMb = (band.minMb + progress).toShort()
@@ -1949,13 +2196,14 @@ class MainActivity : AppCompatActivity() {
     private fun setupConfigTabs() {
         val iconSizePx = (18 * resources.displayMetrics.density).toInt()
         val tabs = listOf(
-            Triple(binding.tabConfigGeneral, binding.tabPanelGeneral, br.com.songplus.companion.R.drawable.ic_settings),
-            Triple(binding.tabConfigDriving, binding.tabPanelDriving, br.com.songplus.companion.R.drawable.ic_split),
-            Triple(binding.tabConfigAudio, binding.tabPanelAudio, br.com.songplus.companion.R.drawable.ic_equalizer),
-            Triple(binding.tabConfigAdvanced, binding.tabPanelAdvanced, br.com.songplus.companion.R.drawable.ic_cloud_sync)
+            Triple(binding.tabConfigDriving, binding.tabPanelDriving, R.drawable.ic_split),
+            Triple(binding.tabConfigAudio, binding.tabPanelAudio, R.drawable.ic_equalizer),
+            Triple(binding.tabConfigAdvanced, binding.tabPanelAdvanced, R.drawable.ic_cloud_sync),
+            Triple(binding.tabConfigDiag, binding.tabPanelDiag, R.drawable.ic_terminal),
+            Triple(binding.tabConfigGeneral, binding.tabPanelGeneral, R.drawable.ic_tune)
         )
 
-        // Attach crisp 18dp compound start icons matching Obsidian Graphite HMI rail
+        // Attach crisp 18dp compound start icons matching Ocean Spatial Category Rail
         tabs.forEach { (tab, _, iconRes) ->
             val icon = ContextCompat.getDrawable(this, iconRes)?.mutate()
             icon?.setBounds(0, 0, iconSizePx, iconSizePx)
@@ -1965,18 +2213,20 @@ class MainActivity : AppCompatActivity() {
         fun selectTab(activeIndex: Int) {
             tabs.forEachIndexed { idx, (tab, panel, _) ->
                 val active = idx == activeIndex
-                val fgColor = if (active) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT
+                val fgColor = if (active) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_MUTED
                 tab.setBackgroundResource(
-                    if (active) br.com.songplus.companion.R.drawable.bg_seg_active
-                    else br.com.songplus.companion.R.drawable.bg_seg_inactive
+                    if (active) R.drawable.bg_ocean_nav_tab_active
+                    else R.drawable.bg_ocean_nav_tab_inactive
                 )
                 tab.setTextColor(fgColor)
+                tab.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
                 TextViewCompat.setCompoundDrawableTintList(tab, ColorStateList.valueOf(fgColor))
-                panel.visibility = if (active) android.view.View.VISIBLE else android.view.View.GONE
+                panel.visibility = if (active) View.VISIBLE else View.GONE
             }
             binding.configScrollView.post { binding.configScrollView.scrollTo(0, 0) }
         }
 
+        selectConfigTab = ::selectTab
         tabs.forEachIndexed { idx, (tab, _, _) ->
             tab.setOnClickListener { selectTab(idx) }
         }
@@ -1984,52 +2234,64 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshPresetPillHighlights() {
-        fun stylePill(btn: TextView, active: Boolean) {
+        fun styleOceanCyanPill(btn: TextView, active: Boolean) {
             btn.setBackgroundResource(
-                if (active) br.com.songplus.companion.R.drawable.bg_btn_primary_obsidian
-                else br.com.songplus.companion.R.drawable.bg_btn_secondary_obsidian
+                if (active) R.drawable.bg_ocean_pill_cyan
+                else R.drawable.bg_ocean_pill_ghost
             )
-            btn.setTextColor(if (active) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE)
+            btn.setTextColor(if (active) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_INK)
+            btn.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
         }
 
-        fun styleSegPill(btn: TextView, active: Boolean) {
+        fun styleOceanMintPill(btn: TextView, active: Boolean) {
             btn.setBackgroundResource(
-                if (active) br.com.songplus.companion.R.drawable.bg_seg_active
-                else br.com.songplus.companion.R.drawable.bg_seg_inactive
+                if (active) R.drawable.bg_ocean_pill_mint
+                else R.drawable.bg_ocean_pill_ghost
             )
-            btn.setTextColor(if (active) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT)
+            btn.setTextColor(if (active) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_INK)
+            btn.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+        }
+
+        fun styleSplitSegPill(btn: TextView, active: Boolean) {
+            if (active) {
+                btn.setBackgroundResource(R.drawable.bg_ocean_seg_btn_cyan)
+            } else {
+                btn.background = null
+            }
+            btn.setTextColor(if (active) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_MUTED)
+            btn.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
         }
 
         val laneMode = prefs.laneAssistMode
-        stylePill(binding.btnCfgLaneOff, laneMode.equals("Off", ignoreCase = true))
-        stylePill(binding.btnCfgLaneWarn, laneMode.equals("Avisos", ignoreCase = true))
-        stylePill(
+        styleOceanCyanPill(binding.btnCfgLaneOff, laneMode.equals("Off", ignoreCase = true))
+        styleOceanCyanPill(binding.btnCfgLaneWarn, laneMode.equals("Avisos", ignoreCase = true))
+        styleOceanCyanPill(
             binding.btnCfgLaneKeep,
             laneMode.equals("Manutencao", ignoreCase = true) || laneMode.equals("Manutenção", ignoreCase = true)
         )
         val laneFeel = prefs.laneAssistFeel
-        stylePill(binding.btnCfgLaneNormal, !laneFeel.equals("Sport", ignoreCase = true))
-        stylePill(binding.btnCfgLaneSport, laneFeel.equals("Sport", ignoreCase = true))
+        styleOceanCyanPill(binding.btnCfgLaneNormal, !laneFeel.equals("Sport", ignoreCase = true))
+        styleOceanCyanPill(binding.btnCfgLaneSport, laneFeel.equals("Sport", ignoreCase = true))
 
         val brakeFeel = prefs.brakeFeel
-        stylePill(binding.btnCfgBrakeNormal, !brakeFeel.equals("Sport", ignoreCase = true))
-        stylePill(binding.btnCfgBrakeSport, brakeFeel.equals("Sport", ignoreCase = true))
+        styleOceanCyanPill(binding.btnCfgBrakeNormal, !brakeFeel.equals("Sport", ignoreCase = true))
+        styleOceanCyanPill(binding.btnCfgBrakeSport, brakeFeel.equals("Sport", ignoreCase = true))
 
         val driveMode = prefs.driveMode
-        stylePill(binding.btnCfgModeEco, driveMode.equals("Eco", ignoreCase = true))
-        stylePill(binding.btnCfgModeNormal, driveMode.equals("Normal", ignoreCase = true))
-        stylePill(binding.btnCfgModeSport, driveMode.equals("Sport", ignoreCase = true))
+        styleOceanCyanPill(binding.btnCfgModeEco, driveMode.equals("Eco", ignoreCase = true))
+        styleOceanCyanPill(binding.btnCfgModeNormal, driveMode.equals("Normal", ignoreCase = true))
+        styleOceanCyanPill(binding.btnCfgModeSport, driveMode.equals("Sport", ignoreCase = true))
 
         val splitMode = prefs.splitMode
-        styleSegPill(
+        styleSplitSegPill(
             binding.btnCfgSplitNative,
             splitMode == br.com.songplus.companion.split.FreeformSplitManager.MODE_NATIVE
         )
-        styleSegPill(
+        styleSplitSegPill(
             binding.btnCfgSplitOverlay,
             splitMode == br.com.songplus.companion.split.FreeformSplitManager.MODE_OVERLAY
         )
-        styleSegPill(
+        styleSplitSegPill(
             binding.btnCfgSplitFreeform,
             splitMode == br.com.songplus.companion.split.FreeformSplitManager.MODE_FREEFORM
         )
@@ -2042,7 +2304,7 @@ class MainActivity : AppCompatActivity() {
             binding.btnEqVocal to "Vocal",
             binding.btnEqRock to "Rock"
         ).forEach { (btn, name) ->
-            stylePill(btn, name.equals(eqPreset, ignoreCase = true))
+            styleOceanMintPill(btn, name.equals(eqPreset, ignoreCase = true))
         }
     }
 

@@ -54,6 +54,7 @@ import br.com.songplus.companion.ui.GeminiLiveDialog
 import br.com.songplus.companion.ui.MainActivity
 import br.com.songplus.companion.ui.ObsidianDialogs
 import br.com.songplus.companion.ui.ObsidianTokens
+import br.com.songplus.companion.ui.OceanClimateAndSeatsController
 import br.com.songplus.companion.ui.RouteMapActivity
 import br.com.songplus.companion.ui.TripDialogs
 import kotlinx.coroutines.Job
@@ -91,6 +92,7 @@ class LauncherActivity : AppCompatActivity() {
     private var oceanRoadPreviewOverride: Boolean? = null
     private var lastObservedLiveGear: String? = null
     private lateinit var climateController: ClimateAndSeatsController
+    private lateinit var oceanClimateController: OceanClimateAndSeatsController
 
     private var companionService: CompanionService? = null
     private var bound = false
@@ -191,26 +193,21 @@ class LauncherActivity : AppCompatActivity() {
             binding = binding.climateBoardContainer,
             scope = lifecycleScope,
             stateStoreProvider = { activeStateStore() },
-            onClimateCommand = { cmd ->
-                val svc = companionService
-                if (svc == null) {
-                    "Serviço inicializando..."
-                } else {
-                    val report = svc.vehicleController.executeClimateCommand(cmd)
-                    renderHeroSnapshot(svc.stateStore.current)
-                    report.summary
+            onClimateCommand = ::dispatchLauncherClimateCommand,
+            onHotDayStart = ::dispatchLauncherHotDayStart,
+            onStatusMessage = { msg ->
+                if (activeSection == HomeSection.CLIMATE) {
+                    binding.tvHeroBodyStatus.text = msg
                 }
-            },
-            onHotDayStart = {
-                val svc = companionService
-                if (svc == null) {
-                    "Serviço inicializando..."
-                } else {
-                    val report = svc.vehicleController.runHotDayStart(svc.stateStore.current.outsideTempC)
-                    renderHeroSnapshot(svc.stateStore.current)
-                    report.summary
-                }
-            },
+            }
+        )
+        oceanClimateController = OceanClimateAndSeatsController(
+            context = this,
+            binding = binding.oceanClimateBoardContainer,
+            scope = lifecycleScope,
+            stateStoreProvider = { activeStateStore() },
+            onClimateCommand = ::dispatchLauncherClimateCommand,
+            onHotDayStart = ::dispatchLauncherHotDayStart,
             onStatusMessage = { msg ->
                 if (activeSection == HomeSection.CLIMATE) {
                     binding.tvHeroBodyStatus.text = msg
@@ -348,6 +345,87 @@ class LauncherActivity : AppCompatActivity() {
                 updateGreetingAndDate()
                 delay(30_000L)
             }
+        }
+    }
+
+    private suspend fun dispatchLauncherClimateCommand(cmd: ClimateCommand): String {
+        val svc = companionService
+        return if (svc == null) {
+            applyOfflineClimatePreview(cmd)
+            renderHeroSnapshot(localStateStore.current)
+            cmd.label
+        } else {
+            val report = svc.vehicleController.executeClimateCommand(cmd)
+            renderHeroSnapshot(svc.stateStore.current)
+            report.summary
+        }
+    }
+
+    private fun applyOfflineClimatePreview(cmd: ClimateCommand) {
+        localStateStore.update { s ->
+            when (cmd) {
+                is ClimateCommand.SetAcPower -> s.copy(acOn = cmd.on, acMaxCool = if (!cmd.on) false else s.acMaxCool)
+                is ClimateCommand.SetAutoMode -> s.copy(acAutoMode = cmd.auto, acOn = if (cmd.auto) true else s.acOn)
+                is ClimateCommand.SetCompressor -> s.copy(acCompressorOn = cmd.on)
+                is ClimateCommand.SetMaxCool -> s.copy(
+                    acMaxCool = cmd.on,
+                    acOn = if (cmd.on) true else s.acOn,
+                    acTargetTempC = if (cmd.on) ClimateCommand.MIN_TEMP_C else s.acTargetTempC
+                )
+                is ClimateCommand.SetDualZone -> s.copy(
+                    acDualZone = cmd.dual,
+                    acPassengerTempC = if (!cmd.dual) s.acTargetTempC else s.acPassengerTempC
+                )
+                is ClimateCommand.SetDriverTemp -> {
+                    val t = cmd.tempC.coerceIn(ClimateCommand.MIN_TEMP_C, ClimateCommand.MAX_TEMP_C)
+                    s.copy(acTargetTempC = t, acPassengerTempC = if (!s.acDualZone) t else s.acPassengerTempC)
+                }
+                is ClimateCommand.SetPassengerTemp -> {
+                    val t = cmd.tempC.coerceIn(ClimateCommand.MIN_TEMP_C, ClimateCommand.MAX_TEMP_C)
+                    s.copy(acPassengerTempC = t, acDualZone = true)
+                }
+                is ClimateCommand.SetFanLevel -> {
+                    val lvl = cmd.level.coerceIn(0, ClimateCommand.MAX_FAN_LEVEL)
+                    s.copy(acFanLevel = lvl, acOn = lvl > 0, acAutoMode = if (lvl > 0) false else s.acAutoMode)
+                }
+                is ClimateCommand.SetCycleMode -> s.copy(acCycleMode = cmd.mode)
+                is ClimateCommand.SetFrontDefrost -> s.copy(acFrontDefrost = cmd.on)
+                is ClimateCommand.SetRearDefrost -> s.copy(acRearDefrost = cmd.on)
+                is ClimateCommand.SetAirPurifier -> s.copy(acAirPurifier = cmd.on)
+                is ClimateCommand.SetSeatVent -> {
+                    val lvl = cmd.level.coerceIn(0, ClimateCommand.MAX_SEAT_LEVEL)
+                    if (cmd.seat == br.com.songplus.companion.automation.SeatPosition.DRIVER) {
+                        s.copy(seatVentLevel = lvl, seatHeatLevel = if (lvl > 0) 0 else s.seatHeatLevel)
+                    } else {
+                        s.copy(seatPassVentLevel = lvl, seatPassHeatLevel = if (lvl > 0) 0 else s.seatPassHeatLevel)
+                    }
+                }
+                is ClimateCommand.SetSeatHeat -> {
+                    val lvl = cmd.level.coerceIn(0, ClimateCommand.MAX_SEAT_LEVEL)
+                    if (cmd.seat == br.com.songplus.companion.automation.SeatPosition.DRIVER) {
+                        s.copy(seatHeatLevel = lvl, seatVentLevel = if (lvl > 0) 0 else s.seatVentLevel)
+                    } else {
+                        s.copy(seatPassHeatLevel = lvl, seatPassVentLevel = if (lvl > 0) 0 else s.seatPassVentLevel)
+                    }
+                }
+                ClimateCommand.TurnOffAllSeats -> s.copy(
+                    seatVentLevel = 0,
+                    seatHeatLevel = 0,
+                    seatPassVentLevel = 0,
+                    seatPassHeatLevel = 0
+                )
+            }
+        }
+    }
+
+    private suspend fun dispatchLauncherHotDayStart(): String {
+        val svc = companionService
+        return if (svc == null) {
+            "Serviço inicializando..."
+        } else {
+            val report = svc.vehicleController.runHotDayStart(svc.stateStore.current.outsideTempC)
+            renderHeroSnapshot(svc.stateStore.current)
+            report.summary
         }
     }
 
@@ -573,6 +651,9 @@ class LauncherActivity : AppCompatActivity() {
         }
         if (::climateController.isInitialized) {
             climateController.render(s)
+        }
+        if (::oceanClimateController.isInitialized) {
+            oceanClimateController.render(s)
         }
         binding.btnQuickBassToggle.text = "Bass EQ"
         setBgIfChanged(
@@ -829,6 +910,60 @@ class LauncherActivity : AppCompatActivity() {
         )
 
         binding.tvOceanRoadSplit.text = binding.btnQuickSplit.text
+
+        // --- OCEAN CLIMATE & SEATS SPATIAL CHROME ---
+        val ocClim = binding.oceanClimateBoardContainer
+        ocClim.btnOcClimNavClimate.text = climateLabel
+        ocClim.tvOcClimGearTemp.text = "${s.gear} · ${s.outsideTempC}°C · "
+        ocClim.tvOcClimBattery12v.text = "12V ${"%.1f".format(ptBr, s.battery12vVolts)}V"
+
+        if (s.routeRecording) {
+            val slopeTxt = s.routeSlopePercent?.let { " ${if (it >= 0f) "+" else ""}${"%.0f".format(ptBr, it)}%" }.orEmpty()
+            ocClim.btnOcClimNavMap.text = "● Rota$slopeTxt"
+            setBgIfChanged(ocClim.btnOcClimNavMap, R.drawable.bg_seg_warm_active)
+            setTextColorIfChanged(ocClim.btnOcClimNavMap, Color.parseColor("#472A00"))
+        } else {
+            ocClim.btnOcClimNavMap.text = "Mapa"
+            setBgIfChanged(ocClim.btnOcClimNavMap, 0)
+            setTextColorIfChanged(ocClim.btnOcClimNavMap, ObsidianTokens.OCEAN_INK)
+        }
+
+        setBgIfChanged(
+            ocClim.btnOcDockWindows,
+            if (windowsOpen) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
+        )
+        ocClim.tvOcDockWindows.text = if (windowsOpen) s.windowsState.labelPt else "Vidros"
+
+        setBgIfChanged(
+            ocClim.btnOcDockSunroof,
+            if (sunroofOpen) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
+        )
+        ocClim.tvOcDockSunroof.text = if (sunroofOpen) s.sunroofState.labelPt else "Teto"
+
+        setBgIfChanged(
+            ocClim.btnOcDockTrunk,
+            if (s.trunkOpen) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
+        )
+        ocClim.tvOcDockTrunk.text = if (s.trunkOpen) "Aberto" else "Malas"
+
+        setBgIfChanged(
+            ocClim.btnOcDockLocks,
+            if (s.doorsLocked) R.drawable.bg_ocean_pill_mint else R.drawable.bg_ocean_pill_ghost
+        )
+        ocClim.tvOcDockLocks.text = if (s.doorsLocked) "Travado" else "Aberto"
+        setTextColorIfChanged(ocClim.tvOcDockLocks, oceanLockFg)
+        ocClim.tvOcDockLocks.setTypeface(null, if (s.doorsLocked) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+        ocClim.ivOcDockLocks.imageTintList = ColorStateList.valueOf(oceanLockFg)
+
+        setBgIfChanged(
+            ocClim.btnOcDockEq,
+            if (prefs.eqEnabled) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
+        )
+        setTextColorIfChanged(ocClim.tvOcDockEq, eqFg)
+        ocClim.ivOcDockEq.imageTintList = ColorStateList.valueOf(
+            if (prefs.eqEnabled) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.OCEAN_MINT
+        )
+        ocClim.tvOcDockSplit.text = binding.btnQuickSplit.text
     }
 
     private fun applyCompactCompoundIconSize(views: List<TextView>, sizeDp: Int) {
@@ -878,6 +1013,7 @@ class LauncherActivity : AppCompatActivity() {
         val active = profileRepo.getActive(prefs)
         val idx = all.indexOfFirst { it.id == active.id }.coerceAtLeast(0)
         binding.btnProfilePill.text = "P${idx + 1} ▾"
+        binding.oceanClimateBoardContainer.btnOcClimProfile.text = "P${idx + 1}"
     }
 
     private fun updateHeaderForSection(s: VehicleSnapshot) {
@@ -916,17 +1052,21 @@ class LauncherActivity : AppCompatActivity() {
         val isOcean = activeTheme == CockpitTheme.OCEAN_SPATIAL
         val showOceanCockpit = showCockpit && isOcean
         val showObsidianCockpit = showCockpit && !isOcean
+        val showOceanClimate = showClimate && isOcean
+        val showObsidianClimate = showClimate && !isOcean
 
         binding.oceanSpatialCockpitContainer.visibility = if (showOceanCockpit) View.VISIBLE else View.GONE
         binding.luxuryCockpitContainer.visibility = if (showObsidianCockpit) View.VISIBLE else View.GONE
         binding.widgetsBoardContainer.visibility = if (showWidgets) View.VISIBLE else View.GONE
-        binding.climateBoardContainer.root.visibility = if (showClimate) View.VISIBLE else View.GONE
+        binding.oceanClimateBoardContainer.root.visibility = if (showOceanClimate) View.VISIBLE else View.GONE
+        binding.climateBoardContainer.root.visibility = if (showObsidianClimate) View.VISIBLE else View.GONE
 
-        binding.obsidianTopBar.visibility = if (showOceanCockpit) View.GONE else View.VISIBLE
-        binding.obsidianTopDivider.visibility = if (showOceanCockpit) View.GONE else View.VISIBLE
-        binding.cockpitFooterContainer.visibility = if (showObsidianCockpit || showClimate) View.VISIBLE else View.GONE
-        binding.btnOverlays.visibility = if (showClimate) View.GONE else View.VISIBLE
-        binding.btnQuickBassToggle.visibility = if (showClimate) View.GONE else View.VISIBLE
+        val hideObsidianChrome = showOceanCockpit || showOceanClimate
+        binding.obsidianTopBar.visibility = if (hideObsidianChrome) View.GONE else View.VISIBLE
+        binding.obsidianTopDivider.visibility = if (hideObsidianChrome) View.GONE else View.VISIBLE
+        binding.cockpitFooterContainer.visibility = if (showObsidianCockpit || showObsidianClimate) View.VISIBLE else View.GONE
+        binding.btnOverlays.visibility = if (showObsidianClimate) View.GONE else View.VISIBLE
+        binding.btnQuickBassToggle.visibility = if (showObsidianClimate) View.GONE else View.VISIBLE
 
         binding.launcherRoot.setBackgroundColor(if (isOcean) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.SURFACE)
         binding.obsidianTopBar.setBackgroundColor(if (isOcean) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.BG)
@@ -1186,6 +1326,58 @@ class LauncherActivity : AppCompatActivity() {
             showSplitPresetsDialog()
             true
         }
+
+        // --- Ocean Spatial Climate & Seats Top Bar + Bottom Floating Dock ---
+        val ocClim = binding.oceanClimateBoardContainer
+        ocClim.cardOcClimVehiclePill.setOnClickListener { triggerLiveTelemetrySync() }
+        ocClim.tvOcClimBattery12v.setOnClickListener { triggerLiveTelemetrySync() }
+        ocClim.btnOcClimProfile.setOnClickListener { showProfileSelectorDialog() }
+        ocClim.btnOcClimVoice.setOnClickListener {
+            if (prefs.geminiLiveEnabled && companionService != null) {
+                openGeminiLiveDialog()
+            } else {
+                startVoiceCommand()
+            }
+        }
+        ocClim.btnOcClimVoice.setOnLongClickListener {
+            startVoiceCommand()
+            true
+        }
+
+        ocClim.btnOcClimNavCockpit.setOnClickListener { setActiveSection(HomeSection.COCKPIT) }
+        ocClim.btnOcClimNavCockpit.setOnLongClickListener {
+            showThemeSelectorDialog()
+            true
+        }
+        ocClim.btnOcClimNavWidgets.setOnClickListener { setActiveSection(HomeSection.WIDGETS) }
+        ocClim.btnOcClimNavClimate.setOnClickListener {
+            openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC)
+        }
+        ocClim.btnOcClimNavMap.setOnClickListener {
+            startActivity(Intent(this, RouteMapActivity::class.java))
+        }
+        ocClim.btnOcClimNavSettings.setOnClickListener {
+            startActivity(Intent(this, MainActivity::class.java))
+        }
+
+        ocClim.btnOcDockWindows.setOnClickListener { showWindowsDialog() }
+        ocClim.btnOcDockSunroof.setOnClickListener { showSunroofDialog() }
+        ocClim.btnOcDockTrunk.setOnClickListener { runVehicleAction(VehicleAction.TRUNK_TOGGLE) }
+        ocClim.btnOcDockLocks.setOnClickListener {
+            val action = if (activeStateStore().current.doorsLocked) VehicleAction.DOORS_UNLOCK else VehicleAction.DOORS_LOCK
+            runVehicleAction(action)
+        }
+        ocClim.btnOcDockWaze.setOnClickListener { launchPackage("com.waze") }
+        ocClim.btnOcDockWaze.setOnLongClickListener {
+            openSplitComposer()
+            true
+        }
+        ocClim.btnOcDockEq.setOnClickListener(toggleBassEq)
+        ocClim.btnOcDockSplit.setOnClickListener { openSplitComposer() }
+        ocClim.btnOcDockSplit.setOnLongClickListener {
+            showSplitPresetsDialog()
+            true
+        }
     }
 
     private fun showThemeSelectorDialog() {
@@ -1227,7 +1419,7 @@ class LauncherActivity : AppCompatActivity() {
                 val chosen = themes[which]
                 prefs.cockpitTheme = chosen.key
                 activeTheme = chosen
-                setActiveSection(HomeSection.COCKPIT)
+                setActiveSection(activeSection)
                 toast("Tema ativado: ${chosen.titlePt}")
             } else {
                 setActiveSection(HomeSection.COCKPIT)

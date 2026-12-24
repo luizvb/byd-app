@@ -3,11 +3,15 @@ package br.com.songplus.companion
 import android.content.Context
 import android.content.Intent
 import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.CockpitTheme
 import br.com.songplus.companion.launcher.LauncherActivity
 import br.com.songplus.companion.ui.MainActivity
+import br.com.songplus.companion.ui.RouteMapActivity
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
@@ -83,6 +87,25 @@ class CockpitThemeTest {
         val cardOcean = mainActivity.findViewById<View>(R.id.cardThemeOcean)
         val cardObsidian = mainActivity.findViewById<View>(R.id.cardThemeObsidian)
 
+        // Default landing panel on Ocean Spatial Settings is Split (tabPanelDriving)
+        assertEquals(View.VISIBLE, mainActivity.findViewById<View>(R.id.tabPanelDriving).visibility)
+        assertEquals(View.GONE, mainActivity.findViewById<View>(R.id.tabPanelAudio).visibility)
+        assertEquals(View.GONE, mainActivity.findViewById<View>(R.id.tabPanelAdvanced).visibility)
+        assertEquals(View.GONE, mainActivity.findViewById<View>(R.id.tabPanelDiag).visibility)
+
+        // Switch across all Ocean Settings category tabs
+        mainActivity.findViewById<View>(R.id.tabConfigAudio).performClick()
+        assertEquals(View.VISIBLE, mainActivity.findViewById<View>(R.id.tabPanelAudio).visibility)
+
+        mainActivity.findViewById<View>(R.id.tabConfigAdvanced).performClick()
+        assertEquals(View.VISIBLE, mainActivity.findViewById<View>(R.id.tabPanelAdvanced).visibility)
+
+        mainActivity.findViewById<View>(R.id.tabConfigDiag).performClick()
+        assertEquals(View.VISIBLE, mainActivity.findViewById<View>(R.id.tabPanelDiag).visibility)
+
+        mainActivity.findViewById<View>(R.id.tabConfigGeneral).performClick()
+        assertEquals(View.VISIBLE, mainActivity.findViewById<View>(R.id.tabPanelGeneral).visibility)
+
         assertEquals(CockpitTheme.OCEAN_SPATIAL, prefs.activeCockpitTheme)
 
         cardObsidian.performClick()
@@ -111,5 +134,76 @@ class CockpitThemeTest {
         oceanActivity.findViewById<View>(R.id.btnOceanRoadGearBadge).performClick()
         assertEquals(View.VISIBLE, parkedOverlay.visibility)
         assertEquals(View.GONE, roadOverlay.visibility)
+    }
+
+    @Test
+    fun oceanClimateScreenRendersFullSpatialStageWithIndividualSeatUnderEachZone() {
+        val activity = Robolectric.buildActivity(LauncherActivity::class.java).setup().get()
+        activity.findViewById<View>(R.id.btnOceanNavClimate).performClick()
+
+        val oceanClimate = activity.findViewById<View>(R.id.oceanClimateBoardContainer)
+        assertEquals(View.VISIBLE, oceanClimate.visibility)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.oceanSpatialCockpitContainer).visibility)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.climateBoardContainer).visibility)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.obsidianTopBar).visibility)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.cockpitFooterContainer).visibility)
+
+        // Verify individual seat controls live inside each respective Zone card
+        val driverZone = activity.findViewById<ViewGroup>(R.id.cardOcDriverZone)
+        val passZone = activity.findViewById<ViewGroup>(R.id.cardOcPassZone)
+        val driverVent = driverZone.findViewById<LinearLayout>(R.id.rowOcDriverVent)
+        val driverHeat = driverZone.findViewById<LinearLayout>(R.id.rowOcDriverHeat)
+        val passVent = passZone.findViewById<LinearLayout>(R.id.rowOcPassVent)
+        val passHeat = passZone.findViewById<LinearLayout>(R.id.rowOcPassHeat)
+
+        assertEquals(3, driverVent.childCount)
+        assertEquals("V2", (driverVent.getChildAt(2) as TextView).text.toString())
+        assertEquals(3, driverHeat.childCount)
+        assertEquals("A2", (driverHeat.getChildAt(2) as TextView).text.toString())
+
+        assertEquals(3, passVent.childCount)
+        assertEquals("V1", (passVent.getChildAt(1) as TextView).text.toString())
+        assertEquals(3, passHeat.childCount)
+        assertEquals("A1", (passHeat.getChildAt(1) as TextView).text.toString())
+
+        // Stepping passenger temp enables DUAL independently
+        activity.findViewById<View>(R.id.btnOcPassTempPlus).performClick()
+        assertEquals("23°C", activity.findViewById<TextView>(R.id.tvOcPassTempVal).text.toString())
+        assertEquals("DUAL", activity.findViewById<TextView>(R.id.tvOcPassZoneBadge).text.toString())
+        assertEquals("DUAL Ativo", activity.findViewById<TextView>(R.id.tvOcSyncLabel).text.toString())
+
+        // Individual seat controls update each zone's seat independently
+        driverVent.getChildAt(2).performClick() // Driver V2
+        passHeat.getChildAt(1).performClick()   // Passenger A1
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("Vent. V2", activity.findViewById<TextView>(R.id.tvOcDriverSeatBadge).text.toString())
+        assertEquals("Aquec. A1", activity.findViewById<TextView>(R.id.tvOcPassSeatBadge).text.toString())
+
+        // Navigating back to Cockpit restores Ocean Spatial Cockpit
+        activity.findViewById<View>(R.id.btnOcClimNavCockpit).performClick()
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.oceanSpatialCockpitContainer).visibility)
+        assertEquals(View.GONE, oceanClimate.visibility)
+    }
+
+    @Test
+    fun routeMapShowsOceanSpatialByDefaultAndSwitchesToObsidian() {
+        // Default: Ocean Spatial
+        val oceanMap = Robolectric.buildActivity(RouteMapActivity::class.java).setup().get()
+        assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.oceanTopBar).visibility)
+        assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.oceanFooterBar).visibility)
+        assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.oceanInlineProfileChart).visibility)
+        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.obsidianTopBar).visibility)
+        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.obsidianProfileCard).visibility)
+        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.obsidianFooterBar).visibility)
+
+        // Secondary: Obsidian Detailed
+        prefs.cockpitTheme = CockpitTheme.OBSIDIAN_DETAILED.key
+        val obsidianMap = Robolectric.buildActivity(RouteMapActivity::class.java).setup().get()
+        assertEquals(View.GONE, obsidianMap.findViewById<View>(R.id.oceanTopBar).visibility)
+        assertEquals(View.GONE, obsidianMap.findViewById<View>(R.id.oceanFooterBar).visibility)
+        assertEquals(View.GONE, obsidianMap.findViewById<View>(R.id.oceanInlineProfileChart).visibility)
+        assertEquals(View.VISIBLE, obsidianMap.findViewById<View>(R.id.obsidianTopBar).visibility)
+        assertEquals(View.VISIBLE, obsidianMap.findViewById<View>(R.id.obsidianProfileCard).visibility)
+        assertEquals(View.VISIBLE, obsidianMap.findViewById<View>(R.id.obsidianFooterBar).visibility)
     }
 }

@@ -9,6 +9,8 @@ import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.CockpitTheme
+import br.com.songplus.companion.data.RoutePoint
+import br.com.songplus.companion.data.RouteRepository
 import br.com.songplus.companion.launcher.LauncherActivity
 import br.com.songplus.companion.ui.MainActivity
 import br.com.songplus.companion.ui.RouteMapActivity
@@ -42,6 +44,11 @@ class ScreenshotRenderTest {
         oceanActivity.findViewById<View>(R.id.btnOceanParkedGearStatus).performClick()
         renderAndSave(oceanActivity, 1280, 720, "launcher_ocean_road_d.png")
         assertTrue("launcher_ocean_road_d.png missing or tiny", File(outDir, "launcher_ocean_road_d.png").length() > 4096)
+
+        oceanActivity.findViewById<View>(R.id.btnOceanRoadGearBadge).performClick()
+        oceanActivity.findViewById<View>(R.id.btnOceanNavClimate).performClick()
+        renderAndSave(oceanActivity, 1280, 720, "launcher_ocean_climate.png")
+        assertTrue("launcher_ocean_climate.png missing or tiny", File(outDir, "launcher_ocean_climate.png").length() > 4096)
 
         // Switch to secondary Obsidian Detailed theme for legacy/detailed views
         prefs.cockpitTheme = CockpitTheme.OBSIDIAN_DETAILED.key
@@ -89,18 +96,90 @@ class ScreenshotRenderTest {
         val controller = Robolectric.buildActivity(MainActivity::class.java, Intent()).setup()
         val activity = controller.get()
 
-        renderAndSave(activity, 1280, 720, "settings_v2_panel.png")
-        assertTrue(File(outDir, "settings_v2_panel.png").length() > 4096)
-
-        activity.findViewById<TextView>(R.id.tabConfigDriving).performClick()
+        // Default Oceano Settings landing panel: Tela Dividida (Split)
         renderAndSave(activity, 1280, 720, "settings_v2_driving_split.png")
         assertTrue(File(outDir, "settings_v2_driving_split.png").length() > 4096)
+
+        // Áudio & Equalizador
+        activity.findViewById<TextView>(R.id.tabConfigAudio).performClick()
+        renderAndSave(activity, 1280, 720, "settings_ocean_audio.png")
+        assertTrue(File(outDir, "settings_ocean_audio.png").length() > 4096)
+
+        // Conectividade & Parear
+        activity.findViewById<TextView>(R.id.tabConfigAdvanced).performClick()
+        renderAndSave(activity, 1280, 720, "settings_ocean_conn.png")
+        assertTrue(File(outDir, "settings_ocean_conn.png").length() > 4096)
+
+        // Diagnóstico & OTA
+        activity.findViewById<TextView>(R.id.tabConfigDiag).performClick()
+        renderAndSave(activity, 1280, 720, "settings_ocean_diag.png")
+        assertTrue(File(outDir, "settings_ocean_diag.png").length() > 4096)
+
+        // Cockpit & Geral
+        activity.findViewById<TextView>(R.id.tabConfigGeneral).performClick()
+        renderAndSave(activity, 1280, 720, "settings_v2_panel.png")
+        assertTrue(File(outDir, "settings_v2_panel.png").length() > 4096)
     }
 
     @Test
     fun renderRouteMapV2() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = AppPrefs(ctx)
+        val routeRepo = RouteRepository(ctx)
+        routeRepo.listSessions().forEach { routeRepo.deleteSession(it.id) }
+
+        // Seed realistic 48-point route session so Ocean & Obsidian route maps render complete telemetry
+        val baseTs = 1_735_083_600_000L // ~20:40 local
+        val session = routeRepo.createSession(name = "Píer Noturno · Orla", startedAtMs = baseTs)
+        for (i in 0 until 48) {
+            val frac = i / 47f
+            val lat = -23.5620 + frac * 0.0240
+            val lon = -46.6580 + frac * 0.0310 + kotlin.math.sin(frac * 4.2) * 0.0025
+            val alt = 620.0 + frac * 165.0 + kotlin.math.sin(frac * 5.0) * 18.0
+            val isPoint42 = (i == 41)
+            val slope = when {
+                isPoint42 -> 2.4f
+                i in 12..22 -> -3.2f
+                i in 28..38 -> 2.6f
+                else -> 0.8f
+            }
+            val kw = when {
+                isPoint42 -> 14.2f
+                i in 12..22 -> -11.5f
+                else -> 12.8f
+            }
+            val kmL = if (isPoint42) 21.8f else if (i in 12..22) 28.4f else 19.6f
+            routeRepo.appendPoint(
+                session.id,
+                RoutePoint(
+                    timestampMs = baseTs + i * 33_000L,
+                    latitude = lat,
+                    longitude = lon,
+                    altitudeM = if (isPoint42) 742.0 else alt,
+                    distanceKm = frac * 14.8f,
+                    speedKmh = if (isPoint42) 58f else 52f,
+                    slopePercent = slope,
+                    powerKw = kw,
+                    socExactPercent = if (isPoint42) 44f else (52f - frac * 9f),
+                    kmPerL = kmL,
+                    elecKwhPer100Km = if (kw < 0f) -8.5f else 13.8f
+                )
+            )
+        }
+        routeRepo.finishSession(session.id, endedAtMs = baseTs + 26 * 60_000L)
+
+        // 1. Default Ocean Spatial Route Map (selected Point #42)
+        prefs.cockpitTheme = CockpitTheme.OCEAN_SPATIAL.key
+        val oceanActivity = Robolectric.buildActivity(RouteMapActivity::class.java, Intent()).setup().get()
+        oceanActivity.selectPoint(41, panToPoint = false)
+        renderAndSave(oceanActivity, 1280, 720, "route_map_ocean_default.png")
+        assertTrue(File(outDir, "route_map_ocean_default.png").length() > 4096)
+
+        // 2. Secondary Obsidian Detailed Route Map
+        prefs.cockpitTheme = CockpitTheme.OBSIDIAN_DETAILED.key
         val controller = Robolectric.buildActivity(RouteMapActivity::class.java, Intent()).setup()
         val activity = controller.get()
+        activity.selectPoint(41, panToPoint = false)
 
         renderAndSave(activity, 1280, 720, "route_map_v2.png")
         assertTrue(File(outDir, "route_map_v2.png").length() > 4096)

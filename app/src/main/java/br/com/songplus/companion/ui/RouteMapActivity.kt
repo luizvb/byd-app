@@ -6,17 +6,20 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Outline
 import android.graphics.Paint
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.view.View
 import android.view.ViewOutlineProvider
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -24,17 +27,27 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import br.com.songplus.companion.R
+import br.com.songplus.companion.automation.VehicleAction
 import br.com.songplus.companion.data.AppPrefs
+import br.com.songplus.companion.data.CockpitTheme
+import br.com.songplus.companion.data.DriverProfileRepository
 import br.com.songplus.companion.data.RouteColorMetric
 import br.com.songplus.companion.data.RouteGeometry
 import br.com.songplus.companion.data.RoutePoint
 import br.com.songplus.companion.data.RouteRepository
 import br.com.songplus.companion.data.RouteSession
 import br.com.songplus.companion.data.SplitPresetRepository
+import br.com.songplus.companion.data.SunroofState
+import br.com.songplus.companion.data.VehicleSnapshot
+import br.com.songplus.companion.data.VehicleStateStore
+import br.com.songplus.companion.data.WindowState
 import br.com.songplus.companion.databinding.ActivityRouteMapBinding
+import br.com.songplus.companion.extras.VoiceCommandResult
+import br.com.songplus.companion.extras.VoiceCommandRouter
 import br.com.songplus.companion.launcher.LauncherActivity
 import br.com.songplus.companion.service.CompanionService
 import br.com.songplus.companion.split.FreeformSplitManager
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.osmdroid.config.Configuration
@@ -52,9 +65,10 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Internal OpenStreetMap route viewer showing the vehicle's live or historical path,
- * color-coded per segment by consumption, slope/inclination (%), power (kW), speed, or SoC.
- * Tap any point on the map or scrub the bottom profile chart to inspect full telemetry.
+ * Internal OpenStreetMap route viewer supporting both Ocean Spatial (default) and
+ * Obsidian Detailed themes. Displays live or recorded vehicle routes color-coded by
+ * consumption, slope/inclination (%), power (kW), speed, or SoC, with interactive
+ * point inspection, inline elevation sparkline, and canonical vehicle dock controls.
  */
 class RouteMapActivity : AppCompatActivity() {
 
@@ -62,10 +76,14 @@ class RouteMapActivity : AppCompatActivity() {
     private lateinit var prefs: AppPrefs
     private lateinit var routeRepo: RouteRepository
     private lateinit var splitPresetRepo: SplitPresetRepository
+    private lateinit var profileRepo: DriverProfileRepository
 
     private var companionService: CompanionService? = null
     private var bound = false
+    private val localStateStore = VehicleStateStore()
+    private var vehicleStateJob: Job? = null
 
+    private var activeTheme: CockpitTheme = CockpitTheme.OCEAN_SPATIAL
     private var viewingLiveSession = true
     private var displayedSession: RouteSession? = null
     private var displayedPoints: List<RoutePoint> = emptyList()
@@ -75,6 +93,7 @@ class RouteMapActivity : AppCompatActivity() {
     private var darkTiles = true
     private var hasCenteredOnce = false
     private var sensorCalibratedThisSession = false
+    private val ptBr = Locale("pt", "BR")
 
     private val routeOverlays = mutableListOf<org.osmdroid.views.overlay.Overlay>()
     private var selectedMarker: Marker? = null
@@ -102,6 +121,17 @@ class RouteMapActivity : AppCompatActivity() {
         }
     }
 
+    private val recordAudioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            openGeminiLiveDialog()
+        } else {
+            AppToast.show(this, "Permissão de microfone negada — usando voz offline.")
+            startVoiceCommand()
+        }
+    }
+
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val binder = service as? CompanionService.LocalBinder ?: return
@@ -110,10 +140,13 @@ class RouteMapActivity : AppCompatActivity() {
             companionService?.onActivityForeground()
             companionService?.routeTracker?.startSensorOnly()
             observeTracker()
+            observeVehicleState()
+            refreshProfilePill()
             syncInitialSession()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            vehicleStateJob?.cancel()
             companionService = null
             bound = false
         }
@@ -139,15 +172,17 @@ class RouteMapActivity : AppCompatActivity() {
         prefs = AppPrefs(this)
         routeRepo = RouteRepository(this)
         splitPresetRepo = SplitPresetRepository(this)
+        profileRepo = DriverProfileRepository(this)
+        activeTheme = prefs.activeCockpitTheme
         activeMetric = RouteColorMetric.fromName(prefs.routeColorMetric)
         followCar = prefs.routeFollowCar
         darkTiles = prefs.routeDarkMapTiles
 
-        setupMapCardClipping()
         setupMap()
         setupControls()
-        updateMetricChips()
-        updateFollowAndThemeButtons()
+        applyCockpitTheme()
+        refreshProfilePill()
+        renderVehicleSnapshot(activeStateStore().current)
         updateSplitButtonLabel()
         updateFooterStatus()
 
@@ -168,9 +203,16 @@ class RouteMapActivity : AppCompatActivity() {
             binding.root,
             prefs
         )
+        val latestTheme = prefs.activeCockpitTheme
+        if (latestTheme != activeTheme) {
+            activeTheme = latestTheme
+            applyCockpitTheme()
+        }
         binding.osmMapView.onResume()
         companionService?.onActivityForeground()
         companionService?.routeTracker?.startSensorOnly()
+        refreshProfilePill()
+        renderVehicleSnapshot(activeStateStore().current)
         updateSplitButtonLabel()
         updateFooterStatus()
     }
@@ -183,6 +225,7 @@ class RouteMapActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        vehicleStateJob?.cancel()
         if (bound) {
             unbindService(connection)
             bound = false
@@ -191,14 +234,170 @@ class RouteMapActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun setupMapCardClipping() {
-        val radiusPx = ObsidianTokens.RADIUS_CARD_DP * resources.displayMetrics.density
+    private fun isOceanTheme(): Boolean = activeTheme == CockpitTheme.OCEAN_SPATIAL
+
+    private fun activeStateStore(): VehicleStateStore = companionService?.stateStore ?: localStateStore
+
+    private fun dp(value: Float): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun applyCockpitTheme() {
+        val isOcean = isOceanTheme()
+        if (isOcean && activeMetric == RouteColorMetric.SPEED) {
+            activeMetric = RouteColorMetric.CONSUMPTION
+        }
+
+        // Backdrop & shell bars
+        binding.routeMapRoot.setBackgroundColor(if (isOcean) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.SURFACE)
+        binding.ivOceanMapBackdrop.visibility = if (isOcean) View.VISIBLE else View.GONE
+        binding.vOceanMapScrim.visibility = if (isOcean) View.VISIBLE else View.GONE
+        binding.oceanTopBar.visibility = if (isOcean) View.VISIBLE else View.GONE
+        binding.oceanFooterBar.visibility = if (isOcean) View.VISIBLE else View.GONE
+
+        binding.obsidianTopBar.visibility = if (isOcean) View.GONE else View.VISIBLE
+        binding.obsidianTopDivider.visibility = if (isOcean) View.GONE else View.VISIBLE
+        binding.obsidianProfileCard.visibility = if (isOcean) View.GONE else View.VISIBLE
+        binding.obsidianFooterDivider.visibility = if (isOcean) View.GONE else View.VISIBLE
+        binding.obsidianFooterBar.visibility = if (isOcean) View.GONE else View.VISIBLE
+
+        // Main container margins & paddings
+        val mainPadH = if (isOcean) dp(20f) else dp(16f)
+        binding.mapMainArea.setPadding(mainPadH, dp(12f), mainPadH, dp(12f))
+
+        // Map card clipping & chrome (24dp rounded-3xl in Ocean vs 12dp chamfer in Obsidian)
+        val radiusPx = (if (isOcean) 24f else ObsidianTokens.RADIUS_CARD_DP) * resources.displayMetrics.density
         binding.mapCardContainer.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
             }
         }
         binding.mapCardContainer.clipToOutline = true
+        binding.mapCardContainer.setBackgroundResource(
+            if (isOcean) R.drawable.bg_ocean_glass_card else R.drawable.bg_luxury_card
+        )
+        (binding.mapCardContainer.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            lp.marginEnd = if (isOcean) dp(16f) else dp(12f)
+            binding.mapCardContainer.layoutParams = lp
+        }
+        binding.vMapBorderOverlay.setBackgroundResource(
+            if (isOcean) R.drawable.bg_ocean_map_border_overlay else R.drawable.bg_card_border_overlay
+        )
+
+        // Map floating controls layout
+        binding.metricChipContainer.setBackgroundResource(
+            if (isOcean) R.drawable.bg_ocean_deep_pill else R.drawable.bg_seg_container
+        )
+        binding.chipMetricSpeed.visibility = if (isOcean) View.GONE else View.VISIBLE
+        binding.btnMapTheme.visibility = if (isOcean) View.GONE else View.VISIBLE
+        binding.mapRightControlsContainer.orientation =
+            if (isOcean) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+
+        (binding.btnMapFollow.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            lp.bottomMargin = if (isOcean) 0 else dp(6f)
+            binding.btnMapFollow.layoutParams = lp
+        }
+        (binding.btnMapFitRoute.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            lp.marginStart = if (isOcean) dp(8f) else 0
+            lp.bottomMargin = if (isOcean) 0 else dp(6f)
+            binding.btnMapFitRoute.layoutParams = lp
+        }
+        (binding.btnMapTheme.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            lp.marginStart = 0
+            binding.btnMapTheme.layoutParams = lp
+        }
+
+        binding.btnMapFitRoute.setBackgroundResource(
+            if (isOcean) R.drawable.bg_ocean_deep_pill else R.drawable.bg_seg_container
+        )
+        binding.btnMapFitRoute.setTextColor(
+            if (isOcean) ObsidianTokens.OCEAN_INK else ObsidianTokens.ON_SURFACE
+        )
+        binding.btnMapFitRoute.setTypeface(null, if (isOcean) Typeface.NORMAL else Typeface.BOLD)
+
+        binding.tvMapLegend.setBackgroundResource(
+            if (isOcean) R.drawable.bg_ocean_deep_pill else R.drawable.bg_seg_container
+        )
+        binding.tvMapLegend.setTextColor(
+            if (isOcean) ObsidianTokens.OCEAN_MUTED else ObsidianTokens.ON_SURFACE_VARIANT
+        )
+        (binding.tvMapLegend.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            if (isOcean) {
+                lp.width = LinearLayout.LayoutParams.WRAP_CONTENT
+                lp.weight = 0f
+                binding.vMapBottomSpacer.visibility = View.VISIBLE
+            } else {
+                lp.width = 0
+                lp.weight = 1f
+                binding.vMapBottomSpacer.visibility = View.GONE
+            }
+            binding.tvMapLegend.layoutParams = lp
+        }
+
+        binding.tvLiveInclinometer.setBackgroundResource(
+            if (isOcean) R.drawable.bg_ocean_deep_pill else R.drawable.bg_seg_container
+        )
+        binding.tvLiveInclinometer.setTextColor(
+            if (isOcean) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.EV_CYAN
+        )
+
+        // Right Inspector & Summary cards
+        val cardBg = if (isOcean) R.drawable.bg_ocean_glass_card else R.drawable.bg_luxury_card
+        val cardPad = if (isOcean) dp(18f) else dp(14f)
+        binding.cardPointInspector.setBackgroundResource(cardBg)
+        binding.cardPointInspector.setPadding(cardPad, cardPad, cardPad, cardPad)
+        binding.cardRouteSummary.setBackgroundResource(cardBg)
+        binding.cardRouteSummary.setPadding(cardPad, cardPad, cardPad, cardPad)
+
+        val primaryText = if (isOcean) ObsidianTokens.OCEAN_INK else ObsidianTokens.ON_SURFACE
+        val mutedText = if (isOcean) ObsidianTokens.OCEAN_MUTED else ObsidianTokens.ON_SURFACE_VARIANT
+        val cyanAccent = if (isOcean) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.EV_CYAN
+        val mintAccent = if (isOcean) ObsidianTokens.OCEAN_MINT else ObsidianTokens.PRIMARY
+
+        binding.tvPointHeader.setTextColor(cyanAccent)
+        val stepBg = if (isOcean) R.drawable.bg_ocean_pill_ghost else R.drawable.bg_btn_secondary_obsidian
+        binding.btnPrevPoint.setBackgroundResource(stepBg)
+        binding.btnPrevPoint.setTextColor(primaryText)
+        binding.btnNextPoint.setBackgroundResource(stepBg)
+        binding.btnNextPoint.setTextColor(primaryText)
+
+        binding.tvPointConsumptionBig.setTextColor(primaryText)
+        binding.tvPointConsumptionBig.typeface =
+            Typeface.create(if (isOcean) "sans-serif" else "monospace", Typeface.BOLD)
+        binding.tvPointConsumptionBig.textSize = if (isOcean) 30f else 26f
+        binding.vPointDivider.setBackgroundColor(
+            if (isOcean) Color.parseColor("#1AFFFFFF") else ObsidianTokens.OUTLINE_VARIANT
+        )
+
+        listOf(
+            binding.tvLabelPointSpeed,
+            binding.tvLabelPointPower,
+            binding.tvLabelPointSoc,
+            binding.tvLabelPointTime,
+            binding.tvLabelSummaryDistance,
+            binding.tvLabelSummaryDuration,
+            binding.tvLabelSummaryElevation,
+            binding.tvLabelSummaryRegen
+        ).forEach { it.setTextColor(mutedText) }
+
+        binding.tvPointSpeed.setTextColor(primaryText)
+        binding.tvPointTime.setTextColor(primaryText)
+        binding.tvPointSoc.setTextColor(cyanAccent)
+        binding.tvSummaryCardTitle.setTextColor(primaryText)
+        binding.tvSummaryDistance.setTextColor(primaryText)
+        binding.tvSummaryDuration.setTextColor(primaryText)
+        binding.tvSummaryElevation.setTextColor(mintAccent)
+        binding.tvSummaryRegen.setTextColor(cyanAccent)
+
+        binding.oceanRouteActionsGroup.visibility = if (isOcean) View.VISIBLE else View.GONE
+        binding.obsidianExtraSummaryGroup.visibility = if (isOcean) View.GONE else View.VISIBLE
+        binding.oceanInlineProfileChart.visibility = if (isOcean) View.VISIBLE else View.GONE
+        binding.oceanInlineProfileChart.setOceanMode(true)
+        binding.routeProfileChart.setOceanMode(false)
+
+        applyMapThemeFilter()
+        updateMetricChips()
+        updateFollowAndThemeButtons()
+        updateTrackingButtons(companionService?.routeTracker?.isRecording?.value == true)
+        redrawRoute()
     }
 
     private fun setupMap() {
@@ -229,8 +428,23 @@ class RouteMapActivity : AppCompatActivity() {
 
     private fun applyMapThemeFilter() {
         val tilesOverlay = binding.osmMapView.overlayManager.tilesOverlay
-        if (darkTiles) {
-            // Subtle dark Obsidian color inversion matrix for comfortable night driving
+        if (isOceanTheme()) {
+            // Ocean Spatial night filter: maps white street tiles -> deep ocean #08172C
+            // Note: OSMDroid draws loading grid tiles through this ColorFilter, so loading
+            // colors are set in pre-filter RGB space to render as #08172C + #172F52 grid lines.
+            val oceanMatrix = ColorMatrix(
+                floatArrayOf(
+                    -0.80f, 0f, 0f, 0f, 212f,
+                    0f, -0.796f, 0f, 0f, 226f,
+                    0f, 0f, -0.776f, 0f, 242f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            tilesOverlay.setColorFilter(ColorMatrixColorFilter(oceanMatrix))
+            tilesOverlay.loadingBackgroundColor = Color.rgb(255, 255, 255)
+            tilesOverlay.loadingLineColor = Color.rgb(236, 225, 206)
+        } else if (darkTiles) {
+            // Dark Obsidian color inversion matrix (pre-filter loading colors avoid light-gray inversion)
             val matrix = ColorMatrix(
                 floatArrayOf(
                     -0.88f, 0f, 0f, 0f, 222f,
@@ -240,8 +454,8 @@ class RouteMapActivity : AppCompatActivity() {
                 )
             )
             tilesOverlay.setColorFilter(ColorMatrixColorFilter(matrix))
-            tilesOverlay.loadingBackgroundColor = ObsidianTokens.BG
-            tilesOverlay.loadingLineColor = ObsidianTokens.SURFACE_HIGH
+            tilesOverlay.loadingBackgroundColor = Color.rgb(239, 247, 255)
+            tilesOverlay.loadingLineColor = Color.rgb(218, 226, 236)
         } else {
             tilesOverlay.setColorFilter(null)
             tilesOverlay.loadingBackgroundColor = ObsidianTokens.SURFACE_HIGH
@@ -251,59 +465,77 @@ class RouteMapActivity : AppCompatActivity() {
     }
 
     private fun setupControls() {
-        // Unified 5-tab top navigation rail
-        binding.btnNavCockpit.setOnClickListener {
+        val openCockpit = {
             startActivity(Intent(this, LauncherActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             })
         }
-        binding.btnNavWidgets.setOnClickListener {
+        val openWidgets = {
             startActivity(Intent(this, LauncherActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra(CompanionService.EXTRA_OPEN_WIDGETS, true)
             })
         }
-        binding.btnNavClimate.setOnClickListener {
+        val openClimate = {
             startActivity(Intent(this, LauncherActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra(CompanionService.EXTRA_OPEN_CLIMATE, true)
             })
         }
-        binding.btnNavMap.setOnClickListener {
-            // Already on Mapa
-        }
-        binding.btnNavConfig.setOnClickListener {
+        val openConfig = {
             startActivity(Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             })
         }
 
-        // Top right route actions
-        binding.btnToggleTracking.setOnClickListener {
-            val tracker = companionService?.routeTracker
-            if (tracker == null) {
-                AppToast.show(this, "Serviço inicializando...")
-                return@setOnClickListener
-            }
-            if (tracker.isRecording.value) {
-                val saved = tracker.stopTracking(save = true)
-                if (saved != null) {
-                    viewingLiveSession = false
-                    showStoredSession(saved)
-                    AppToast.show(
-                        this,
-                        "Rota salva (${saved.pointCount} pts · ${"%.2f".format(Locale("pt", "BR"), saved.distanceKm)} km)"
-                    )
-                } else {
-                    AppToast.show(this, "Rastreio encerrado (nenhum ponto GPS capturado).")
-                }
+        // Obsidian 5-tab top navigation rail
+        binding.btnNavCockpit.setOnClickListener { openCockpit() }
+        binding.btnNavCockpit.setOnLongClickListener {
+            showThemeSelectorDialog()
+            true
+        }
+        binding.btnNavWidgets.setOnClickListener { openWidgets() }
+        binding.btnNavClimate.setOnClickListener { openClimate() }
+        binding.btnNavMap.setOnClickListener { /* Already on Mapa */ }
+        binding.btnNavConfig.setOnClickListener { openConfig() }
+
+        // Ocean 5-tab spatial pill navigation
+        binding.btnOceanNavCockpit.setOnClickListener { openCockpit() }
+        binding.btnOceanNavCockpit.setOnLongClickListener {
+            showThemeSelectorDialog()
+            true
+        }
+        binding.btnOceanNavWidgets.setOnClickListener { openWidgets() }
+        binding.btnOceanNavClimate.setOnClickListener { openClimate() }
+        binding.btnOceanNavMap.setOnClickListener { /* Already on Mapa */ }
+        binding.btnOceanNavConfig.setOnClickListener { openConfig() }
+
+        // Ocean top capsules quick actions
+        binding.oceanHeaderLeftPill.setOnClickListener { showOceanQuickRouteMenu() }
+        binding.tvOcean12v.setOnClickListener { triggerLiveTelemetrySync() }
+        binding.btnOceanProfilePill.setOnClickListener { showProfileSelectorDialog() }
+        binding.btnOceanVoice.setOnClickListener {
+            if (prefs.geminiLiveEnabled && companionService != null) {
+                openGeminiLiveDialog()
             } else {
-                requestStartLiveTracking()
+                startVoiceCommand()
             }
         }
+        binding.btnOceanVoice.setOnLongClickListener {
+            startVoiceCommand()
+            true
+        }
+
+        // Route actions (both Obsidian top bar and Ocean summary capsule)
+        val toggleTracking = { handleToggleTracking() }
+        binding.btnToggleTracking.setOnClickListener { toggleTracking() }
+        binding.btnOceanToggleTracking.setOnClickListener { toggleTracking() }
 
         binding.btnSelectRoute.setOnClickListener { showRoutePickerDialog() }
+        binding.btnOceanSelectRoute.setOnClickListener { showRoutePickerDialog() }
+
         binding.btnExportRoute.setOnClickListener { showExportDialog() }
+        binding.btnOceanExportRoute.setOnClickListener { showExportDialog() }
 
         // Map metric chips
         binding.chipMetricConsumption.setOnClickListener { setMetric(RouteColorMetric.CONSUMPTION) }
@@ -337,6 +569,8 @@ class RouteMapActivity : AppCompatActivity() {
             updateFollowAndThemeButtons()
         }
 
+        binding.tvLiveInclinometer.setOnClickListener { calibrateInclinometerNow() }
+
         // Inspector prev/next point stepping
         binding.btnPrevPoint.setOnClickListener {
             if (displayedPoints.isNotEmpty()) {
@@ -355,60 +589,116 @@ class RouteMapActivity : AppCompatActivity() {
         binding.routeProfileChart.onPointSelected = { idx ->
             selectPoint(idx, panToPoint = true)
         }
-
-        // Persistent 52dp bottom footer controls
-        binding.btnFooterWaze.setOnClickListener {
-            val intent = packageManager.getLaunchIntentForPackage("com.waze")
-            if (intent != null) {
-                startActivity(intent)
-            } else {
-                AppToast.show(this, "Waze não está instalado nesta multimídia.")
-            }
+        binding.oceanInlineProfileChart.onPointSelected = { idx ->
+            selectPoint(idx, panToPoint = true)
         }
 
-        binding.btnFooterSplit.setOnClickListener {
-            SplitDialogs.showSplitComposerDialog(
-                context = this,
-                prefs = prefs,
-                splitPresetRepo = splitPresetRepo
-            ) { pkg1, pkg2, ratio, orientation ->
-                prefs.app1Package = pkg1
-                prefs.app2Package = pkg2
-                prefs.splitRatioPercent = ratio
-                prefs.splitOrientation = orientation
-                updateSplitButtonLabel()
-                val svc = companionService ?: return@showSplitComposerDialog
-                lifecycleScope.launch {
-                    val res = svc.splitManager.launchCustomSplit(
-                        app1Pkg = pkg1,
-                        app2Pkg = pkg2,
-                        ratioPercent = ratio,
-                        orientation = orientation
-                    )
-                    AppToast.show(this@RouteMapActivity, res.message.lines().firstOrNull().orEmpty().ifBlank { "Split iniciado." })
-                }
-            }
+        // Ocean Canonical Bottom Floating Dock (7 actions)
+        binding.btnOceanWindows.setOnClickListener { showWindowsDialog() }
+        binding.btnOceanSunroof.setOnClickListener { showSunroofDialog() }
+        binding.btnOceanTrunk.setOnClickListener { runVehicleAction(VehicleAction.TRUNK_TOGGLE) }
+        binding.btnOceanLocks.setOnClickListener {
+            val locked = activeStateStore().current.doorsLocked
+            runVehicleAction(if (locked) VehicleAction.DOORS_UNLOCK else VehicleAction.DOORS_LOCK)
         }
+        binding.btnOceanWaze.setOnClickListener { launchWaze() }
+        binding.btnOceanWaze.setOnLongClickListener {
+            openSplitComposer()
+            true
+        }
+        binding.btnOceanEq.setOnClickListener {
+            val next = !prefs.eqEnabled
+            prefs.eqEnabled = next
+            companionService?.audioManager?.setEnabled(next)
+            renderVehicleSnapshot(activeStateStore().current)
+            AppToast.show(this, if (next) "Bass Booster & EQ ATIVO" else "Bass Booster & EQ DESATIVADO")
+        }
+        binding.btnOceanSplit.setOnClickListener { openSplitComposer() }
 
-        binding.tvFooterStatus.setOnClickListener {
-            val ok = companionService?.routeTracker?.calibrateLevelNow() == true
-            if (ok) {
-                sensorCalibratedThisSession = true
-                updateFooterStatus()
-                AppToast.show(this, "Nível zero (pitch/roll) calibrado para a posição atual!")
+        // Obsidian Persistent 52dp bottom footer controls
+        binding.btnFooterWaze.setOnClickListener { launchWaze() }
+        binding.btnFooterSplit.setOnClickListener { openSplitComposer() }
+        binding.tvFooterStatus.setOnClickListener { calibrateInclinometerNow() }
+    }
+
+    private fun handleToggleTracking() {
+        val tracker = companionService?.routeTracker
+        if (tracker == null) {
+            AppToast.show(this, "Serviço inicializando...")
+            return
+        }
+        if (tracker.isRecording.value) {
+            val saved = tracker.stopTracking(save = true)
+            if (saved != null) {
+                viewingLiveSession = false
+                showStoredSession(saved)
+                AppToast.show(
+                    this,
+                    "Rota salva (${saved.pointCount} pts · ${"%.2f".format(ptBr, saved.distanceKm)} km)"
+                )
             } else {
-                AppToast.show(this, "Acelerômetro indisponível ou sem leitura na multimídia.")
+                AppToast.show(this, "Rastreio encerrado (nenhum ponto GPS capturado).")
+            }
+        } else {
+            requestStartLiveTracking()
+        }
+    }
+
+    private fun calibrateInclinometerNow() {
+        val ok = companionService?.routeTracker?.calibrateLevelNow() == true
+        if (ok) {
+            sensorCalibratedThisSession = true
+            updateFooterStatus()
+            AppToast.show(this, "Nível zero (pitch/roll) calibrado para a posição atual!")
+        } else {
+            AppToast.show(this, "Acelerômetro indisponível ou sem leitura na multimídia.")
+        }
+    }
+
+    private fun launchWaze() {
+        val intent = packageManager.getLaunchIntentForPackage("com.waze")
+        if (intent != null) {
+            startActivity(intent)
+        } else {
+            AppToast.show(this, "Waze não está instalado nesta multimídia.")
+        }
+    }
+
+    private fun openSplitComposer() {
+        SplitDialogs.showSplitComposerDialog(
+            context = this,
+            prefs = prefs,
+            splitPresetRepo = splitPresetRepo
+        ) { pkg1, pkg2, ratio, orientation ->
+            prefs.app1Package = pkg1
+            prefs.app2Package = pkg2
+            prefs.splitRatioPercent = ratio
+            prefs.splitOrientation = orientation
+            updateSplitButtonLabel()
+            val svc = companionService ?: return@showSplitComposerDialog
+            lifecycleScope.launch {
+                val res = svc.splitManager.launchCustomSplit(
+                    app1Pkg = pkg1,
+                    app2Pkg = pkg2,
+                    ratioPercent = ratio,
+                    orientation = orientation,
+                    customApp1Bounds = if (prefs.splitFreeformManualEnabled) prefs.splitApp1CustomBounds else null,
+                    customApp2Bounds = if (prefs.splitFreeformManualEnabled) prefs.splitApp2CustomBounds else null
+                )
+                AppToast.show(this@RouteMapActivity, res.message.lines().firstOrNull().orEmpty().ifBlank { "Split iniciado." })
             }
         }
     }
 
     private fun updateSplitButtonLabel() {
-        binding.btnFooterSplit.text = when {
+        val label = when {
             prefs.splitFreeformManualEnabled -> "Split Livre"
             prefs.splitOrientation == FreeformSplitManager.ORIENTATION_VERTICAL ->
                 "Split ↕ ${prefs.splitRatioPercent}/${100 - prefs.splitRatioPercent}"
             else -> "Split ${prefs.splitRatioPercent}/${100 - prefs.splitRatioPercent}"
         }
+        binding.btnFooterSplit.text = label
+        binding.tvOceanSplit.text = label
     }
 
     private fun updateFooterStatus() {
@@ -422,6 +712,63 @@ class RouteMapActivity : AppCompatActivity() {
         binding.tvFooterStatus.setTextColor(
             if (hasCalibration || recording) ObsidianTokens.ON_SURFACE_VARIANT else ObsidianTokens.OUTLINE
         )
+    }
+
+    private fun observeVehicleState() {
+        val svc = companionService ?: return
+        vehicleStateJob?.cancel()
+        vehicleStateJob = lifecycleScope.launch {
+            svc.stateStore.state.collectLatest { snapshot ->
+                renderVehicleSnapshot(snapshot)
+            }
+        }
+    }
+
+    private fun renderVehicleSnapshot(s: VehicleSnapshot) {
+        binding.tvOceanStatusTelemetry.text = "${s.gear} · ${s.outsideTempC}°C · "
+        binding.btnOceanNavClimate.text = if (s.acOn) "Clima ${s.acTargetTempC}°C" else "Clima OFF"
+        binding.tvOcean12v.text = "12V ${"%.1f".format(ptBr, s.battery12vVolts)}V"
+
+        val windowsOpen = s.windowsState != WindowState.CLOSED
+        binding.btnOceanWindows.setBackgroundResource(
+            if (windowsOpen) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
+        )
+        binding.tvOceanWindows.text = if (windowsOpen) s.windowsState.labelPt else "Vidros"
+
+        val sunroofOpen = s.sunroofState != SunroofState.CLOSED
+        binding.btnOceanSunroof.setBackgroundResource(
+            if (sunroofOpen) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
+        )
+        binding.tvOceanSunroof.text = if (sunroofOpen) s.sunroofState.labelPt else "Teto"
+
+        binding.btnOceanTrunk.setBackgroundResource(
+            if (s.trunkOpen) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
+        )
+        binding.tvOceanTrunk.text = if (s.trunkOpen) "Aberto" else "Malas"
+
+        binding.btnOceanLocks.setBackgroundResource(
+            if (s.doorsLocked) R.drawable.bg_ocean_pill_mint else R.drawable.bg_ocean_pill_ghost
+        )
+        val lockFg = if (s.doorsLocked) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_INK
+        binding.tvOceanLocks.text = if (s.doorsLocked) "Travado" else "Aberto"
+        binding.tvOceanLocks.setTextColor(lockFg)
+        binding.tvOceanLocks.setTypeface(null, if (s.doorsLocked) Typeface.BOLD else Typeface.NORMAL)
+        binding.ivOceanLocks.imageTintList = ColorStateList.valueOf(lockFg)
+
+        binding.btnOceanEq.setBackgroundResource(
+            if (prefs.eqEnabled) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
+        )
+        val eqTextFg = if (prefs.eqEnabled) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.OCEAN_INK
+        val eqIconFg = if (prefs.eqEnabled) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.OCEAN_MINT
+        binding.tvOceanEq.setTextColor(eqTextFg)
+        binding.ivOceanEq.imageTintList = ColorStateList.valueOf(eqIconFg)
+    }
+
+    private fun refreshProfilePill() {
+        val all = profileRepo.loadAll()
+        val active = profileRepo.getActive(prefs)
+        val idx = all.indexOfFirst { it.id == active.id }.coerceAtLeast(0)
+        binding.btnOceanProfilePill.text = "P${idx + 1}"
     }
 
     private fun requestStartLiveTracking() {
@@ -455,18 +802,30 @@ class RouteMapActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateTrackingButtons(recording: Boolean) {
+        binding.btnToggleTracking.text = if (recording) "■ Parar rota" else "● Rastrear"
+        binding.btnToggleTracking.setBackgroundResource(
+            if (recording) R.drawable.bg_seg_warm_active else R.drawable.bg_btn_primary_obsidian
+        )
+        binding.btnToggleTracking.setTextColor(
+            if (recording) ObsidianTokens.ON_SECONDARY else ObsidianTokens.ON_PRIMARY
+        )
+
+        binding.btnOceanToggleTracking.text = if (recording) "■ Parar" else "● Rastrear"
+        binding.btnOceanToggleTracking.setBackgroundResource(
+            if (recording) R.drawable.bg_seg_warm_active else R.drawable.bg_ocean_pill_mint
+        )
+        binding.btnOceanToggleTracking.setTextColor(
+            if (recording) ObsidianTokens.ON_SECONDARY else ObsidianTokens.OCEAN_DEEP
+        )
+    }
+
     private fun observeTracker() {
         val tracker = companionService?.routeTracker ?: return
 
         lifecycleScope.launch {
             tracker.isRecording.collectLatest { recording ->
-                binding.btnToggleTracking.text = if (recording) "■ Parar rota" else "● Rastrear"
-                binding.btnToggleTracking.setBackgroundResource(
-                    if (recording) R.drawable.bg_seg_warm_active else R.drawable.bg_btn_primary_obsidian
-                )
-                binding.btnToggleTracking.setTextColor(
-                    if (recording) ObsidianTokens.ON_SECONDARY else ObsidianTokens.ON_PRIMARY
-                )
+                updateTrackingButtons(recording)
                 updateFooterStatus()
             }
         }
@@ -519,10 +878,26 @@ class RouteMapActivity : AppCompatActivity() {
 
     private fun updateLiveInclinometer() {
         val tracker = companionService?.routeTracker
-        val ptBr = Locale("pt", "BR")
-        val gpsSlope = tracker?.latestPoint?.value?.slopePercent
+        val selectedSlope = displayedPoints.getOrNull(selectedPointIndex)?.slopePercent
+        val gpsSlope = tracker?.latestPoint?.value?.slopePercent ?: selectedSlope
         val pitch = tracker?.livePitchDeg?.value
         val roll = tracker?.liveRollDeg?.value
+
+        if (isOceanTheme()) {
+            val txt = when {
+                gpsSlope != null -> {
+                    val s = if (gpsSlope > 0.05f) "+" else ""
+                    "Inclinação: $s${"%.1f".format(ptBr, gpsSlope)}%"
+                }
+                pitch != null -> {
+                    val s = if (pitch > 0.05f) "+" else ""
+                    "Inclinação: $s${"%.1f".format(ptBr, pitch)}°"
+                }
+                else -> "Inclinação: --"
+            }
+            binding.tvLiveInclinometer.text = txt
+            return
+        }
 
         val txt = buildString {
             when {
@@ -578,7 +953,7 @@ class RouteMapActivity : AppCompatActivity() {
         }
     }
 
-    private fun showStoredSession(session: RouteSession) {
+    fun showStoredSession(session: RouteSession) {
         displayedSession = session
         displayedPoints = routeRepo.loadPoints(session.id)
         selectedPointIndex = displayedPoints.lastIndex
@@ -595,9 +970,23 @@ class RouteMapActivity : AppCompatActivity() {
     }
 
     private fun updateMetricChips() {
+        val isOcean = isOceanTheme()
         fun style(view: TextView, selected: Boolean) {
-            view.setBackgroundResource(if (selected) R.drawable.bg_seg_active else R.drawable.bg_seg_inactive)
-            view.setTextColor(if (selected) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT)
+            if (isOcean) {
+                if (selected) {
+                    view.setBackgroundResource(R.drawable.bg_ocean_pill_cyan)
+                    view.setTextColor(ObsidianTokens.OCEAN_DEEP)
+                    view.setTypeface(null, Typeface.BOLD)
+                } else {
+                    view.background = null
+                    view.setTextColor(ObsidianTokens.OCEAN_MUTED)
+                    view.setTypeface(null, Typeface.NORMAL)
+                }
+            } else {
+                view.setBackgroundResource(if (selected) R.drawable.bg_seg_active else R.drawable.bg_seg_inactive)
+                view.setTextColor(if (selected) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT)
+                view.setTypeface(null, Typeface.BOLD)
+            }
         }
         style(binding.chipMetricConsumption, activeMetric == RouteColorMetric.CONSUMPTION)
         style(binding.chipMetricSlope, activeMetric == RouteColorMetric.SLOPE)
@@ -605,24 +994,49 @@ class RouteMapActivity : AppCompatActivity() {
         style(binding.chipMetricSpeed, activeMetric == RouteColorMetric.SPEED)
         style(binding.chipMetricSoc, activeMetric == RouteColorMetric.SOC)
 
-        binding.tvMapLegend.text = when (activeMetric) {
-            RouteColorMetric.CONSUMPTION -> "Ciano: Regen · Verde: Econômico · Âmbar: Médio · Vermelho: Alto"
-            RouteColorMetric.SLOPE -> "Ciano: Descida · Verde: Plano · Âmbar: Subida · Vermelho: Íngreme"
-            RouteColorMetric.POWER_KW -> "Ciano: Regen (-kW) · Verde: ≤15 kW · Âmbar: ≤45 kW · Vermelho: >45 kW"
-            RouteColorMetric.SPEED -> "Ciano: <25 · Verde: <60 · Âmbar: <95 · Vermelho: ≥95 km/h"
-            RouteColorMetric.SOC -> "Verde: ≥60% · Lima: ≥35% · Âmbar: ≥20% · Vermelho: <20%"
+        binding.tvMapLegend.text = if (isOcean) {
+            when (activeMetric) {
+                RouteColorMetric.CONSUMPTION -> "Ciano: Regen · Verde: Econômico · Azul: Cruzeiro"
+                RouteColorMetric.SLOPE -> "Ciano: Descida · Verde: Plano · Âmbar: Subida"
+                RouteColorMetric.POWER_KW -> "Ciano: Regen · Verde: ≤18 kW · Azul: Cruzeiro"
+                RouteColorMetric.SPEED -> "Ciano: Urbano · Verde: Fluido · Azul: Rodovia"
+                RouteColorMetric.SOC -> "Verde: ≥55% · Ciano: ≥30% · Âmbar: Reserva"
+            }
+        } else {
+            when (activeMetric) {
+                RouteColorMetric.CONSUMPTION -> "Ciano: Regen · Verde: Econômico · Âmbar: Médio · Vermelho: Alto"
+                RouteColorMetric.SLOPE -> "Ciano: Descida · Verde: Plano · Âmbar: Subida · Vermelho: Íngreme"
+                RouteColorMetric.POWER_KW -> "Ciano: Regen (-kW) · Verde: ≤15 kW · Âmbar: ≤45 kW · Vermelho: >45 kW"
+                RouteColorMetric.SPEED -> "Ciano: <25 · Verde: <60 · Âmbar: <95 · Vermelho: ≥95 km/h"
+                RouteColorMetric.SOC -> "Verde: ≥60% · Lima: ≥35% · Âmbar: ≥20% · Vermelho: <20%"
+            }
         }
     }
 
     private fun updateFollowAndThemeButtons() {
-        binding.btnMapFollow.setBackgroundResource(
-            if (followCar) R.drawable.bg_btn_primary_obsidian else R.drawable.bg_seg_container
-        )
-        binding.btnMapFollow.setTextColor(
-            if (followCar) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT
-        )
+        if (isOceanTheme()) {
+            binding.btnMapFollow.setBackgroundResource(
+                if (followCar) R.drawable.bg_ocean_pill_mint else R.drawable.bg_ocean_deep_pill
+            )
+            binding.btnMapFollow.setTextColor(
+                if (followCar) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_INK
+            )
+            binding.btnMapFollow.setTypeface(null, if (followCar) Typeface.BOLD else Typeface.NORMAL)
+        } else {
+            binding.btnMapFollow.setBackgroundResource(
+                if (followCar) R.drawable.bg_btn_primary_obsidian else R.drawable.bg_seg_container
+            )
+            binding.btnMapFollow.setTextColor(
+                if (followCar) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT
+            )
+            binding.btnMapFollow.setTypeface(null, Typeface.BOLD)
+        }
         binding.btnMapTheme.text = if (darkTiles) "Mapa Escuro" else "Mapa Claro"
     }
+
+    private fun pointColor(point: RoutePoint): Int =
+        if (isOceanTheme()) RouteGeometry.colorForOceanPoint(point, activeMetric)
+        else RouteGeometry.colorForPoint(point, activeMetric)
 
     private fun redrawRoute() {
         val map = binding.osmMapView
@@ -632,6 +1046,7 @@ class RouteMapActivity : AppCompatActivity() {
         routeOverlays.clear()
         selectedMarker = null
 
+        val isOcean = isOceanTheme()
         val pts = displayedPoints
         if (pts.isNotEmpty()) {
             for (i in 1 until pts.size) {
@@ -641,8 +1056,8 @@ class RouteMapActivity : AppCompatActivity() {
                     addPoint(GeoPoint(p0.latitude, p0.longitude))
                     addPoint(GeoPoint(p1.latitude, p1.longitude))
                     outlinePaint.apply {
-                        color = RouteGeometry.colorForPoint(p1, activeMetric)
-                        strokeWidth = 9.5f
+                        color = pointColor(p1)
+                        strokeWidth = if (isOcean) 11f else 9.5f
                         strokeCap = Paint.Cap.ROUND
                         strokeJoin = Paint.Join.ROUND
                         isAntiAlias = true
@@ -656,41 +1071,44 @@ class RouteMapActivity : AppCompatActivity() {
                 map.overlays.add(seg)
             }
 
-            // Start marker (primary emerald)
+            val markerStroke = if (isOcean) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.BG
+
+            // Start marker
             val start = pts.first()
             val startMarker = buildCircleMarker(
                 map = map,
                 point = GeoPoint(start.latitude, start.longitude),
-                fillColor = ObsidianTokens.SUCCESS,
-                strokeColor = ObsidianTokens.BG,
-                sizePx = 22,
+                fillColor = if (isOcean) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.SUCCESS,
+                strokeColor = markerStroke,
+                sizePx = 20,
                 title = "Início da rota"
             ) { selectPoint(0, panToPoint = false) }
             routeOverlays.add(startMarker)
             map.overlays.add(startMarker)
 
-            // Current / End marker (EV cyan)
+            // Current / End marker
             val end = pts.last()
             val endMarker = buildCircleMarker(
                 map = map,
                 point = GeoPoint(end.latitude, end.longitude),
-                fillColor = ObsidianTokens.EV_CYAN,
-                strokeColor = ObsidianTokens.BG,
-                sizePx = 26,
+                fillColor = if (isOcean) ObsidianTokens.OCEAN_MINT else ObsidianTokens.EV_CYAN,
+                strokeColor = markerStroke,
+                sizePx = 24,
                 title = if (viewingLiveSession) "Posição atual" else "Fim da rota"
             ) { selectPoint(pts.lastIndex, panToPoint = false) }
             routeOverlays.add(endMarker)
             map.overlays.add(endMarker)
 
-            // Selected marker
+            // Selected point marker
             if (selectedPointIndex in pts.indices) {
                 val sel = pts[selectedPointIndex]
                 val marker = buildCircleMarker(
                     map = map,
                     point = GeoPoint(sel.latitude, sel.longitude),
-                    fillColor = ObsidianTokens.ON_SURFACE,
-                    strokeColor = RouteGeometry.colorForPoint(sel, activeMetric),
-                    sizePx = 30,
+                    fillColor = if (isOcean) ObsidianTokens.OCEAN_MINT else ObsidianTokens.ON_SURFACE,
+                    strokeColor = if (isOcean) ObsidianTokens.OCEAN_DEEP else pointColor(sel),
+                    sizePx = if (isOcean) 26 else 30,
+                    strokeWidthPx = if (isOcean) 6 else 4,
                     title = "Ponto #${selectedPointIndex + 1}"
                 ) {}
                 selectedMarker = marker
@@ -703,6 +1121,7 @@ class RouteMapActivity : AppCompatActivity() {
         displayedSession?.let { renderTitleAndSummary(it) }
         renderSelectedPointPanel()
         binding.routeProfileChart.setData(pts, activeMetric, selectedPointIndex)
+        binding.oceanInlineProfileChart.setData(pts, activeMetric, selectedPointIndex)
         updateLiveInclinometer()
     }
 
@@ -712,6 +1131,7 @@ class RouteMapActivity : AppCompatActivity() {
         fillColor: Int,
         strokeColor: Int,
         sizePx: Int,
+        strokeWidthPx: Int = 4,
         title: String,
         onTap: () -> Unit
     ): Marker {
@@ -719,7 +1139,7 @@ class RouteMapActivity : AppCompatActivity() {
             shape = GradientDrawable.OVAL
             setSize(sizePx, sizePx)
             setColor(fillColor)
-            setStroke(4, strokeColor)
+            setStroke(strokeWidthPx, strokeColor)
         }
         return Marker(map).apply {
             position = point
@@ -733,19 +1153,24 @@ class RouteMapActivity : AppCompatActivity() {
         }
     }
 
-    private fun selectPoint(index: Int, panToPoint: Boolean) {
+    fun selectPoint(index: Int, panToPoint: Boolean) {
         if (index !in displayedPoints.indices) return
         selectedPointIndex = index
         val p = displayedPoints[index]
+        val isOcean = isOceanTheme()
 
         val marker = selectedMarker
         if (marker != null) {
             marker.position = GeoPoint(p.latitude, p.longitude)
             val drawable = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setSize(30, 30)
-                setColor(ObsidianTokens.ON_SURFACE)
-                setStroke(5, RouteGeometry.colorForPoint(p, activeMetric))
+                val size = if (isOcean) 26 else 30
+                setSize(size, size)
+                setColor(if (isOcean) ObsidianTokens.OCEAN_MINT else ObsidianTokens.ON_SURFACE)
+                setStroke(
+                    if (isOcean) 6 else 5,
+                    if (isOcean) ObsidianTokens.OCEAN_DEEP else pointColor(p)
+                )
             }
             marker.icon = drawable
             binding.osmMapView.invalidate()
@@ -762,6 +1187,8 @@ class RouteMapActivity : AppCompatActivity() {
 
         renderSelectedPointPanel()
         binding.routeProfileChart.setSelectedIndex(index)
+        binding.oceanInlineProfileChart.setSelectedIndex(index)
+        updateLiveInclinometer()
     }
 
     private fun findClosestPointIndex(tap: GeoPoint): Int {
@@ -827,17 +1254,23 @@ class RouteMapActivity : AppCompatActivity() {
     }
 
     private fun renderTitleAndSummary(s: RouteSession) {
-        val ptBr = Locale("pt", "BR")
+        val isOcean = isOceanTheme()
         val badge = if (s.isActive) "● AO VIVO · " else ""
         binding.tvMapRouteTitle.text = "$badge${s.name}"
 
-        binding.tvSummaryDistance.text = "${"%.2f".format(ptBr, s.distanceKm)} km"
-        binding.tvSummaryDuration.text = s.formattedDuration()
+        val distFmt = if (isOcean) "%.1f" else "%.2f"
+        binding.tvSummaryDistance.text = "${distFmt.format(ptBr, s.distanceKm)} km"
+        binding.tvSummaryDuration.text = if (isOcean && s.durationSec in 60 until 3600 && s.durationSec % 60 == 0) {
+            "${s.durationSec / 60} min"
+        } else {
+            s.formattedDuration()
+        }
         binding.tvSummaryElevation.text = "+${"%.0f".format(ptBr, s.elevationGainM)} m"
 
         val regenKwh = computeRegeneratedKwh(displayedPoints)
+        val regenFmt = if (isOcean) "%.1f" else "%.2f"
         binding.tvSummaryRegen.text = when {
-            regenKwh != null -> "${"%.2f".format(ptBr, regenKwh)} kWh"
+            regenKwh != null -> "${regenFmt.format(ptBr, regenKwh)} kWh"
             s.maxRegenKw != null -> "pico -${"%.1f".format(ptBr, s.maxRegenKw)} kW"
             else -> "-- kWh"
         }
@@ -863,36 +1296,51 @@ class RouteMapActivity : AppCompatActivity() {
     }
 
     private fun renderSelectedPointPanel() {
+        val isOcean = isOceanTheme()
         val pts = displayedPoints
         if (pts.isEmpty() || selectedPointIndex !in pts.indices) {
             binding.tvPointHeader.text = "PONTO SELECIONADO"
             binding.tvPointConsumptionBig.text = "--"
-            binding.tvPointSlopeBig.text = "Inclinação: --"
-            binding.tvPointSlopeBig.setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
+            binding.tvPointSlopeBig.text = if (isOcean) "Toque em ● Rastrear para iniciar" else "Inclinação: --"
+            binding.tvPointSlopeBig.setTextColor(
+                if (isOcean) ObsidianTokens.OCEAN_MUTED else ObsidianTokens.ON_SURFACE_VARIANT
+            )
             binding.tvPointSpeed.text = "-- km/h"
             binding.tvPointPower.text = "-- kW"
-            binding.tvPointPower.setTextColor(ObsidianTokens.ON_SURFACE)
+            binding.tvPointPower.setTextColor(
+                if (isOcean) ObsidianTokens.OCEAN_MUTED else ObsidianTokens.ON_SURFACE
+            )
             binding.tvPointSoc.text = "--%"
             binding.tvPointTime.text = "--:--"
             return
         }
 
         val p = pts[selectedPointIndex]
-        val ptBr = Locale("pt", "BR")
         val timeShort = SimpleDateFormat("HH:mm", ptBr).format(Date(p.timestampMs))
 
-        binding.tvPointHeader.text = "PONTO SELECIONADO #${selectedPointIndex + 1}"
+        binding.tvPointHeader.text =
+            if (isOcean) "PONTO #${selectedPointIndex + 1}" else "PONTO SELECIONADO #${selectedPointIndex + 1}"
         binding.tvPointConsumptionBig.text = p.formattedConsumption(prefs.showKmPerLiter, ptBr)
 
         val altSuffix = p.altitudeM?.let { " · ${"%.0f".format(ptBr, it)} m alt." }.orEmpty()
-        binding.tvPointSlopeBig.text = "${p.slopeCategoryPt()} · ${p.formattedSlope(ptBr)}$altSuffix"
+        val slopeLabel = if (isOcean) p.formattedSlopeCompact(ptBr) else p.formattedSlope(ptBr)
+        binding.tvPointSlopeBig.text = "${p.slopeCategoryPt()} · $slopeLabel$altSuffix"
         binding.tvPointSlopeBig.setTextColor(
-            when {
-                p.slopePercent == null -> ObsidianTokens.ON_SURFACE_VARIANT
-                p.slopePercent >= 6f -> Color.parseColor("#F43F5E")
-                p.slopePercent >= 2.5f -> ObsidianTokens.SECONDARY
-                p.slopePercent <= -2.5f -> ObsidianTokens.EV_CYAN
-                else -> ObsidianTokens.PRIMARY
+            if (isOcean) {
+                when {
+                    p.slopePercent == null -> ObsidianTokens.OCEAN_MUTED
+                    p.slopePercent <= -1.5f -> ObsidianTokens.OCEAN_CYAN
+                    p.slopePercent >= 6f -> ObsidianTokens.SECONDARY
+                    else -> ObsidianTokens.OCEAN_MINT
+                }
+            } else {
+                when {
+                    p.slopePercent == null -> ObsidianTokens.ON_SURFACE_VARIANT
+                    p.slopePercent >= 6f -> Color.parseColor("#F43F5E")
+                    p.slopePercent >= 2.5f -> ObsidianTokens.SECONDARY
+                    p.slopePercent <= -2.5f -> ObsidianTokens.EV_CYAN
+                    else -> ObsidianTokens.PRIMARY
+                }
             }
         )
 
@@ -903,19 +1351,275 @@ class RouteMapActivity : AppCompatActivity() {
             val sign = if (kw > 0.05f) "+" else ""
             binding.tvPointPower.text = "$sign${"%.1f".format(ptBr, kw)} kW"
             binding.tvPointPower.setTextColor(
-                when {
-                    kw < -0.5f -> ObsidianTokens.EV_CYAN
-                    kw > 40f -> ObsidianTokens.SECONDARY
-                    else -> ObsidianTokens.PRIMARY
+                if (isOcean) {
+                    when {
+                        kw < -0.5f -> ObsidianTokens.OCEAN_CYAN
+                        kw > 40f -> ObsidianTokens.SECONDARY
+                        else -> ObsidianTokens.OCEAN_MINT
+                    }
+                } else {
+                    when {
+                        kw < -0.5f -> ObsidianTokens.EV_CYAN
+                        kw > 40f -> ObsidianTokens.SECONDARY
+                        else -> ObsidianTokens.PRIMARY
+                    }
                 }
             )
         } else {
             binding.tvPointPower.text = "-- kW"
-            binding.tvPointPower.setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
+            binding.tvPointPower.setTextColor(
+                if (isOcean) ObsidianTokens.OCEAN_MUTED else ObsidianTokens.ON_SURFACE_VARIANT
+            )
         }
 
         binding.tvPointSoc.text = p.socExactPercent?.let { "${"%.0f".format(ptBr, it)}%" } ?: "--%"
         binding.tvPointTime.text = timeShort
+    }
+
+    private fun showOceanQuickRouteMenu() {
+        val recording = companionService?.routeTracker?.isRecording?.value == true
+        val options = listOf(
+            ObsidianDialogs.Option(
+                title = if (recording) "Parar gravação da rota" else "Iniciar rastreio GPS & inclinação",
+                subtitle = "Grava posição, altitude, inclinação (%), potência kW, SoC e consumo",
+                badge = if (recording) "AO VIVO" else "GPS",
+                badgeColor = if (recording) ObsidianTokens.SECONDARY else ObsidianTokens.OCEAN_MINT
+            ),
+            ObsidianDialogs.Option(
+                title = "Selecionar rota gravada",
+                subtitle = "Abrir ou excluir sessões salvas localmente",
+                badge = "${routeRepo.listSessions().size}",
+                badgeColor = ObsidianTokens.OCEAN_CYAN
+            ),
+            ObsidianDialogs.Option(
+                title = "Exportar rota atual (GPX / JSON)",
+                subtitle = "Compartilhar trilha com telemetria DM-i",
+                badge = "GPX",
+                badgeColor = ObsidianTokens.OCEAN_CYAN
+            ),
+            ObsidianDialogs.Option(
+                title = "Calibrar nível zero do inclinômetro",
+                subtitle = "Define a posição atual do veículo como 0,0° pitch/roll",
+                badge = "0,0°",
+                badgeColor = ObsidianTokens.OCEAN_MINT
+            )
+        )
+        ObsidianDialogs.showOptionList(
+            context = this,
+            title = "Mapa de Rotas — Song Plus DM-i",
+            subtitle = displayedSession?.name ?: "Nenhuma sessão aberta",
+            options = options,
+            cancelText = "Fechar"
+        ) { which ->
+            when (which) {
+                0 -> handleToggleTracking()
+                1 -> showRoutePickerDialog()
+                2 -> showExportDialog()
+                3 -> calibrateInclinometerNow()
+            }
+        }
+    }
+
+    private fun showThemeSelectorDialog() {
+        val current = prefs.activeCockpitTheme
+        val themes = CockpitTheme.entries
+        val options = themes.map { theme ->
+            val selected = theme == current
+            ObsidianDialogs.Option(
+                title = theme.titlePt,
+                subtitle = theme.descriptionPt,
+                badge = if (selected) "ATIVO" else theme.badgePt,
+                badgeColor = if (theme == CockpitTheme.OCEAN_SPATIAL) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.PRIMARY,
+                selected = selected
+            )
+        }
+        ObsidianDialogs.showOptionList(
+            context = this,
+            title = "Tema do Cockpit",
+            subtitle = "Alterne entre o palco espacial padrão e o painel detalhado",
+            options = options,
+            cancelText = "Fechar"
+        ) { which ->
+            val chosen = themes[which]
+            prefs.cockpitTheme = chosen.key
+            activeTheme = chosen
+            applyCockpitTheme()
+            AppToast.show(this, "Tema ativado: ${chosen.titlePt}")
+        }
+    }
+
+    private fun triggerLiveTelemetrySync() {
+        val svc = companionService ?: return
+        lifecycleScope.launch {
+            val r = svc.refreshLiveTelemetryNow(priority = true)
+            renderVehicleSnapshot(svc.stateStore.current)
+            AppToast.show(
+                this@RouteMapActivity,
+                "Live: SoC ${r.socPercent ?: "--"}% · 12V ${r.battery12vVolts?.let { "%.1fV".format(ptBr, it) } ?: "--"} · ${r.gear ?: "--"}"
+            )
+        }
+    }
+
+    private fun showProfileSelectorDialog() {
+        val profiles = profileRepo.loadAll()
+        val activeId = profileRepo.getActive(prefs).id
+        val options = profiles.mapIndexed { idx, p ->
+            val regenLabel = if (p.highRegen) "Regen Alto" else "Regen Padrão"
+            val isSelected = p.id == activeId
+            ObsidianDialogs.Option(
+                title = p.name,
+                subtitle = "${p.driveMode} · $regenLabel · EQ ${p.eqPreset}",
+                badge = if (isSelected) "P${idx + 1} · ATIVO" else "P${idx + 1}",
+                badgeColor = if (isSelected) ObsidianTokens.OCEAN_MINT else ObsidianTokens.ON_SURFACE_VARIANT,
+                selected = isSelected
+            )
+        }
+        ObsidianDialogs.showOptionList(
+            context = this,
+            title = "Selecionar Perfil de Motorista",
+            subtitle = "Aplica modo de condução, regen, EQ e Bass Boost",
+            options = options,
+            cancelText = "Cancelar"
+        ) { which ->
+            val chosen = profiles[which]
+            profileRepo.setActive(chosen.id, prefs)
+            refreshProfilePill()
+            val svc = companionService
+            if (svc != null) {
+                lifecycleScope.launch {
+                    val report = svc.vehicleController.applyDriverProfile(chosen)
+                    svc.audioManager.applyPreset(chosen.eqPreset)
+                    svc.audioManager.setBassStrength(chosen.bassBoostStrength)
+                    AppToast.show(this@RouteMapActivity, report.summary)
+                }
+            }
+        }
+    }
+
+    private fun runVehicleAction(action: VehicleAction) {
+        val svc = companionService
+        if (svc == null) {
+            AppToast.show(this, "Serviço inicializando...")
+            return
+        }
+        lifecycleScope.launch {
+            val report = svc.vehicleController.executeAction(action)
+            renderVehicleSnapshot(svc.stateStore.current)
+            AppToast.show(this@RouteMapActivity, report.summary)
+        }
+    }
+
+    private fun showWindowsDialog() {
+        val items = listOf(
+            ObsidianDialogs.Option("Fresta 15% (Ventilar)", "Abre levemente os 4 vidros para circulação", "15%", ObsidianTokens.OCEAN_CYAN) to VehicleAction.WINDOWS_VENT,
+            ObsidianDialogs.Option("Abrir Todos os Vidros", "Abertura completa das 4 janelas", "ABRIR", ObsidianTokens.OCEAN_MINT) to VehicleAction.WINDOWS_OPEN_ALL,
+            ObsidianDialogs.Option("Fechar Todos os Vidros", "Fechamento completo das 4 janelas", "FECHAR", ObsidianTokens.SECONDARY) to VehicleAction.WINDOWS_CLOSE_ALL,
+            ObsidianDialogs.Option("Dianteiro Esquerdo", "Alterna abertura do vidro do motorista", "DE", ObsidianTokens.ON_SURFACE_VARIANT) to VehicleAction.WINDOW_FL_TOGGLE,
+            ObsidianDialogs.Option("Dianteiro Direito", "Alterna abertura do vidro do passageiro", "DD", ObsidianTokens.ON_SURFACE_VARIANT) to VehicleAction.WINDOW_FR_TOGGLE,
+            ObsidianDialogs.Option("Traseiro Esquerdo", "Alterna abertura do vidro traseiro esquerdo", "TE", ObsidianTokens.ON_SURFACE_VARIANT) to VehicleAction.WINDOW_RL_TOGGLE,
+            ObsidianDialogs.Option("Traseiro Direito", "Alterna abertura do vidro traseiro direito", "TD", ObsidianTokens.ON_SURFACE_VARIANT) to VehicleAction.WINDOW_RR_TOGGLE
+        )
+        ObsidianDialogs.showOptionList(
+            context = this,
+            title = "Controle de Vidros",
+            subtitle = "Song Plus DM-i 2024 · Acionamento via autoservice BYD",
+            options = items.map { it.first },
+            cancelText = "Fechar"
+        ) { which ->
+            runVehicleAction(items[which].second)
+        }
+    }
+
+    private fun showSunroofDialog() {
+        val items = listOf(
+            ObsidianDialogs.Option("Abrir Teto Solar (Sky Window)", "Desliza o vidro panorâmico totalmente", "ABRIR", ObsidianTokens.OCEAN_MINT) to VehicleAction.SUNROOF_OPEN,
+            ObsidianDialogs.Option("Bascular Teto Solar (Tilt 25%)", "Eleva a traseira do vidro para ventilação", "25%", ObsidianTokens.OCEAN_CYAN) to VehicleAction.SUNROOF_TILT,
+            ObsidianDialogs.Option("Fechar Teto Solar", "Fecha completamente o vidro panorâmico", "FECHAR", ObsidianTokens.SECONDARY) to VehicleAction.SUNROOF_CLOSE,
+            ObsidianDialogs.Option("Abrir Cortina do Teto", "Recolhe a cortina elétrica solar", "ABRIR", ObsidianTokens.OCEAN_MINT) to VehicleAction.SUNSHADE_OPEN,
+            ObsidianDialogs.Option("Fechar Cortina do Teto", "Fecha a cortina elétrica solar", "FECHAR", ObsidianTokens.SECONDARY) to VehicleAction.SUNSHADE_CLOSE
+        )
+        ObsidianDialogs.showOptionList(
+            context = this,
+            title = "Teto Solar Panorâmico",
+            subtitle = "Sky Window & Cortina elétrica",
+            options = items.map { it.first },
+            cancelText = "Fechar"
+        ) { which ->
+            runVehicleAction(items[which].second)
+        }
+    }
+
+    private fun openGeminiLiveDialog() {
+        val svc = companionService
+        if (svc == null) {
+            startVoiceCommand()
+            return
+        }
+        if (!svc.geminiLiveManager.hasAudioPermission()) {
+            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        GeminiLiveDialog.show(
+            activity = this,
+            manager = svc.geminiLiveManager,
+            onFallbackOffline = { reason ->
+                AppToast.show(this, "Gemini Live indisponível ($reason). Abrindo voz offline.")
+                startVoiceCommand()
+            }
+        )
+    }
+
+    private fun startVoiceCommand() {
+        VoiceCommandRouter.startListening(
+            context = this,
+            onResult = { spoken ->
+                when (val result = VoiceCommandRouter.route(spoken)) {
+                    is VoiceCommandResult.Action -> {
+                        AppToast.show(this, result.spokenConfirmation)
+                        runVehicleAction(result.action)
+                    }
+                    is VoiceCommandResult.Climate -> {
+                        AppToast.show(this, result.spokenConfirmation)
+                        val svc = companionService
+                        if (svc != null) {
+                            lifecycleScope.launch {
+                                val report = svc.vehicleController.executeClimateCommand(result.command)
+                                renderVehicleSnapshot(svc.stateStore.current)
+                                AppToast.show(this@RouteMapActivity, report.summary)
+                            }
+                        }
+                    }
+                    is VoiceCommandResult.Split -> {
+                        AppToast.show(this, result.spokenConfirmation)
+                        companionService?.ttsManager?.speakIfEnabled(result.spokenConfirmation)
+                        val preset = splitPresetRepo.loadAll().firstOrNull()
+                        val svc = companionService
+                        if (svc != null) {
+                            lifecycleScope.launch {
+                                val res = if (preset != null) svc.splitManager.launchPreset(preset) else svc.splitManager.launchCustomSplit()
+                                AppToast.show(this@RouteMapActivity, res.message)
+                            }
+                        }
+                    }
+                    is VoiceCommandResult.BassToggle -> {
+                        prefs.eqEnabled = result.enabled
+                        companionService?.audioManager?.setEnabled(result.enabled)
+                        renderVehicleSnapshot(activeStateStore().current)
+                        AppToast.show(this, result.spokenConfirmation)
+                        companionService?.ttsManager?.speakIfEnabled(result.spokenConfirmation)
+                    }
+                    is VoiceCommandResult.SentryToggle -> {
+                        prefs.sentryEnabled = result.enabled
+                        activeStateStore().update { it.copy(sentryArmed = result.enabled) }
+                        renderVehicleSnapshot(activeStateStore().current)
+                        AppToast.show(this, result.spokenConfirmation)
+                        companionService?.ttsManager?.speakIfEnabled(result.spokenConfirmation)
+                    }
+                    is VoiceCommandResult.Unknown -> AppToast.show(this, "Comando não reconhecido: '${result.rawText}'")
+                }
+            },
+            onError = { msg -> AppToast.show(this, msg) }
+        )
     }
 
     private fun showRoutePickerDialog() {
@@ -924,7 +1628,6 @@ class RouteMapActivity : AppCompatActivity() {
             AppToast.show(this, "Nenhuma rota gravada ainda.")
             return
         }
-        val ptBr = Locale("pt", "BR")
         val options = sessions.map { s ->
             val up = s.maxUphillSlopePercent?.let { " · máx +${"%.0f".format(ptBr, it)}%" }.orEmpty()
             val subtitle = "${"%.1f".format(ptBr, s.distanceKm)} km · ${s.formattedDuration()} · ${s.pointCount} pts$up"
@@ -933,7 +1636,7 @@ class RouteMapActivity : AppCompatActivity() {
                 title = s.name,
                 subtitle = subtitle,
                 badge = if (s.isActive) "AO VIVO" else if (isCurrent) "ABERTA" else null,
-                badgeColor = if (s.isActive) ObsidianTokens.SECONDARY else ObsidianTokens.PRIMARY,
+                badgeColor = if (s.isActive) ObsidianTokens.SECONDARY else ObsidianTokens.OCEAN_MINT,
                 selected = isCurrent
             )
         }
@@ -973,19 +1676,19 @@ class RouteMapActivity : AppCompatActivity() {
                 title = "Exportar GPX",
                 subtitle = "Inclui inclinação (%), potência (kW), SoC e consumo por ponto",
                 badge = "GPX",
-                badgeColor = ObsidianTokens.EV_CYAN
+                badgeColor = ObsidianTokens.OCEAN_CYAN
             ),
             ObsidianDialogs.Option(
                 title = "Exportar JSON completo",
                 subtitle = "Todos os pontos, sensores pitch/roll e resumo da sessão",
                 badge = "JSON",
-                badgeColor = ObsidianTokens.PRIMARY
+                badgeColor = ObsidianTokens.OCEAN_MINT
             )
         )
         ObsidianDialogs.showOptionList(
             context = this,
             title = "Exportar ${session.name}",
-            subtitle = "${session.pointCount} pontos · ${"%.2f".format(Locale("pt", "BR"), session.distanceKm)} km",
+            subtitle = "${session.pointCount} pontos · ${"%.2f".format(ptBr, session.distanceKm)} km",
             options = options,
             cancelText = "Cancelar"
         ) { which ->

@@ -20,6 +20,7 @@ import br.com.songplus.companion.automation.SeatPosition
 import br.com.songplus.companion.data.VehicleSnapshot
 import br.com.songplus.companion.data.VehicleStateStore
 import br.com.songplus.companion.databinding.DialogClimateSeatsBinding
+import br.com.songplus.companion.databinding.LayoutOceanClimateSeatsBinding
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -258,6 +259,7 @@ class ClimateAndSeatsController(
                 acMaxCool = if (next > ClimateCommand.MIN_TEMP_C) false else s.acMaxCool
             )
         }
+        render(store.current)
         driverTempDebounceJob?.cancel()
         driverTempDebounceJob = scope.launch {
             delay(STEP_DEBOUNCE_MS)
@@ -279,6 +281,7 @@ class ClimateAndSeatsController(
                 acMaxCool = false
             )
         }
+        render(store.current)
         passengerTempDebounceJob?.cancel()
         passengerTempDebounceJob = scope.launch {
             delay(STEP_DEBOUNCE_MS)
@@ -362,6 +365,447 @@ class ClimateAndSeatsController(
                 else -> {
                     tv.setBackgroundResource(R.drawable.bg_seg_inactive)
                     tv.setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
+                }
+            }
+        }
+    }
+
+    private fun formatTemp(tempC: Int): String = when {
+        tempC <= ClimateCommand.MIN_TEMP_C -> "LO"
+        tempC >= ClimateCommand.MAX_TEMP_C -> "HI"
+        else -> "${tempC}°C"
+    }
+
+    private fun fanDescriptor(level: Int): String = when (level) {
+        0 -> "Desligado"
+        1, 2 -> "Suave"
+        3 -> "Conforto"
+        4 -> "Moderado"
+        5, 6 -> "Forte"
+        else -> "Máximo"
+    }
+
+    private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
+}
+
+/**
+ * Controller bound to [LayoutOceanClimateSeatsBinding] implementing the Ocean Translúcido
+ * Spatial Climate & Seats screen, with individual front seat ventilation/heating controls
+ * positioned directly beneath each occupant's dual-zone temperature card.
+ */
+class OceanClimateAndSeatsController(
+    private val context: Context,
+    private val binding: LayoutOceanClimateSeatsBinding,
+    private val scope: LifecycleCoroutineScope,
+    private val stateStoreProvider: () -> VehicleStateStore,
+    private val onClimateCommand: suspend (ClimateCommand) -> String,
+    private val onHotDayStart: suspend () -> String,
+    private val onStatusMessage: (String) -> Unit = {}
+) {
+    private var driverTempDebounceJob: Job? = null
+    private var passengerTempDebounceJob: Job? = null
+    private var passengerTempStartedFromSync = false
+    private var fanDebounceJob: Job? = null
+
+    private val fanButtons: List<TextView>
+    private val driverVentButtons: List<TextView>
+    private val driverHeatButtons: List<TextView>
+    private val passVentButtons: List<TextView>
+    private val passHeatButtons: List<TextView>
+
+    companion object {
+        private const val STEP_DEBOUNCE_MS = 160L
+    }
+
+    init {
+        fanButtons = buildFanButtons()
+        driverVentButtons = buildSeatLevelButtons(
+            row = binding.rowOcDriverVent,
+            seat = SeatPosition.DRIVER,
+            isVent = true
+        )
+        driverHeatButtons = buildSeatLevelButtons(
+            row = binding.rowOcDriverHeat,
+            seat = SeatPosition.DRIVER,
+            isVent = false
+        )
+        passVentButtons = buildSeatLevelButtons(
+            row = binding.rowOcPassVent,
+            seat = SeatPosition.PASSENGER,
+            isVent = true
+        )
+        passHeatButtons = buildSeatLevelButtons(
+            row = binding.rowOcPassHeat,
+            seat = SeatPosition.PASSENGER,
+            isVent = false
+        )
+        wireListeners()
+    }
+
+    private fun currentState(): VehicleSnapshot = stateStoreProvider().current
+
+    private fun wireListeners() {
+        // Row 1: Primary A/C Mode Pills
+        binding.btnOcAcPower.setOnClickListener {
+            dispatch(ClimateCommand.SetAcPower(!currentState().acOn))
+        }
+        binding.btnOcAcAuto.setOnClickListener {
+            dispatch(ClimateCommand.SetAutoMode(!currentState().acAutoMode))
+        }
+        binding.btnOcAcMaxCool.setOnClickListener {
+            dispatch(ClimateCommand.SetMaxCool(!currentState().acMaxCool))
+        }
+        binding.btnOcAcHotDay.setOnClickListener {
+            scope.launch { onStatusMessage(onHotDayStart()) }
+        }
+
+        // Row 2: Dual-Zone Temperature + SYNC + Seats All Off
+        binding.btnOcSyncDual.setOnClickListener {
+            dispatch(ClimateCommand.SetDualZone(!currentState().acDualZone))
+        }
+        binding.btnOcDriverTempMinus.setOnClickListener { stepDriverTemp(-1) }
+        binding.btnOcDriverTempPlus.setOnClickListener { stepDriverTemp(+1) }
+        binding.btnOcPassTempMinus.setOnClickListener { stepPassengerTemp(-1) }
+        binding.btnOcPassTempPlus.setOnClickListener { stepPassengerTemp(+1) }
+
+        binding.btnOcDriverPreset17.setOnClickListener { setDriverPreset(17) }
+        binding.btnOcDriverPreset20.setOnClickListener { setDriverPreset(20) }
+        binding.btnOcDriverPreset22.setOnClickListener { setDriverPreset(22) }
+        binding.btnOcDriverPreset24.setOnClickListener { setDriverPreset(24) }
+        binding.btnOcDriverPreset33.setOnClickListener { setDriverPreset(33) }
+
+        binding.btnOcPassPreset17.setOnClickListener { setPassengerPreset(17) }
+        binding.btnOcPassPreset20.setOnClickListener { setPassengerPreset(20) }
+        binding.btnOcPassPreset22.setOnClickListener { setPassengerPreset(22) }
+        binding.btnOcPassPreset24.setOnClickListener { setPassengerPreset(24) }
+        binding.btnOcPassPreset33.setOnClickListener { setPassengerPreset(33) }
+
+        binding.btnOcSeatsAllOff.setOnClickListener {
+            dispatch(ClimateCommand.TurnOffAllSeats)
+        }
+
+        // Row 3: Circulation, Defrosters & PM2.5 Purifier
+        binding.btnOcCycleToggle.setOnClickListener {
+            val next = if (currentState().acCycleMode == AcCycleMode.INTERNAL) {
+                AcCycleMode.EXTERNAL
+            } else {
+                AcCycleMode.INTERNAL
+            }
+            dispatch(ClimateCommand.SetCycleMode(next))
+        }
+        binding.btnOcDefrostFront.setOnClickListener {
+            dispatch(ClimateCommand.SetFrontDefrost(!currentState().acFrontDefrost))
+        }
+        binding.btnOcDefrostRear.setOnClickListener {
+            dispatch(ClimateCommand.SetRearDefrost(!currentState().acRearDefrost))
+        }
+        binding.btnOcAirPurifier.setOnClickListener {
+            dispatch(ClimateCommand.SetAirPurifier(!currentState().acAirPurifier))
+        }
+    }
+
+    private fun setDriverPreset(tempC: Int) {
+        driverTempDebounceJob?.cancel()
+        dispatch(ClimateCommand.SetDriverTemp(tempC))
+    }
+
+    private fun setPassengerPreset(tempC: Int) {
+        passengerTempDebounceJob?.cancel()
+        dispatch(ClimateCommand.SetPassengerTemp(tempC))
+    }
+
+    fun render(s: VehicleSnapshot) {
+        // Row 1: Primary A/C Mode Pills
+        binding.tvOcAcPower.text = if (s.acOn) "A/C Ligado" else "A/C Desligado"
+        binding.btnOcAcPower.setBackgroundResource(
+            if (s.acOn) R.drawable.bg_ocean_pill_cyan else R.drawable.bg_ocean_glass_pill
+        )
+        val powerTextFg = if (s.acOn) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_MUTED
+        val powerIconFg = if (s.acOn) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_CYAN
+        binding.tvOcAcPower.setTextColor(powerTextFg)
+        binding.ivOcAcPower.imageTintList = ColorStateList.valueOf(powerIconFg)
+
+        val autoActive = s.acAutoMode && s.acOn
+        binding.btnOcAcAuto.setBackgroundResource(
+            if (autoActive) R.drawable.bg_ocean_pill_mint else R.drawable.bg_ocean_glass_pill
+        )
+        binding.tvOcAcAuto.setTextColor(if (autoActive) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_INK)
+        binding.ivOcAcAuto.imageTintList = ColorStateList.valueOf(
+            if (autoActive) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_MINT
+        )
+
+        binding.btnOcAcMaxCool.setBackgroundResource(
+            if (s.acMaxCool) R.drawable.bg_ocean_pill_cyan else R.drawable.bg_ocean_glass_pill
+        )
+        binding.tvOcAcMaxCool.setTextColor(if (s.acMaxCool) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_INK)
+        binding.ivOcAcMaxCool.imageTintList = ColorStateList.valueOf(
+            if (s.acMaxCool) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_CYAN
+        )
+
+        // Row 2: Dual-Zone Temperatures + SYNC
+        binding.tvOcDriverTempVal.text = formatTemp(s.acTargetTempC)
+        binding.tvOcPassTempVal.text = formatTemp(s.acPassengerTempC)
+
+        val synced = !s.acDualZone
+        binding.btnOcSyncDual.setBackgroundResource(
+            if (synced) R.drawable.bg_ocean_card_mint else R.drawable.bg_ocean_glass_card
+        )
+        binding.tvOcSyncLabel.text = if (synced) "SYNC Ativo" else "DUAL Ativo"
+        binding.tvOcSyncLabel.setTextColor(if (synced) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_INK)
+        binding.ivOcSyncIcon.imageTintList = ColorStateList.valueOf(
+            if (synced) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_CYAN
+        )
+
+        binding.tvOcPassZoneBadge.text = if (s.acDualZone) "DUAL" else "SYNC"
+        binding.tvOcPassZoneBadge.setTextColor(
+            if (s.acDualZone) ObsidianTokens.OCEAN_MINT else ObsidianTokens.OCEAN_CYAN
+        )
+
+        styleOceanTempPresets(
+            s.acTargetTempC,
+            listOf(
+                17 to binding.btnOcDriverPreset17,
+                20 to binding.btnOcDriverPreset20,
+                22 to binding.btnOcDriverPreset22,
+                24 to binding.btnOcDriverPreset24,
+                33 to binding.btnOcDriverPreset33
+            )
+        )
+        styleOceanTempPresets(
+            s.acPassengerTempC,
+            listOf(
+                17 to binding.btnOcPassPreset17,
+                20 to binding.btnOcPassPreset20,
+                22 to binding.btnOcPassPreset22,
+                24 to binding.btnOcPassPreset24,
+                33 to binding.btnOcPassPreset33
+            )
+        )
+
+        // Individual Seat Controls beneath each Zone
+        styleOceanSeatRow(driverVentButtons, s.seatVentLevel, isCool = true)
+        styleOceanSeatRow(driverHeatButtons, s.seatHeatLevel, isCool = false)
+        styleOceanSeatBadge(binding.tvOcDriverSeatBadge, s.seatVentLevel, s.seatHeatLevel)
+
+        styleOceanSeatRow(passVentButtons, s.seatPassVentLevel, isCool = true)
+        styleOceanSeatRow(passHeatButtons, s.seatPassHeatLevel, isCool = false)
+        styleOceanSeatBadge(binding.tvOcPassSeatBadge, s.seatPassVentLevel, s.seatPassHeatLevel)
+
+        val anySeatActive = s.hasAnySeatActive()
+        binding.btnOcSeatsAllOff.setBackgroundResource(
+            if (anySeatActive) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_glass_pill
+        )
+        binding.btnOcSeatsAllOff.setTextColor(
+            if (anySeatActive) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.OCEAN_MUTED
+        )
+
+        // Row 3: Fan Speed (0..7)
+        val fanLevel = s.acFanLevel.coerceIn(0, ClimateCommand.MAX_FAN_LEVEL)
+        binding.tvOcFanLevelLabel.text = "Nível $fanLevel · ${fanDescriptor(fanLevel)}"
+        fanButtons.forEachIndexed { level, tv ->
+            val active = fanLevel == level && (s.acOn || level == 0)
+            if (active) {
+                tv.setBackgroundResource(R.drawable.bg_ocean_btn_cyan_sm)
+                tv.setTextColor(ObsidianTokens.OCEAN_DEEP)
+                tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            } else {
+                tv.background = null
+                tv.setTextColor(ObsidianTokens.OCEAN_MUTED)
+                tv.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL)
+            }
+        }
+
+        // Row 3: Circulation, Defrosters & PM2.5 Purifier
+        val internal = s.acCycleMode == AcCycleMode.INTERNAL
+        binding.btnOcCycleToggle.text = if (internal) "Recirc. Interna" else "Ar Externo"
+        binding.btnOcCycleToggle.setBackgroundResource(
+            if (internal) R.drawable.bg_ocean_btn_mint else R.drawable.bg_ocean_btn_ghost_sm
+        )
+        binding.btnOcCycleToggle.setTextColor(
+            if (internal) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_INK
+        )
+        binding.btnOcCycleToggle.setTypeface(null, if (internal) Typeface.BOLD else Typeface.NORMAL)
+
+        styleOceanToggleBtn(binding.btnOcDefrostFront, s.acFrontDefrost)
+        styleOceanToggleBtn(binding.btnOcDefrostRear, s.acRearDefrost)
+
+        binding.btnOcAirPurifier.text = if (s.acAirPurifier) "PM2.5: Ativo" else "PM2.5: Purificar"
+        binding.btnOcAirPurifier.setTextColor(
+            if (s.acAirPurifier) ObsidianTokens.OCEAN_MINT else ObsidianTokens.OCEAN_MUTED
+        )
+    }
+
+    private fun styleOceanToggleBtn(tv: TextView, active: Boolean) {
+        tv.setBackgroundResource(
+            if (active) R.drawable.bg_ocean_btn_cyan_sm else R.drawable.bg_ocean_btn_ghost_sm
+        )
+        tv.setTextColor(if (active) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_INK)
+        tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+    }
+
+    private fun styleOceanTempPresets(currentTemp: Int, presets: List<Pair<Int, TextView>>) {
+        presets.forEach { (temp, tv) ->
+            val active = currentTemp == temp
+            if (active) {
+                tv.setBackgroundResource(R.drawable.bg_ocean_btn_cyan_sm)
+                tv.setTextColor(ObsidianTokens.OCEAN_DEEP)
+                tv.setTypeface(null, Typeface.BOLD)
+            } else {
+                tv.setBackgroundResource(R.drawable.bg_ocean_btn_ghost_sm)
+                tv.setTextColor(
+                    when (temp) {
+                        17 -> ObsidianTokens.OCEAN_CYAN
+                        33 -> ObsidianTokens.OCEAN_MINT
+                        else -> ObsidianTokens.OCEAN_INK
+                    }
+                )
+                tv.setTypeface(null, if (temp == 17 || temp == 33) Typeface.BOLD else Typeface.NORMAL)
+            }
+        }
+    }
+
+    private fun styleOceanSeatBadge(badge: TextView, ventLevel: Int, heatLevel: Int) {
+        val v = ventLevel.coerceIn(0, ClimateCommand.MAX_SEAT_LEVEL)
+        val h = heatLevel.coerceIn(0, ClimateCommand.MAX_SEAT_LEVEL)
+        when {
+            v > 0 -> {
+                badge.text = "Vent. V$v"
+                badge.setTextColor(ObsidianTokens.OCEAN_CYAN)
+            }
+            h > 0 -> {
+                badge.text = "Aquec. A$h"
+                badge.setTextColor(ObsidianTokens.OCEAN_MINT)
+            }
+            else -> {
+                badge.text = "Desligado"
+                badge.setTextColor(ObsidianTokens.OCEAN_MUTED)
+            }
+        }
+    }
+
+    private fun stepDriverTemp(delta: Int) {
+        val store = stateStoreProvider()
+        val next = (store.current.acTargetTempC + delta)
+            .coerceIn(ClimateCommand.MIN_TEMP_C, ClimateCommand.MAX_TEMP_C)
+        store.update { s ->
+            s.copy(
+                acTargetTempC = next,
+                acPassengerTempC = if (!s.acDualZone) next else s.acPassengerTempC,
+                acMaxCool = if (next > ClimateCommand.MIN_TEMP_C) false else s.acMaxCool
+            )
+        }
+        render(store.current)
+        driverTempDebounceJob?.cancel()
+        driverTempDebounceJob = scope.launch {
+            delay(STEP_DEBOUNCE_MS)
+            onStatusMessage(onClimateCommand(ClimateCommand.SetDriverTemp(next)))
+        }
+    }
+
+    private fun stepPassengerTemp(delta: Int) {
+        val store = stateStoreProvider()
+        if (passengerTempDebounceJob?.isActive != true) {
+            passengerTempStartedFromSync = !store.current.acDualZone
+        }
+        val next = (store.current.acPassengerTempC + delta)
+            .coerceIn(ClimateCommand.MIN_TEMP_C, ClimateCommand.MAX_TEMP_C)
+        store.update { s ->
+            s.copy(
+                acPassengerTempC = next,
+                acDualZone = true,
+                acMaxCool = false
+            )
+        }
+        render(store.current)
+        passengerTempDebounceJob?.cancel()
+        passengerTempDebounceJob = scope.launch {
+            delay(STEP_DEBOUNCE_MS)
+            val needsDualEnable = passengerTempStartedFromSync
+            passengerTempStartedFromSync = false
+            if (needsDualEnable) {
+                store.update { it.copy(acDualZone = false) }
+            }
+            onStatusMessage(onClimateCommand(ClimateCommand.SetPassengerTemp(next)))
+        }
+    }
+
+    private fun dispatch(cmd: ClimateCommand) {
+        scope.launch {
+            onStatusMessage(onClimateCommand(cmd))
+        }
+    }
+
+    private fun buildFanButtons(): List<TextView> {
+        binding.rowOcFanButtons.removeAllViews()
+        return (0..ClimateCommand.MAX_FAN_LEVEL).map { lvl ->
+            TextView(context).apply {
+                text = lvl.toString()
+                gravity = Gravity.CENTER
+                textSize = 13f
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+                fontFeatureSettings = "tnum"
+                setOnClickListener {
+                    fanDebounceJob?.cancel()
+                    dispatch(ClimateCommand.SetFanLevel(lvl))
+                }
+            }.also { tv ->
+                val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                    if (lvl < ClimateCommand.MAX_FAN_LEVEL) marginEnd = dp(3)
+                }
+                binding.rowOcFanButtons.addView(tv, lp)
+            }
+        }
+    }
+
+    private fun buildSeatLevelButtons(
+        row: LinearLayout,
+        seat: SeatPosition,
+        isVent: Boolean
+    ): List<TextView> {
+        row.removeAllViews()
+        val prefix = if (isVent) "V" else "A"
+        val labels = listOf("Off", "${prefix}1", "${prefix}2")
+        return labels.mapIndexed { lvl, label ->
+            TextView(context).apply {
+                text = label
+                gravity = Gravity.CENTER
+                textSize = 12f
+                setOnClickListener {
+                    val cmd = if (isVent) {
+                        ClimateCommand.SetSeatVent(seat, lvl)
+                    } else {
+                        ClimateCommand.SetSeatHeat(seat, lvl)
+                    }
+                    dispatch(cmd)
+                }
+            }.also { tv ->
+                val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                    if (lvl < labels.lastIndex) marginEnd = dp(3)
+                }
+                row.addView(tv, lp)
+            }
+        }
+    }
+
+    private fun styleOceanSeatRow(buttons: List<TextView>, activeLevel: Int, isCool: Boolean) {
+        val activeBg = if (isCool) R.drawable.bg_ocean_btn_cyan_sm else R.drawable.bg_ocean_btn_mint
+        buttons.forEachIndexed { lvl, tv ->
+            val isSelected = activeLevel.coerceIn(0, ClimateCommand.MAX_SEAT_LEVEL) == lvl
+            when {
+                isSelected && lvl == 0 -> {
+                    tv.setBackgroundResource(R.drawable.bg_ocean_btn_ghost_sm)
+                    tv.setTextColor(ObsidianTokens.OCEAN_INK)
+                    tv.setTypeface(null, Typeface.BOLD)
+                }
+                isSelected -> {
+                    tv.setBackgroundResource(activeBg)
+                    tv.setTextColor(ObsidianTokens.OCEAN_DEEP)
+                    tv.setTypeface(null, Typeface.BOLD)
+                }
+                else -> {
+                    tv.background = null
+                    tv.setTextColor(ObsidianTokens.OCEAN_MUTED)
+                    tv.setTypeface(null, Typeface.NORMAL)
                 }
             }
         }
