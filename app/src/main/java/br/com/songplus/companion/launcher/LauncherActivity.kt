@@ -45,7 +45,7 @@ import br.com.songplus.companion.overlay.SystemNavBarController
 import br.com.songplus.companion.service.CompanionService
 import br.com.songplus.companion.split.FreeformSplitManager
 import br.com.songplus.companion.ui.AppToast
-import br.com.songplus.companion.ui.AutonomyActivity
+import br.com.songplus.companion.ui.HmiNavigator
 import br.com.songplus.companion.ui.ClimateAndSeatsController
 import br.com.songplus.companion.ui.ClimateAndSeatsDialog
 import br.com.songplus.companion.ui.ConsumptionExportFormat
@@ -901,6 +901,9 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun setActiveSection(section: HomeSection) {
+        if (::binding.isInitialized && section != activeSection) {
+            HmiNavigator.fadeSections(binding.launcherRoot as android.view.ViewGroup)
+        }
         activeSection = section
         val showCockpit = section == HomeSection.COCKPIT
         val showWidgets = section == HomeSection.WIDGETS
@@ -958,6 +961,7 @@ class LauncherActivity : AppCompatActivity() {
         }
 
         binding.launcherRoot.setBackgroundColor(palette.stageBg)
+        HmiNavigator.applyWindowBackground(this, palette.stageBg)
         renderHeroSnapshot(activeStateStore().current)
     }
 
@@ -974,8 +978,8 @@ class LauncherActivity : AppCompatActivity() {
                 )
             },
             onClimate = { openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC) },
-            onMap = { startActivity(Intent(this, RouteMapActivity::class.java)) },
-            onSettings = { startActivity(Intent(this, MainActivity::class.java)) },
+            onMap = { HmiNavigator.navigate(this, HmiNavDestination.MAP) },
+            onSettings = { HmiNavigator.navigate(this, HmiNavDestination.SETTINGS) },
             onCockpitLongPress = { showThemeSelectorDialog() },
             onCockpitLongPressAnchor = { anchor -> showThemeSelectorDialog(anchor) }
         )
@@ -1371,7 +1375,7 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun openAutonomyPage() {
-        startActivity(Intent(this, AutonomyActivity::class.java))
+        HmiNavigator.navigate(this, HmiNavDestination.MAP, autonomy = true)
     }
 
     private fun showRenameDriverDialog() {

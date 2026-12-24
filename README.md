@@ -33,7 +33,8 @@ Aplicativo Android (Kotlin) **100% local, open-source e sem nuvem obrigatória**
 - **Perfis de Motorista (Software):** modos de condução, regeneração, sensação de direção/freio, ADAS, Split e EQ *(sem memória física de banco, inexistente no Song Plus 2024 Brasil)*.
 - **Janelas Flutuantes (Overlays):** botão rápido arrastável e mini-painel de telemetria sobre Waze/YouTube/CarPlay.
 - **Viagens, Recargas & SOH:** histórico de custos de recarga **AC (até 6,6 kW)**, economia vs. gasolina e estimativa de SOH da bateria Blade de 18.3 kWh.
-- **Dashcam & Sentinela:** gravação em ring-buffer local com proteção de clipes, detecção de movimento e corte em bateria baixa (≤ 20%).
+- **Dashcam & Sentinela:** gravação em ring-buffer local com proteção de clipes, detecção de movimento e corte em bateria baixa (≤ 20%). Nas centrais BYD (DiLink 3/4) as 4 câmeras 360° **não aparecem no Camera2**; o app usa `android.hardware.AVMCamera` (via `/system/framework/bmmcamera.jar`) e concede `BYDAUTO_PANORAMA_*` por ADB local automaticamente. Grava grade 2×2 (ou uma câmera: Frontal/Traseira/Esquerda/Direita, escolhida em *Câmeras*) em MP4 H.264 e oferece visualização **ao vivo** (botão *Ao vivo*, Web Dashboard e app mobile).
+- **Mapa & Autonomia (tela única):** a antiga tela de Autonomia foi unificada ao Mapa (alternância *Mapa & Rota* ⇄ *Autonomia*, resumo ao vivo de autonomia na barra), nos designs Oceano e Obsidian, com transição única (fade 160 ms) entre Cockpit · Widgets · Clima · Mapa · Config.
 - **Carro Conectado 100% Local:** Web Dashboard (`:8787`), MQTT 3.1.1 com Auto-Discovery para Home Assistant, alertas Telegram, trava/destrava por proximidade Bluetooth, backup LAN/NAS, backup/restauração JSON, comandos de voz PT-BR e verificador de atualizações OTA via GitHub Releases.
 
 ### 7. App Mobile Android (`:mobile` — *Song Plus Mobile*)

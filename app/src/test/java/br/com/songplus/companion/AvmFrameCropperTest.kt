@@ -1,0 +1,73 @@
+package br.com.songplus.companion
+
+import br.com.songplus.companion.camera.AvmFrameCropper
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class AvmFrameCropperTest {
+
+    /** Strip of 4 cameras (each 16×8) where every Y byte = camera index+1 and every chroma byte = 100+index. */
+    private fun strip(camW: Int = 16, h: Int = 8, count: Int = 4): ByteArray {
+        val w = camW * count
+        val data = ByteArray(w * h * 3 / 2)
+        for (r in 0 until h) for (x in 0 until w) data[r * w + x] = (x / camW + 1).toByte()
+        for (r in 0 until h / 2) for (x in 0 until w) data[w * h + r * w + x] = (100 + x / camW).toByte()
+        return data
+    }
+
+    @Test
+    fun parseViewId_handlesGridSingleAndForeign() {
+        assertEquals(0, AvmFrameCropper.parseViewId("avm:grid"))
+        assertEquals(3, AvmFrameCropper.parseViewId("avm:3"))
+        assertNull(AvmFrameCropper.parseViewId("avm:9"))
+        assertNull(AvmFrameCropper.parseViewId("0"))
+        assertNull(AvmFrameCropper.parseViewId(""))
+    }
+
+    @Test
+    fun extractCamera_returnsOnlyThatCamera() {
+        val src = strip()
+        for (cam in 0..3) {
+            val out = AvmFrameCropper.extractCamera(src, 64, 8, 4, cam)
+            assertEquals(16 * 8 * 3 / 2, out.size)
+            for (i in 0 until 16 * 8) assertEquals((cam + 1).toByte(), out[i])
+            for (i in 16 * 8 until out.size) assertEquals((100 + cam).toByte(), out[i])
+        }
+    }
+
+    @Test
+    fun buildGrid_putsCamerasInQuadrants() {
+        val src = strip(camW = 16, h = 8)
+        val (gw, gh) = AvmFrameCropper.gridSize(64, 8, 4)
+        assertEquals(16, gw)
+        assertEquals(8, gh)
+        val out = AvmFrameCropper.buildGrid(src, 64, 8, 4)
+        assertEquals(gw * gh * 3 / 2, out.size)
+        // TL=cam1, TR=cam2, BL=cam3, BR=cam4 (Y plane)
+        assertEquals(1.toByte(), out[0])
+        assertEquals(2.toByte(), out[gw - 1])
+        assertEquals(3.toByte(), out[(gh - 1) * gw])
+        assertEquals(4.toByte(), out[gh * gw - 1])
+        // chroma: top-left quadrant of chroma plane belongs to cam1, bottom-right to cam4
+        val uv = gw * gh
+        assertEquals(100.toByte(), out[uv])
+        assertEquals(103.toByte(), out[out.size - 1])
+    }
+
+    @Test
+    fun nv21ToNv12_swapsChromaPairs() {
+        val d = byteArrayOf(1, 1, 1, 1, 10, 20, 30, 40)
+        AvmFrameCropper.nv21ToNv12InPlace(d, 2, 2 * 4 / 4 * 2 / 2) // 2x2 → 4 Y + 2 chroma
+        // width*height=4 → chroma starts at 4: swap (10,20) → (20,10)
+        assertEquals(20.toByte(), d[4])
+        assertEquals(10.toByte(), d[5])
+    }
+
+    @Test
+    fun sampleLuma_subsamples() {
+        val frame = ByteArray(32 * 32 * 3 / 2) { 7 }
+        val s = AvmFrameCropper.sampleLuma(frame, 32, 32, 16)
+        assertEquals(4, s.size)
+    }
+}

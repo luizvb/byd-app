@@ -1800,6 +1800,16 @@
                                         android:text="Câmeras" />
 
                                     <com.google.android.material.button.MaterialButton
+                                        android:id="@+id/btnLiveCameras"
+                                        style="@style/Widget.SongPlus.Button.Ocean.Ghost"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="40dp"
+                                        android:layout_marginStart="8dp"
+                                        android:maxLines="1"
+                                        android:minHeight="40dp"
+                                        android:text="Ao vivo" />
+
+                                    <com.google.android.material.button.MaterialButton
                                         android:id="@+id/btnSaveCameraEvent"
                                         style="@style/Widget.SongPlus.Button.Ocean.Ghost"
                                         android:layout_width="wrap_content"

@@ -57,6 +57,64 @@
             android:visibility="gone" />
 
         <!-- ================================================================ -->
+        <!-- UNIFIED "MAPA & AUTONOMIA" VIEW SWITCH                           -->
+        <!-- ================================================================ -->
+        <LinearLayout
+            android:id="@+id/mapViewSwitchRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="20dp"
+            android:paddingTop="8dp">
+
+            <TextView
+                android:id="@+id/btnViewMap"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:gravity="center"
+                android:minWidth="120dp"
+                android:paddingHorizontal="18dp"
+                android:text="Mapa &amp; Rota"
+                android:textSize="12.5sp" />
+
+            <TextView
+                android:id="@+id/btnViewAutonomy"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="8dp"
+                android:gravity="center"
+                android:minWidth="120dp"
+                android:paddingHorizontal="18dp"
+                android:text="Autonomia"
+                android:textSize="12.5sp" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <TextView
+                android:id="@+id/tvAutonomyStrip"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:ellipsize="end"
+                android:gravity="center_vertical|end"
+                android:maxLines="1"
+                android:paddingHorizontal="14dp"
+                android:text="--"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:id="@+id/autonomyPanelHost"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:paddingHorizontal="4dp"
+            android:visibility="gone" />
+
+        <!-- ================================================================ -->
         <!-- MAIN MAP + INSPECTOR GRID (8 cols Map Island + 4 cols Sidebar)   -->
         <!-- ================================================================ -->
         <LinearLayout

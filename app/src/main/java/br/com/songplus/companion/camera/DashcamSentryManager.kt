@@ -76,7 +76,28 @@ class DashcamSentryManager(
         }.getOrDefault(emptyList())
     }
 
+    /** BYD AVM views (grid + 4 cameras) when `android.hardware.AVMCamera` exists on the head-unit. */
+    fun describeAvmViews(): List<CameraDescriptor> {
+        if (!AvmCameraBackend.isSupported()) return emptyList()
+        val grid = CameraDescriptor(
+            id = AvmFrameCropper.VIEW_GRID, facingLabel = "360° · 4 câmeras (grade 2×2)", lensFacing = LENS_AVM,
+            bestVideoWidth = 1280, bestVideoHeight = 960, analysisWidth = 320, analysisHeight = 240
+        )
+        val singles = AvmFrameCropper.DEFAULT_CAMERA_LABELS.mapIndexed { i, label ->
+            CameraDescriptor(
+                id = AvmFrameCropper.cameraIdForIndex(i + 1), facingLabel = "360° · $label", lensFacing = LENS_AVM,
+                bestVideoWidth = 1280, bestVideoHeight = 960, analysisWidth = 320, analysisHeight = 240
+            )
+        }
+        return listOf(grid) + singles
+    }
+
     fun describeCameras(): List<CameraDescriptor> {
+        val avm = describeAvmViews()
+        return avm + describeCamera2()
+    }
+
+    private fun describeCamera2(): List<CameraDescriptor> {
         val cm = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return emptyList()
         return runCatching {
             cm.cameraIdList.map { id ->
@@ -109,6 +130,9 @@ class DashcamSentryManager(
     fun resolvePreferredCamera(descriptors: List<CameraDescriptor> = describeCameras()): CameraDescriptor? {
         if (descriptors.isEmpty()) return null
         val preferredId = prefs.dashcamCameraId
+        if (preferredId.isBlank()) {
+            descriptors.firstOrNull { it.lensFacing == LENS_AVM }?.let { return it }
+        }
         if (preferredId.isNotBlank()) {
             descriptors.firstOrNull { it.id == preferredId }?.let { return it }
         }
@@ -248,6 +272,8 @@ class DashcamSentryManager(
     }
 
     companion object {
+        const val LENS_AVM = -100
+
         /**
          * Picks the best practical MP4 video size <= 1280x720 (preferred for DiLink 3.0 stability & storage).
          */

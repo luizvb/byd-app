@@ -76,6 +76,29 @@ class DashcamCaptureEngine(
     private var lastSnapshotCaptureMs: Long = 0L
     private val isBusy = AtomicBoolean(false)
 
+    // --- BYD AVM (360°) pipeline: the only way to reach the 4 surround cameras on DiLink 3/4 ---
+    private var avmPipeline: AvmRecordingPipeline? = null
+    private val avmCallbacks = object : AvmRecordingPipeline.Callbacks {
+        override fun onStatus(message: String) { _status.value = message }
+        override fun onRecording(recording: Boolean) { _isRecording.value = recording }
+        override fun onMonitoring(monitoring: Boolean) { _isSentryMonitoring.value = monitoring }
+        override fun onSnapshot(jpeg: ByteArray, timestampMs: Long, cameraId: String) {
+            latestSnapshotJpeg = jpeg
+            latestSnapshotTimestampMs = timestampMs
+            latestSnapshotCameraId = cameraId
+        }
+        override fun onAlert(message: String) { onSentryAlert?.invoke(message) }
+    }
+
+    /** True when the car exposes AVMCamera and the user did not pin a Camera2 id. */
+    fun shouldUseAvm(): Boolean {
+        val id = prefs.dashcamCameraId
+        val pinnedCamera2 = id.isNotBlank() && AvmFrameCropper.parseViewId(id) == null
+        return !pinnedCamera2 && AvmCameraBackend.isSupported()
+    }
+
+    val isAvmActive: Boolean get() = avmPipeline?.isStarted == true
+
     @Volatile
     private var latestSnapshotJpeg: ByteArray? = null
 
@@ -133,10 +156,25 @@ class DashcamCaptureEngine(
             return false to msg
         }
 
+        if (shouldUseAvm()) {
+            if (wantSentry && !wantDashcam && manager.shouldPauseForLowBattery(getCurrentSocPercent())) {
+                val msg = "Sentinela pausado: bateria em ${getCurrentSocPercent()}% (limite ${prefs.sentryMinBatteryPercent}%)."
+                stopAll(msg)
+                return false to msg
+            }
+            val pipeline = avmPipeline ?: AvmRecordingPipeline(prefs, manager, getCurrentSocPercent, avmCallbacks)
+                .also { avmPipeline = it }
+            closeCamera2Only()
+            if (pipeline.isStarted) pipeline.updateModes(wantDashcam, wantSentry) else pipeline.start(wantDashcam, wantSentry)
+            return true to _status.value
+        } else {
+            avmPipeline?.stop("Câmera parada")
+        }
+
         val descriptors = manager.describeCameras()
         val chosen = manager.resolvePreferredCamera(descriptors)
         if (chosen == null || cameraManager == null) {
-            val msg = "Nenhuma câmera Camera2 exposta nesta central (verifique HAL BYD)."
+            val msg = "Nenhuma câmera Camera2 exposta nesta central. ${AvmCameraBackend.probeSummary()}"
             stopAll(msg)
             return false to msg
         }
@@ -167,6 +205,14 @@ class DashcamCaptureEngine(
     @Synchronized
     fun onBatterySocUpdated(socPercent: Int) {
         if (!prefs.sentryEnabled || prefs.dashcamEnabled) return
+        if (avmPipeline?.isStarted == true) {
+            if (manager.shouldPauseForLowBattery(socPercent)) {
+                val msg = "Sentinela pausado: bateria em $socPercent% (limite ${prefs.sentryMinBatteryPercent}%)."
+                stopAll(msg)
+                onSentryAlert?.invoke(msg)
+            }
+            return
+        }
         if (manager.shouldPauseForLowBattery(socPercent)) {
             if (_isSentryMonitoring.value || _isRecording.value) {
                 val msg = "Sentinela pausado: bateria em $socPercent% (limite ${prefs.sentryMinBatteryPercent}%)."
@@ -181,6 +227,14 @@ class DashcamCaptureEngine(
      */
     @Synchronized
     fun saveManualEventClip(): File? {
+        avmPipeline?.takeIf { it.isStarted }?.let { p ->
+            val saved = p.saveManualEvent()
+            if (saved != null) {
+                _status.value = "Evento salvo em Sentinela: ${saved.name}"
+                onSentryAlert?.invoke("Evento manual protegido: ${saved.name}")
+            }
+            return saved
+        }
         if (_isRecording.value && !activeClipIsSentry) {
             val current = activeClipFile
             // Rotate so the current MP4 header/moov atom is finalized cleanly before copying
@@ -207,6 +261,7 @@ class DashcamCaptureEngine(
 
     @Synchronized
     fun stopAll(reason: String = "Câmera parada") {
+        avmPipeline?.stop(reason)
         cameraHandler?.removeCallbacks(segmentRotateRunnable)
         cameraHandler?.removeCallbacks(sentryStopClipRunnable)
         closeSession()
@@ -221,6 +276,23 @@ class DashcamCaptureEngine(
         _isRecording.value = false
         _isSentryMonitoring.value = false
         _status.value = reason
+        stopThread()
+    }
+
+    /** Closes only the Camera2 objects (used when handing over to the AVM pipeline). */
+    @Synchronized
+    private fun closeCamera2Only() {
+        if (cameraDevice == null && captureSession == null && mediaRecorder == null) return
+        cameraHandler?.removeCallbacks(segmentRotateRunnable)
+        cameraHandler?.removeCallbacks(sentryStopClipRunnable)
+        closeSession()
+        finalizeMediaRecorder()
+        runCatching { imageReader?.close() }
+        imageReader = null
+        runCatching { cameraDevice?.close() }
+        cameraDevice = null
+        activeCameraDesc = null
+        sessionModeIsRecording = false
         stopThread()
     }
 

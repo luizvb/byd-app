@@ -40,10 +40,20 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Dedicated modern Autonomy & Fuel Economy Studio page for BYD Song Plus DM-i 2024 (DiLink 3.0).
+ * (legacy doc) Dedicated modern Autonomy & Fuel Economy Studio page for BYD Song Plus DM-i 2024 (DiLink 3.0).
  * Launched when tapping the Consumo widget, Autonomy hero, or Autonomia button in the cockpit.
  */
-class AutonomyActivity : AppCompatActivity() {
+/**
+ * Autonomy & Fuel Economy Studio rendered as an embeddable panel (Oceano + Obsidian palettes).
+ * It lives inside [RouteMapActivity] as the "Autonomia" view of the unified Mapa & Autonomia screen.
+ * The host owns the CompanionService binding and forwards it with [attachService].
+ */
+class AutonomyPanel(
+    private val host: AppCompatActivity,
+    private val binding: ActivityAutonomyBinding,
+    private val embedded: Boolean = true,
+    private val onOpenMap: (() -> Unit)? = null
+) {
 
     private enum class TimeRange(val label: String, val durationMs: Long?) {
         H24("24h", 24L * 3600_000L),
@@ -56,15 +66,9 @@ class AutonomyActivity : AppCompatActivity() {
     private val dtFmt = SimpleDateFormat("dd/MM HH:mm", ptBr)
     private val intFmt = NumberFormat.getIntegerInstance(ptBr)
 
-    private lateinit var binding: ActivityAutonomyBinding
-    private lateinit var prefs: AppPrefs
-    private lateinit var tripRepo: TripAndBatteryRepository
-    private lateinit var autonomyRepo: AutonomyHistoryRepository
     private val fallbackStore = VehicleStateStore()
 
     private var companionService: CompanionService? = null
-    private var bound = false
-    private var serviceForegroundNotified = false
     private var stateObserverJob: Job? = null
 
     private enum class AutoTextRole { SURFACE, VARIANT, OUTLINE, CYAN, PRIMARY, SECONDARY }
@@ -79,97 +83,55 @@ class AutonomyActivity : AppCompatActivity() {
 
     private fun palette(): HmiPalette = ObsidianTokens.palette(prefs.activeCockpitTheme)
 
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            val binder = service as? CompanionService.LocalBinder ?: return
-            val svc = binder.getService()
-            companionService = svc
-            bound = true
-            if (!serviceForegroundNotified) {
-                svc.onActivityForeground()
-                serviceForegroundNotified = true
+    private val prefs: AppPrefs = AppPrefs(host)
+    private val tripRepo: TripAndBatteryRepository = TripAndBatteryRepository(host, prefs)
+    private val autonomyRepo: AutonomyHistoryRepository = AutonomyHistoryRepository(host)
+
+    init {
+        if (embedded) {
+            binding.btnBackAutonomy.visibility = View.GONE
+            binding.btnAutonomyOpenMap.visibility = View.GONE
+            // Sits inside the shared shell (top bar + switch + dock): slightly tighter hero row and a guaranteed
+            // chart row height; the host wraps the panel in a scroll view for small displays.
+            binding.autonomyRoot.setPadding(HmiUiUtils.dp(host, 8), 0, HmiUiUtils.dp(host, 8), HmiUiUtils.dp(host, 8))
+            (binding.cardAutoStudioHero.parent as? View)?.let { row ->
+                row.layoutParams = row.layoutParams.apply { height = HmiUiUtils.dp(host, 228) }
             }
-            observeState(svc.stateStore)
-            svc.requestTelemetryRefreshIfStale(maxAgeMs = 3_000L)
-            renderAll(svc.stateStore.current)
+            (binding.cardAutoStudioChart.parent as? View)?.minimumHeight = HmiUiUtils.dp(host, 320)
         }
-
-        override fun onServiceDisconnected(name: ComponentName?) {
-            companionService = null
-            bound = false
-            serviceForegroundNotified = false
-            stateObserverJob?.cancel()
-        }
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        binding = ActivityAutonomyBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-
-        prefs = AppPrefs(this)
-        tripRepo = TripAndBatteryRepository(this, prefs)
-        autonomyRepo = AutonomyHistoryRepository(this)
-
         captureStudioRoles()
         setupHeaderActions()
         setupDmiControls()
         setupChartControls()
         setupSidePanelControls()
         applyCockpitTheme()
-
-        // Render immediately using persisted prefs + last saved sample before service connects
         val initial = buildInitialSnapshot()
         fallbackStore.update { initial }
         renderAll(initial)
-
-        val svcIntent = Intent(this, CompanionService::class.java).apply {
-            action = CompanionService.ACTION_START
-        }
-        ContextCompat.startForegroundService(this, svcIntent)
-        bindService(svcIntent, connection, Context.BIND_AUTO_CREATE)
     }
 
-    override fun onResume() {
-        super.onResume()
-        SystemNavBarController.applyActivityBottomBarInsets(this, binding.root, prefs)
-        applyCockpitTheme()
-        companionService?.let { svc ->
-            if (!serviceForegroundNotified) {
-                svc.onActivityForeground()
-                serviceForegroundNotified = true
-            }
-            svc.requestTelemetryRefreshIfStale(maxAgeMs = 3_000L)
+    /** Called by the host once the foreground service is bound (or null when it disconnects). */
+    fun attachService(svc: CompanionService?) {
+        companionService = svc
+        if (svc == null) {
+            stateObserverJob?.cancel()
+            return
         }
+        observeState(svc.stateStore)
+        svc.requestTelemetryRefreshIfStale(maxAgeMs = 3_000L)
+        renderAll(svc.stateStore.current)
+    }
+
+    /** Re-applies theme + refreshes data; call when the panel becomes visible / host resumes. */
+    fun refresh() {
+        applyCockpitTheme()
+        companionService?.requestTelemetryRefreshIfStale(maxAgeMs = 3_000L)
         renderAll(activeStateStore().current)
     }
 
-    override fun onPause() {
-        if (serviceForegroundNotified) {
-            companionService?.onActivityBackground()
-            serviceForegroundNotified = false
-        }
-        super.onPause()
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && ::prefs.isInitialized && ::binding.isInitialized && prefs.customNavBarEnabled) {
-            SystemNavBarController.applyActivityBottomBarInsets(this, binding.root, prefs)
-        }
-    }
-
-    override fun onDestroy() {
+    fun release() {
         stateObserverJob?.cancel()
-        if (serviceForegroundNotified) {
-            companionService?.onActivityBackground()
-            serviceForegroundNotified = false
-        }
-        if (bound) {
-            unbindService(connection)
-            bound = false
-        }
-        super.onDestroy()
+        stateObserverJob = null
     }
 
     private fun activeStateStore(): VehicleStateStore = companionService?.stateStore ?: fallbackStore
@@ -211,7 +173,7 @@ class AutonomyActivity : AppCompatActivity() {
 
     private fun observeState(store: VehicleStateStore) {
         stateObserverJob?.cancel()
-        stateObserverJob = lifecycleScope.launch {
+        stateObserverJob = host.lifecycleScope.launch {
             store.state.collectLatest { snap ->
                 renderAll(snap)
             }
@@ -219,16 +181,16 @@ class AutonomyActivity : AppCompatActivity() {
     }
 
     private fun setupHeaderActions() {
-        binding.btnBackAutonomy.setOnClickListener { finish() }
+        binding.btnBackAutonomy.setOnClickListener { host.finish() }
 
         binding.btnAutonomyUnitToggle.setOnClickListener {
             prefs.showKmPerLiter = !prefs.showKmPerLiter
             renderAll(activeStateStore().current)
-            AppToast.show(this, if (prefs.showKmPerLiter) "Unidade alterada para km/L" else "Unidade alterada para L/100km")
+            AppToast.show(host, if (prefs.showKmPerLiter) "Unidade alterada para km/L" else "Unidade alterada para L/100km")
         }
 
         binding.btnAutonomyOpenMap.setOnClickListener {
-            startActivity(Intent(this, RouteMapActivity::class.java))
+            host.startActivity(Intent(host, RouteMapActivity::class.java))
         }
 
         binding.btnAutonomyOpenHistory.setOnClickListener {
@@ -238,16 +200,16 @@ class AutonomyActivity : AppCompatActivity() {
         binding.btnAutonomyRefresh.setOnClickListener {
             val svc = companionService
             if (svc == null) {
-                AppToast.show(this, "Serviço inicializando...")
+                AppToast.show(host, "Serviço inicializando...")
                 return@setOnClickListener
             }
             binding.btnAutonomyRefresh.text = "↻ ..."
-            lifecycleScope.launch {
+            host.lifecycleScope.launch {
                 val r = svc.refreshLiveTelemetryNow(priority = true)
                 binding.btnAutonomyRefresh.text = "↻ Sync"
                 renderAll(svc.stateStore.current)
                 AppToast.show(
-                    this@AutonomyActivity,
+                    host,
                     "Atualizado: EV ${r.evRangeKm ?: "--"} km · Comb ${r.fuelRangeKm ?: "--"} km · SoC ${r.socPercent ?: "--"}%"
                 )
             }
@@ -275,7 +237,7 @@ class AutonomyActivity : AppCompatActivity() {
 
         binding.btnResetActiveTrip.setOnClickListener {
             ObsidianDialogs.showConfirm(
-                context = this,
+                context = host,
                 title = "Zerar viagem atual?",
                 message = "Isso reinicia os contadores de distância, combustível e energia da viagem em andamento.",
                 positiveText = "Zerar",
@@ -292,7 +254,7 @@ class AutonomyActivity : AppCompatActivity() {
                         )
                     }
                     renderAll(activeStateStore().current)
-                    AppToast.show(this, "Viagem atual zerada!")
+                    AppToast.show(host, "Viagem atual zerada!")
                 }
             )
         }
@@ -351,9 +313,9 @@ class AutonomyActivity : AppCompatActivity() {
         binding.btnLogFuelTrip.setOnClickListener { showLogFuelTripDialog() }
         binding.btnLogAcCharge.setOnClickListener { showLogChargeDialog() }
         binding.btnQuickExportCsv.setOnClickListener {
-            TripDialogs.exportConsumptionFile(this, tripRepo, ConsumptionExportFormat.CSV).fold(
-                onSuccess = { AppToast.show(this, "CSV exportado: ${it.displayLocation}") },
-                onFailure = { AppToast.show(this, "Erro ao exportar CSV: ${it.message}") }
+            TripDialogs.exportConsumptionFile(host, tripRepo, ConsumptionExportFormat.CSV).fold(
+                onSuccess = { AppToast.show(host, "CSV exportado: ${it.displayLocation}") },
+                onFailure = { AppToast.show(host, "Erro ao exportar CSV: ${it.message}") }
             )
         }
         updateSideTabs()
@@ -394,7 +356,7 @@ class AutonomyActivity : AppCompatActivity() {
             R.id.chipMetricSoc, R.id.chipMetricElec, R.id.chipMetric12v,
             R.id.tabSideActivity, R.id.tabSideProjection
         )
-        val segTrackPadMax = HmiUiUtils.dp(this, 5)
+        val segTrackPadMax = HmiUiUtils.dp(host, 5)
 
         fun traverse(v: View) {
             when {
@@ -437,7 +399,9 @@ class AutonomyActivity : AppCompatActivity() {
         val p = palette()
         val isOcean = p.isOcean
 
-        if (isOcean) {
+        if (embedded) {
+            binding.autonomyRoot.setBackgroundColor(Color.TRANSPARENT)
+        } else if (isOcean) {
             binding.autonomyRoot.background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(Color.parseColor("#081B33"), ObsidianTokens.OCEAN_DEEP, Color.parseColor("#040E1C"))
@@ -523,19 +487,19 @@ class AutonomyActivity : AppCompatActivity() {
     private fun runVehicleAction(action: VehicleAction) {
         val svc = companionService
         if (svc == null) {
-            AppToast.show(this, "Serviço inicializando...")
+            AppToast.show(host, "Serviço inicializando...")
             return
         }
-        lifecycleScope.launch {
+        host.lifecycleScope.launch {
             val report = svc.vehicleController.executeAction(action)
             renderAll(svc.stateStore.current)
-            AppToast.show(this@AutonomyActivity, report.summary)
+            AppToast.show(host, report.summary)
         }
     }
 
     private fun openFullHistory() {
         TripDialogs.showConsumptionHistoryDialog(
-            activity = this,
+            activity = host,
             prefs = prefs,
             tripRepo = tripRepo,
             onDataChanged = { renderAll(activeStateStore().current) }
@@ -806,19 +770,19 @@ class AutonomyActivity : AppCompatActivity() {
         combined.sortByDescending { it.first }
 
         if (combined.isEmpty()) {
-            val emptyBox = LinearLayout(this).apply {
+            val emptyBox = LinearLayout(host).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 background = miniCardBg(p)
                 setPadding(24, 34, 24, 34)
-                addView(TextView(this@AutonomyActivity).apply {
+                addView(TextView(host).apply {
                     text = "Sem registros ainda"
                     textSize = 13.5f
                     typeface = HmiFonts.SANS_BOLD
                     setTextColor(p.onSurface)
                     gravity = Gravity.CENTER
                 })
-                addView(TextView(this@AutonomyActivity).apply {
+                addView(TextView(host).apply {
                     text = "As viagens são gravadas automaticamente no ciclo D → P.\nOu use os botões acima para lançar um abastecimento ou recarga AC."
                     textSize = 11f
                     setTextColor(p.outline)
@@ -832,7 +796,7 @@ class AutonomyActivity : AppCompatActivity() {
 
         val showKmL = prefs.showKmPerLiter
         combined.take(12).forEach { (_, item) ->
-            val card = LinearLayout(this).apply {
+            val card = LinearLayout(host).apply {
                 orientation = LinearLayout.VERTICAL
                 background = miniCardBg(p)
                 setPadding(16, 11, 16, 11)
@@ -843,12 +807,12 @@ class AutonomyActivity : AppCompatActivity() {
             ).apply { bottomMargin = 7 }
 
             if (item is TripRecord) {
-                val top = LinearLayout(this).apply {
+                val top = LinearLayout(host).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                 }
                 val badge = if (item.isAutoGear) "AUTO D→P" else "VIAGEM"
-                top.addView(TextView(this).apply {
+                top.addView(TextView(host).apply {
                     text = "${dtFmt.format(Date(item.endedAtMs))} · $badge"
                     textSize = 10f
                     typeface = HmiFonts.SANS_BOLD
@@ -863,7 +827,7 @@ class AutonomyActivity : AppCompatActivity() {
                     item.electricKwh >= 0.05f -> "100% EV"
                     else -> "--"
                 }
-                top.addView(TextView(this).apply {
+                top.addView(TextView(host).apply {
                     text = consStr
                     textSize = 12f
                     typeface = HmiFonts.SANS_BOLD
@@ -873,17 +837,17 @@ class AutonomyActivity : AppCompatActivity() {
                 card.addView(top)
 
                 val sign = if (item.savingsVsGasBrl >= 0f) "+" else ""
-                val bottom = LinearLayout(this).apply {
+                val bottom = LinearLayout(host).apply {
                     orientation = LinearLayout.HORIZONTAL
                     setPadding(0, 3, 0, 0)
                 }
-                bottom.addView(TextView(this).apply {
+                bottom.addView(TextView(host).apply {
                     text = "${"%.1f".format(ptBr, item.distanceKm)} km · ${"%.2f".format(ptBr, item.fuelLiters)} L · ${"%.1f".format(ptBr, item.electricKwh)} kWh"
                     textSize = 10.5f
                     fontFeatureSettings = "tnum"
                     setTextColor(p.onSurfaceVariant)
                 }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                bottom.addView(TextView(this).apply {
+                bottom.addView(TextView(host).apply {
                     text = "${sign}R$ ${"%.2f".format(ptBr, item.savingsVsGasBrl)}"
                     textSize = 10.5f
                     typeface = HmiFonts.SANS_BOLD
@@ -894,7 +858,7 @@ class AutonomyActivity : AppCompatActivity() {
 
                 card.setOnClickListener {
                     TripDialogs.showTripSummaryDialog(
-                        activity = this,
+                        activity = host,
                         record = item,
                         prefs = prefs,
                         tripRepo = tripRepo,
@@ -904,18 +868,18 @@ class AutonomyActivity : AppCompatActivity() {
                     )
                 }
             } else if (item is ChargeSession) {
-                val top = LinearLayout(this).apply {
+                val top = LinearLayout(host).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                 }
-                top.addView(TextView(this).apply {
+                top.addView(TextView(host).apply {
                     text = "${dtFmt.format(Date(item.timestampMs))} · RECARGA AC"
                     textSize = 10f
                     typeface = HmiFonts.SANS_BOLD
                     fontFeatureSettings = "tnum"
                     setTextColor(p.mint)
                 }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                top.addView(TextView(this).apply {
+                top.addView(TextView(host).apply {
                     text = "+${"%.1f".format(ptBr, item.kwhAdded)} kWh"
                     textSize = 12f
                     typeface = HmiFonts.SANS_BOLD
@@ -923,7 +887,7 @@ class AutonomyActivity : AppCompatActivity() {
                     setTextColor(p.onSurface)
                 })
                 card.addView(top)
-                card.addView(TextView(this).apply {
+                card.addView(TextView(host).apply {
                     text = "SoC ${item.startSoc}% → ${item.endSoc}% · Custo R$ ${"%.2f".format(ptBr, item.costBrl)}"
                     textSize = 10.5f
                     fontFeatureSettings = "tnum"
@@ -932,7 +896,7 @@ class AutonomyActivity : AppCompatActivity() {
                 })
                 card.setOnLongClickListener {
                     ObsidianDialogs.showConfirm(
-                        context = this,
+                        context = host,
                         title = "Excluir recarga AC?",
                         message = "Remover recarga de +${"%.1f".format(ptBr, item.kwhAdded)} kWh?",
                         positiveText = "Excluir",
@@ -1016,29 +980,29 @@ class AutonomyActivity : AppCompatActivity() {
     }
 
     private fun showLogFuelTripDialog() {
-        val layout = LinearLayout(this).apply {
+        val layout = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
         }
         val numInput = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-        val etKm = ObsidianDialogs.styledInput(this, "Ex: 320", inputType = numInput).apply {
+        val etKm = ObsidianDialogs.styledInput(host, "Ex: 320", inputType = numInput).apply {
             fontFeatureSettings = "tnum"
         }
-        val etLiters = ObsidianDialogs.styledInput(this, "Ex: 16.5", inputType = numInput).apply {
+        val etLiters = ObsidianDialogs.styledInput(host, "Ex: 16.5", inputType = numInput).apply {
             fontFeatureSettings = "tnum"
         }
-        val etKwh = ObsidianDialogs.styledInput(this, "Ex: 12.0 (opcional)", inputType = numInput).apply {
+        val etKwh = ObsidianDialogs.styledInput(host, "Ex: 12.0 (opcional)", inputType = numInput).apply {
             fontFeatureSettings = "tnum"
         }
-        layout.addView(ObsidianDialogs.styledLabel(this, "Distância percorrida (km)"))
+        layout.addView(ObsidianDialogs.styledLabel(host, "Distância percorrida (km)"))
         layout.addView(etKm)
-        layout.addView(ObsidianDialogs.styledLabel(this, "Litros abastecidos (L)"))
+        layout.addView(ObsidianDialogs.styledLabel(host, "Litros abastecidos (L)"))
         layout.addView(etLiters)
-        layout.addView(ObsidianDialogs.styledLabel(this, "Energia elétrica usada (kWh, opcional)"))
+        layout.addView(ObsidianDialogs.styledLabel(host, "Energia elétrica usada (kWh, opcional)"))
         layout.addView(etKwh)
 
         var dialog: android.app.Dialog? = null
         dialog = ObsidianDialogs.showCustom(
-            context = this,
+            context = host,
             title = "Registrar Abastecimento / Viagem",
             subtitle = "Lançamento manual para cálculo de economia real",
             content = layout,
@@ -1052,7 +1016,7 @@ class AutonomyActivity : AppCompatActivity() {
                 val liters = etLiters.text.toString().replace(',', '.').toFloatOrNull() ?: 0f
                 val kwh = etKwh.text.toString().replace(',', '.').toFloatOrNull() ?: 0f
                 if (km <= 0f) {
-                    AppToast.show(this, "Informe a distância em km.")
+                    AppToast.show(host, "Informe a distância em km.")
                     return@showCustom
                 }
                 val s = activeStateStore().current
@@ -1075,7 +1039,7 @@ class AutonomyActivity : AppCompatActivity() {
                 } else {
                     "Viagem EV salva (${"%.0f".format(ptBr, km)} km) · Economia R$ ${"%.2f".format(ptBr, rec.savingsVsGasBrl)}"
                 }
-                AppToast.show(this, msg)
+                AppToast.show(host, msg)
                 dialog?.dismiss()
             }
         )
@@ -1083,35 +1047,35 @@ class AutonomyActivity : AppCompatActivity() {
 
     private fun showLogChargeDialog() {
         val currentSoc = activeStateStore().current.socPercent
-        val layout = LinearLayout(this).apply {
+        val layout = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
         }
         val numInput = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         val etStart = ObsidianDialogs.styledInput(
-            this,
+            host,
             "Ex: 20",
             initialText = currentSoc.coerceIn(0, 100).toString(),
             inputType = InputType.TYPE_CLASS_NUMBER
         ).apply { fontFeatureSettings = "tnum" }
         val etEnd = ObsidianDialogs.styledInput(
-            this,
+            host,
             "Ex: 100",
             initialText = "100",
             inputType = InputType.TYPE_CLASS_NUMBER
         ).apply { fontFeatureSettings = "tnum" }
-        val etKwh = ObsidianDialogs.styledInput(this, "Ex: 14.5", inputType = numInput).apply {
+        val etKwh = ObsidianDialogs.styledInput(host, "Ex: 14.5", inputType = numInput).apply {
             fontFeatureSettings = "tnum"
         }
-        layout.addView(ObsidianDialogs.styledLabel(this, "SoC inicial (%)"))
+        layout.addView(ObsidianDialogs.styledLabel(host, "SoC inicial (%)"))
         layout.addView(etStart)
-        layout.addView(ObsidianDialogs.styledLabel(this, "SoC final (%)"))
+        layout.addView(ObsidianDialogs.styledLabel(host, "SoC final (%)"))
         layout.addView(etEnd)
-        layout.addView(ObsidianDialogs.styledLabel(this, "Energia adicionada (kWh)"))
+        layout.addView(ObsidianDialogs.styledLabel(host, "Energia adicionada (kWh)"))
         layout.addView(etKwh)
 
         var dialog: android.app.Dialog? = null
         dialog = ObsidianDialogs.showCustom(
-            context = this,
+            context = host,
             title = "Registrar Recarga AC",
             subtitle = "Tipo 2 (até 6,6 kW) · ΔSoC ≥ 50% recalcula o SOH da bateria Blade",
             content = layout,
@@ -1125,7 +1089,7 @@ class AutonomyActivity : AppCompatActivity() {
                 val endSoc = etEnd.text.toString().toIntOrNull() ?: 0
                 val kwh = etKwh.text.toString().replace(',', '.').toFloatOrNull() ?: 0f
                 if (endSoc <= startSoc || kwh <= 0f) {
-                    AppToast.show(this, "Informe SoC final maior que inicial e kWh > 0.")
+                    AppToast.show(host, "Informe SoC final maior que inicial e kWh > 0.")
                     return@showCustom
                 }
                 val session = tripRepo.logCharge(type = "AC", startSoc = startSoc, endSoc = endSoc, kwhAdded = kwh)
@@ -1133,7 +1097,7 @@ class AutonomyActivity : AppCompatActivity() {
                 renderAll(activeStateStore().current)
                 val sohMsg = soh?.let { " · SOH est. ${"%.1f".format(ptBr, it)}%" }.orEmpty()
                 AppToast.show(
-                    this,
+                    host,
                     "Recarga AC salva (+${"%.1f".format(ptBr, session.kwhAdded)} kWh · R$ ${"%.2f".format(ptBr, session.costBrl)})$sohMsg"
                 )
                 dialog?.dismiss()
@@ -1142,38 +1106,38 @@ class AutonomyActivity : AppCompatActivity() {
     }
 
     private fun showCalibrateDialog() {
-        val layout = LinearLayout(this).apply {
+        val layout = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
         }
         val numInput = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-        val etGas = ObsidianDialogs.styledInput(this, "R$/L", prefs.gasPriceBrl.toString(), numInput).apply {
+        val etGas = ObsidianDialogs.styledInput(host, "R$/L", prefs.gasPriceBrl.toString(), numInput).apply {
             fontFeatureSettings = "tnum"
         }
-        val etAc = ObsidianDialogs.styledInput(this, "R$/kWh", prefs.acTariffBrl.toString(), numInput).apply {
+        val etAc = ObsidianDialogs.styledInput(host, "R$/kWh", prefs.acTariffBrl.toString(), numInput).apply {
             fontFeatureSettings = "tnum"
         }
-        val etBase = ObsidianDialogs.styledInput(this, "km/L", prefs.gasBaselineKmPerL.toString(), numInput).apply {
+        val etBase = ObsidianDialogs.styledInput(host, "km/L", prefs.gasBaselineKmPerL.toString(), numInput).apply {
             fontFeatureSettings = "tnum"
         }
-        val etTank = ObsidianDialogs.styledInput(this, "Song Plus = 60", prefs.fuelTankCapacityLiters.toString(), numInput).apply {
+        val etTank = ObsidianDialogs.styledInput(host, "Song Plus = 60", prefs.fuelTankCapacityLiters.toString(), numInput).apply {
             fontFeatureSettings = "tnum"
         }
-        val etBat = ObsidianDialogs.styledInput(this, "Song Plus = 18.3", prefs.batteryNominalKwh.toString(), numInput).apply {
+        val etBat = ObsidianDialogs.styledInput(host, "Song Plus = 18.3", prefs.batteryNominalKwh.toString(), numInput).apply {
             fontFeatureSettings = "tnum"
         }
-        layout.addView(ObsidianDialogs.styledLabel(this, "Preço gasolina (R$/L)"))
+        layout.addView(ObsidianDialogs.styledLabel(host, "Preço gasolina (R$/L)"))
         layout.addView(etGas)
-        layout.addView(ObsidianDialogs.styledLabel(this, "Tarifa energia AC (R$/kWh)"))
+        layout.addView(ObsidianDialogs.styledLabel(host, "Tarifa energia AC (R$/kWh)"))
         layout.addView(etAc)
-        layout.addView(ObsidianDialogs.styledLabel(this, "Referência gasolina comum (km/L)"))
+        layout.addView(ObsidianDialogs.styledLabel(host, "Referência gasolina comum (km/L)"))
         layout.addView(etBase)
-        layout.addView(ObsidianDialogs.styledLabel(this, "Capacidade tanque (L) — Song Plus = 60"))
+        layout.addView(ObsidianDialogs.styledLabel(host, "Capacidade tanque (L) — Song Plus = 60"))
         layout.addView(etTank)
-        layout.addView(ObsidianDialogs.styledLabel(this, "Bateria nominal (kWh) — Song Plus = 18.3"))
+        layout.addView(ObsidianDialogs.styledLabel(host, "Bateria nominal (kWh) — Song Plus = 18.3"))
         layout.addView(etBat)
 
         ObsidianDialogs.showCustom(
-            context = this,
+            context = host,
             title = "Calibrar Tanque, Bateria & Tarifas",
             subtitle = "Parâmetros de referência do Song Plus DM-i",
             content = layout,
@@ -1188,7 +1152,7 @@ class AutonomyActivity : AppCompatActivity() {
                 etTank.text.toString().replace(',', '.').toFloatOrNull()?.let { prefs.fuelTankCapacityLiters = it }
                 etBat.text.toString().replace(',', '.').toFloatOrNull()?.let { prefs.batteryNominalKwh = it }
                 renderAll(activeStateStore().current)
-                AppToast.show(this, "Parâmetros salvos!")
+                AppToast.show(host, "Parâmetros salvos!")
             }
         )
     }
@@ -1221,7 +1185,7 @@ class AutonomyActivity : AppCompatActivity() {
     private fun miniCardBg(p: HmiPalette): GradientDrawable = ObsidianTokens.surfaceDrawable(
         fillColor = p.surfaceLow,
         strokeColor = p.outlineVariant,
-        radiusPx = HmiUiUtils.dpF(this, p.rowRadiusDp),
-        strokeWidthPx = HmiUiUtils.dp(this, 1)
+        radiusPx = HmiUiUtils.dpF(host, p.rowRadiusDp),
+        strokeWidthPx = HmiUiUtils.dp(host, 1)
     )
 }

@@ -77,6 +77,8 @@ class RouteMapActivity : AppCompatActivity() {
 
     private var companionService: CompanionService? = null
     private var bound = false
+    private var autonomyPanel: AutonomyPanel? = null
+    private var showingAutonomy = false
     private val localStateStore = VehicleStateStore()
     private var vehicleStateJob: Job? = null
 
@@ -144,10 +146,12 @@ class RouteMapActivity : AppCompatActivity() {
             observeVehicleState()
             renderShellChrome(activeStateStore().current)
             syncInitialSession()
+            autonomyPanel?.attachService(companionService)
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
             vehicleStateJob?.cancel()
+            autonomyPanel?.attachService(null)
             companionService = null
             bound = false
         }
@@ -180,9 +184,11 @@ class RouteMapActivity : AppCompatActivity() {
 
         setupMap()
         setupControls()
+        setupViewSwitch()
         applyCockpitTheme()
         renderShellChrome(activeStateStore().current)
         updateFooterStatus()
+        setViewMode(autonomy = intent?.getBooleanExtra(HmiNavigator.EXTRA_VIEW_AUTONOMY, false) == true)
 
         val svcIntent = Intent(this, CompanionService::class.java).apply {
             action = CompanionService.ACTION_START
@@ -202,6 +208,7 @@ class RouteMapActivity : AppCompatActivity() {
             applyCockpitTheme()
         }
         binding.osmMapView.onResume()
+        if (showingAutonomy) autonomyPanel?.refresh()
         companionService?.onActivityForeground()
         companionService?.routeTracker?.startSensorOnly()
         renderShellChrome(activeStateStore().current)
@@ -215,7 +222,24 @@ class RouteMapActivity : AppCompatActivity() {
         super.onPause()
     }
 
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        setViewMode(autonomy = intent?.getBooleanExtra(HmiNavigator.EXTRA_VIEW_AUTONOMY, false) == true)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (showingAutonomy) {
+            setViewMode(autonomy = false)
+        } else {
+            @Suppress("DEPRECATION")
+            super.onBackPressed()
+        }
+    }
+
     override fun onDestroy() {
+        autonomyPanel?.release()
         vehicleStateJob?.cancel()
         if (bound) {
             unbindService(connection)
@@ -246,6 +270,8 @@ class RouteMapActivity : AppCompatActivity() {
         }
 
         binding.routeMapRoot.setBackgroundColor(p.stageBg)
+        HmiNavigator.applyWindowBackground(this, p.stageBg)
+        styleViewSwitch()
         binding.ivOceanMapBackdrop.visibility = if (isOcean) View.VISIBLE else View.GONE
         binding.vOceanMapScrim.visibility = if (isOcean) View.VISIBLE else View.GONE
         binding.oceanTopBar.visibility = if (isOcean) View.VISIBLE else View.GONE
@@ -430,23 +456,13 @@ class RouteMapActivity : AppCompatActivity() {
     }
 
     private fun setupControls() {
-        fun openLauncher(extraKey: String? = null) {
-            startActivity(Intent(this, LauncherActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                if (extraKey != null) putExtra(extraKey, true)
-            })
-        }
-
         val navCallbacks = HmiShellController.NavCallbacks(
-            onCockpit = { openLauncher() },
-            onWidgets = { openLauncher(CompanionService.EXTRA_OPEN_WIDGETS) },
-            onClimate = { openLauncher(CompanionService.EXTRA_OPEN_CLIMATE) },
-            onMap = { /* Already on Mapa */ },
-            onSettings = {
-                startActivity(Intent(this, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                })
-            },
+            onCockpit = { HmiNavigator.navigate(this, HmiNavDestination.COCKPIT) },
+            onWidgets = { HmiNavigator.navigate(this, HmiNavDestination.WIDGETS) },
+            onClimate = { HmiNavigator.navigate(this, HmiNavDestination.CLIMATE) },
+            // Already on Mapa & Autonomia: tapping "Mapa" returns to the map view
+            onMap = { setViewMode(autonomy = false) },
+            onSettings = { HmiNavigator.navigate(this, HmiNavDestination.SETTINGS) },
             onCockpitLongPress = { showThemeSelectorDialog() },
             onCockpitLongPressAnchor = { anchor -> showThemeSelectorDialog(anchor) }
         )
@@ -593,6 +609,81 @@ class RouteMapActivity : AppCompatActivity() {
         )
         HmiShellController.renderOceanFloatingDock(binding.oceanBottomDock, snapshot, prefs)
         HmiShellController.renderObsidianFooterBar(binding.obsidianFooterBar, prefs)
+        renderAutonomyStrip(snapshot)
+    }
+
+    // ------------------------------------------------------------------
+    // Unified "Mapa & Autonomia" screen
+    // ------------------------------------------------------------------
+    private fun setupViewSwitch() {
+        binding.btnViewMap.setOnClickListener { setViewMode(autonomy = false) }
+        binding.btnViewAutonomy.setOnClickListener { setViewMode(autonomy = true) }
+        binding.tvAutonomyStrip.setOnClickListener { setViewMode(autonomy = true) }
+    }
+
+    private fun setViewMode(autonomy: Boolean) {
+        if (autonomy && autonomyPanel == null) {
+            val b = br.com.songplus.companion.databinding.ActivityAutonomyBinding.inflate(
+                layoutInflater, binding.autonomyPanelHost, false
+            )
+            val scroll = androidx.core.widget.NestedScrollView(this).apply {
+                isFillViewport = true
+                overScrollMode = View.OVER_SCROLL_NEVER
+                addView(b.root, android.view.ViewGroup.LayoutParams(-1, -2))
+            }
+            binding.autonomyPanelHost.addView(scroll, android.view.ViewGroup.LayoutParams(-1, -1))
+            autonomyPanel = AutonomyPanel(this, b, embedded = true).also { panel ->
+                panel.attachService(companionService)
+            }
+        }
+        if (autonomy != showingAutonomy) {
+            HmiNavigator.fadeSections(binding.routeMapContentShell)
+        }
+        showingAutonomy = autonomy
+        binding.mapMainArea.visibility = if (autonomy) View.GONE else View.VISIBLE
+        binding.autonomyPanelHost.visibility = if (autonomy) View.VISIBLE else View.GONE
+        binding.tvAutonomyStrip.visibility = if (autonomy) View.GONE else View.VISIBLE
+        if (autonomy) autonomyPanel?.refresh()
+        styleViewSwitch()
+        renderShellChrome(activeStateStore().current)
+    }
+
+    private fun styleViewSwitch() {
+        val isOcean = isOceanTheme()
+        val p = ObsidianTokens.palette(activeTheme)
+        binding.mapViewSwitchRow.setPadding(
+            if (isOcean) dp(20) else dp(16), dp(8), if (isOcean) dp(20) else dp(16), 0
+        )
+        fun style(tv: TextView, selected: Boolean) {
+            if (isOcean) {
+                if (selected) {
+                    tv.setBackgroundResource(R.drawable.bg_ocean_pill_cyan)
+                    tv.setTextColor(ObsidianTokens.OCEAN_DEEP)
+                    tv.typeface = HmiFonts.SANS_BOLD
+                } else {
+                    tv.setBackgroundResource(R.drawable.bg_ocean_glass_pill)
+                    tv.setTextColor(ObsidianTokens.OCEAN_INK)
+                    tv.typeface = HmiFonts.SANS_REGULAR
+                }
+            } else {
+                tv.setBackgroundResource(if (selected) R.drawable.bg_seg_active else R.drawable.bg_seg_inactive)
+                tv.setTextColor(if (selected) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT)
+                tv.typeface = HmiFonts.SANS_BOLD
+            }
+        }
+        style(binding.btnViewMap, !showingAutonomy)
+        style(binding.btnViewAutonomy, showingAutonomy)
+        binding.tvAutonomyStrip.setTextColor(p.onSurfaceVariant)
+        binding.tvAutonomyStrip.typeface = HmiFonts.MONO_MEDIUM
+    }
+
+    /** Compact autonomy summary shown next to the switch while the map is visible. */
+    private fun renderAutonomyStrip(s: VehicleSnapshot) {
+        val total = if (s.totalRangeKm > 0) "${s.totalRangeKm} km" else "-- km"
+        val ev = if (s.evRangeKm > 0) "EV ${s.evRangeKm}" else "EV --"
+        val fuel = if (s.fuelRangeKm > 0) "Comb ${s.fuelRangeKm}" else "Comb --"
+        val cons = if (s.consumptionKwhPer100 > 0.1f) " · ${"%.1f".format(ptBr, s.consumptionKwhPer100)} kWh/100" else ""
+        binding.tvAutonomyStrip.text = "⚡ $total  ·  $ev  ·  $fuel$cons  ▸ Autonomia"
     }
 
     private fun handleToggleTracking() {

@@ -87,6 +87,33 @@ class FreeformSplitCustomTest {
     }
 
     @Test
+    fun computeSplitLayout_usesMaximumHeightWithCustomNavBarAndHiddenStatusBar() {
+        // Custom nav bar (56px) replaces the system bar: windows stop exactly above it (+2px), not at a fixed 90px.
+        val withNav = FreeformSplitManager.computeSplitLayout(
+            screenW = 1920, screenH = 1080, ratioPercent = 50, gapPx = 8,
+            customNavBarHeightPx = 56
+        )
+        assertEquals(1080 - 58, withNav.app1Rect.bottom)
+        assertEquals(1080 - 58, withNav.app2Rect.bottom)
+
+        // Status bar hidden by the split -> windows start at y = 0 (effective top margin 0)
+        prefs.splitTopMarginPx = -1
+        prefs.splitHideStatusBar = true
+        assertEquals(0, FreeformSplitManager.effectiveTopMarginPref(prefs))
+        val full = FreeformSplitManager.computeSplitLayout(
+            screenW = 1920, screenH = 1080, ratioPercent = 50, gapPx = 8,
+            topMarginPref = FreeformSplitManager.effectiveTopMarginPref(prefs),
+            customNavBarHeightPx = 56
+        )
+        assertEquals(0, full.app1Rect.top)
+        assertEquals(1022 - 0, full.app1Rect.height)
+
+        // Explicit user margin always wins
+        prefs.splitTopMarginPx = 30
+        assertEquals(30, FreeformSplitManager.effectiveTopMarginPref(prefs))
+    }
+
+    @Test
     fun computeSplitLayout_supportsHorizontalVerticalAndManualFreeformBounds() {
         // Horizontal 25/75
         val horiz = FreeformSplitManager.computeSplitLayout(

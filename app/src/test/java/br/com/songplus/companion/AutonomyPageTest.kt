@@ -13,7 +13,8 @@ import br.com.songplus.companion.data.AutonomySample
 import br.com.songplus.companion.data.TripAndBatteryRepository
 import br.com.songplus.companion.data.TripRecord
 import br.com.songplus.companion.launcher.LauncherActivity
-import br.com.songplus.companion.ui.AutonomyActivity
+import br.com.songplus.companion.ui.HmiNavigator
+import br.com.songplus.companion.ui.RouteMapActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,8 +34,13 @@ class AutonomyPageTest {
 
     private val outDir = File("build/test-screenshots").apply { mkdirs() }
 
+    private fun autonomyIntent() = Intent(
+        ApplicationProvider.getApplicationContext<android.content.Context>(),
+        RouteMapActivity::class.java
+    ).putExtra(HmiNavigator.EXTRA_VIEW_AUTONOMY, true)
+
     @Test
-    fun clickingConsumoWidgetLaunchesAutonomyActivity() {
+    fun clickingConsumoWidgetOpensUnifiedMapAndAutonomyScreen() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val prefs = AppPrefs(ctx)
 
@@ -42,10 +48,9 @@ class AutonomyPageTest {
         prefs.cockpitTheme = br.com.songplus.companion.data.CockpitTheme.OCEAN_SPATIAL.key
         val oceanLauncher = Robolectric.buildActivity(LauncherActivity::class.java).setup().get()
         oceanLauncher.findViewById<View>(R.id.cardOceanAutonomy).performClick()
-        assertEquals(
-            AutonomyActivity::class.java.name,
-            shadowOf(oceanLauncher).nextStartedActivity?.component?.className
-        )
+        val oceanIntent = shadowOf(oceanLauncher).nextStartedActivity
+        assertEquals(RouteMapActivity::class.java.name, oceanIntent?.component?.className)
+        assertTrue(oceanIntent?.getBooleanExtra(HmiNavigator.EXTRA_VIEW_AUTONOMY, false) == true)
 
         // Secondary Obsidian Detailed theme autonomy cards
         prefs.cockpitTheme = br.com.songplus.companion.data.CockpitTheme.OBSIDIAN_DETAILED.key
@@ -54,15 +59,15 @@ class AutonomyPageTest {
 
         launcher.findViewById<View>(R.id.cardConsumption).performClick()
         val started = shadowOf(launcher).nextStartedActivity
-        assertEquals(AutonomyActivity::class.java.name, started?.component?.className)
+        assertEquals(RouteMapActivity::class.java.name, started?.component?.className)
 
         launcher.findViewById<View>(R.id.cardAutonomyHero).performClick()
         val startedHero = shadowOf(launcher).nextStartedActivity
-        assertEquals(AutonomyActivity::class.java.name, startedHero?.component?.className)
+        assertEquals(RouteMapActivity::class.java.name, startedHero?.component?.className)
 
         launcher.findViewById<View>(R.id.btnOpenAutonomyCenter).performClick()
         val startedBtn = shadowOf(launcher).nextStartedActivity
-        assertEquals(AutonomyActivity::class.java.name, startedBtn?.component?.className)
+        assertEquals(RouteMapActivity::class.java.name, startedBtn?.component?.className)
     }
 
     @Test
@@ -70,7 +75,7 @@ class AutonomyPageTest {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
 
         // 1. Default launch (clean session fallback)
-        val emptyCtrl = Robolectric.buildActivity(AutonomyActivity::class.java, Intent()).setup()
+        val emptyCtrl = Robolectric.buildActivity(RouteMapActivity::class.java, autonomyIntent()).setup()
         val emptyActivity = emptyCtrl.get()
         renderAndSave(emptyActivity, 1280, 720, "autonomy_page_empty.png")
         assertTrue(File(outDir, "autonomy_page_empty.png").length() > 4096)
@@ -149,7 +154,7 @@ class AutonomyPageTest {
         tripRepo.logCharge(type = "AC", startSoc = 28, endSoc = 95, kwhAdded = 12.1f)
 
         // 2. Populated Autonomy Studio (km/L + Atividade)
-        val ctrl = Robolectric.buildActivity(AutonomyActivity::class.java, Intent()).setup()
+        val ctrl = Robolectric.buildActivity(RouteMapActivity::class.java, autonomyIntent()).setup()
         val activity = ctrl.get()
         renderAndSave(activity, 1280, 720, "autonomy_page_activity_data.png")
         assertTrue(File(outDir, "autonomy_page_activity_data.png").length() > 4096)
@@ -170,7 +175,7 @@ class AutonomyPageTest {
         // 5. Secondary Obsidian Detailed Autonomy Studio
         prefs.cockpitTheme = br.com.songplus.companion.data.CockpitTheme.OBSIDIAN_DETAILED.key
         prefs.showKmPerLiter = true
-        val obsidianAutonomy = Robolectric.buildActivity(AutonomyActivity::class.java, Intent()).setup().get()
+        val obsidianAutonomy = Robolectric.buildActivity(RouteMapActivity::class.java, autonomyIntent()).setup().get()
         renderAndSave(obsidianAutonomy, 1280, 720, "autonomy_page_obsidian.png")
         assertTrue(File(outDir, "autonomy_page_obsidian.png").length() > 4096)
     }

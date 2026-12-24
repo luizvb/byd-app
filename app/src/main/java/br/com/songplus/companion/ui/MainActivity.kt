@@ -366,29 +366,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupShellNavigationAndFooter() {
-        fun openLauncher(extraKey: String? = null) {
+        fun go(dest: HmiNavDestination) {
             persistTextFields()
-            val intent = Intent(this, LauncherActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                if (extraKey != null) {
-                    putExtra(extraKey, true)
-                }
-            }
-            startActivity(intent)
+            HmiNavigator.navigate(this, dest)
         }
 
         val navCallbacks = HmiShellController.NavCallbacks(
-            onCockpit = { openLauncher() },
-            onWidgets = { openLauncher(CompanionService.EXTRA_OPEN_WIDGETS) },
-            onClimate = { openLauncher(CompanionService.EXTRA_OPEN_CLIMATE) },
-            onMap = {
-                persistTextFields()
-                startActivity(
-                    Intent(this, RouteMapActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    }
-                )
-            },
+            onCockpit = { go(HmiNavDestination.COCKPIT) },
+            onWidgets = { go(HmiNavDestination.WIDGETS) },
+            onClimate = { go(HmiNavDestination.CLIMATE) },
+            onMap = { go(HmiNavDestination.MAP) },
             onSettings = { /* already on Settings */ },
             onCockpitLongPress = { selectConfigTab(4) }
         )
@@ -1245,7 +1232,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     prefs.routeTrackingEnabled = true
                     toast("Abra o Mapa para conceder a permissão de GPS.")
-                    startActivity(Intent(this, RouteMapActivity::class.java))
+                    HmiNavigator.navigate(this, HmiNavDestination.MAP)
                 }
             } else {
                 val saved = tracker?.stopTracking(save = true)
@@ -1258,7 +1245,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         binding.btnOpenRouteMapMain.setOnClickListener {
-            startActivity(Intent(this, RouteMapActivity::class.java))
+            HmiNavigator.navigate(this, HmiNavDestination.MAP)
         }
         binding.btnOpenTripHistory.setOnClickListener {
             TripDialogs.showConsumptionHistoryDialog(
@@ -1297,7 +1284,7 @@ class MainActivity : AppCompatActivity() {
             val descs = svc.dashcamManager.describeCameras()
             if (descs.isEmpty()) {
                 binding.tvCameraStatus.text =
-                    "Câmeras Camera2: nenhuma ID padrão exposta (verifique HAL BYD no Diagnóstico)."
+                    "Nenhuma câmera encontrada. ${br.com.songplus.companion.camera.AvmCameraBackend.probeSummary()}"
                 return@setOnClickListener
             }
             val currentCamId = prefs.dashcamCameraId
@@ -1305,7 +1292,7 @@ class MainActivity : AppCompatActivity() {
                 add(
                     ObsidianDialogs.Option(
                         title = "Automático",
-                        subtitle = "Prioriza Externa → Traseira → Frontal",
+                        subtitle = "360° BYD (grade 4 câmeras) → Externa → Traseira → Frontal",
                         badge = if (currentCamId.isBlank()) "ATIVA" else null,
                         selected = currentCamId.isBlank()
                     )
@@ -1314,7 +1301,7 @@ class MainActivity : AppCompatActivity() {
                     add(
                         ObsidianDialogs.Option(
                             title = cam.displayLabel(),
-                            subtitle = "Camera2 ID: ${cam.id}",
+                            subtitle = if (cam.lensFacing == br.com.songplus.companion.camera.DashcamSentryManager.LENS_AVM) "Câmera 360° BYD (AVM)" else "Camera2 ID: ${cam.id}",
                             badge = if (currentCamId == cam.id) "ATIVA" else null,
                             selected = currentCamId == cam.id
                         )
@@ -1337,6 +1324,8 @@ class MainActivity : AppCompatActivity() {
                 toast(if (which == 0) "Seleção automática de câmera ativada." else "Câmera ${descs[which - 1].id} selecionada.")
             }
         }
+
+        binding.btnLiveCameras.setOnClickListener { showLiveCameraDialog() }
 
         binding.btnSaveCameraEvent.setOnClickListener {
             val saved = companionService?.dashcamEngine?.saveManualEventClip()
@@ -1377,6 +1366,57 @@ class MainActivity : AppCompatActivity() {
         val (_, msg) = svc.dashcamEngine.syncFromPrefs()
         binding.tvCameraStatus.text = msg
         toast(msg)
+    }
+
+    /** Real-time camera viewer: refreshes the engine's latest JPEG frame ~4×/s. */
+    private fun showLiveCameraDialog() {
+        val engine = companionService?.dashcamEngine
+        if (engine == null) {
+            toast("Serviço ainda iniciando…")
+            return
+        }
+        if (!prefs.dashcamEnabled && !prefs.sentryEnabled) {
+            toast("Ligue a Dashcam ou o Sentinela para ver as câmeras ao vivo.")
+            return
+        }
+        val image = android.widget.ImageView(this).apply {
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(android.graphics.Color.BLACK)
+        }
+        val caption = TextView(this).apply {
+            setTextColor(android.graphics.Color.WHITE)
+            textSize = 12f
+            setPadding(24, 12, 24, 12)
+            setBackgroundColor(0xCC000000.toInt())
+            text = "Aguardando primeiro frame…"
+        }
+        val root = android.widget.FrameLayout(this).apply {
+            addView(image, android.widget.FrameLayout.LayoutParams(-1, -1))
+            addView(caption, android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM))
+        }
+        val dialog = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        dialog.setContentView(root)
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        var lastTs = 0L
+        val tick = object : Runnable {
+            override fun run() {
+                if (!dialog.isShowing) return
+                val snap = engine.getLatestSnapshot()
+                if (snap != null && snap.second != lastTs) {
+                    lastTs = snap.second
+                    val bmp = android.graphics.BitmapFactory.decodeByteArray(snap.first, 0, snap.first.size)
+                    if (bmp != null) image.setImageBitmap(bmp)
+                    caption.text = "Ao vivo · ${snap.third ?: "câmera"} · toque para fechar"
+                } else if (snap == null) {
+                    caption.text = engine.status.value
+                }
+                handler.postDelayed(this, 200L)
+            }
+        }
+        root.setOnClickListener { dialog.dismiss() }
+        dialog.setOnDismissListener { handler.removeCallbacks(tick) }
+        dialog.show()
+        handler.post(tick)
     }
 
     private fun showSavedClipsDialog() {
@@ -2315,6 +2355,7 @@ class MainActivity : AppCompatActivity() {
         val isOcean = p.isOcean
 
         binding.settingsRoot.setBackgroundColor(p.stageBg)
+        HmiNavigator.applyWindowBackground(this, p.stageBg)
         binding.ivSettingsOceanBg.visibility = if (isOcean) View.VISIBLE else View.GONE
         binding.viewSettingsOceanScrim.visibility = if (isOcean) View.VISIBLE else View.GONE
 

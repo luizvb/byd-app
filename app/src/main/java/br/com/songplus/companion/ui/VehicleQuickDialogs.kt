@@ -23,7 +23,7 @@ import kotlin.math.roundToInt
 
 /**
  * Single canonical source for vehicle & system quick-action dropdown popovers shared across
- * LauncherActivity, MainActivity, RouteMapActivity, and AutonomyActivity.
+ * LauncherActivity, MainActivity, and RouteMapActivity (Mapa & Autonomia).
  *
  * When an [anchorView] is supplied, renders a translucent anchored dropdown popover
  * (above bottom dock buttons / below top bar buttons) following the Oceano Translúcido design.

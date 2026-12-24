@@ -18,6 +18,7 @@ import br.com.songplus.companion.mcp.VehicleMcpServer
 import br.com.songplus.companion.automation.BydVehicleController
 import br.com.songplus.companion.automation.LiveTelemetryReading
 import br.com.songplus.companion.automation.VehicleAction
+import br.com.songplus.companion.camera.AvmCameraBackend
 import br.com.songplus.companion.camera.DashcamCaptureEngine
 import br.com.songplus.companion.camera.DashcamSentryManager
 import br.com.songplus.companion.connected.CarCloudSyncManager
@@ -547,6 +548,25 @@ class CompanionService : Service() {
         }
     }
 
+    /**
+     * BYD AVM (360°) cameras need privileged `BYDAUTO_PANORAMA_*` permissions that can only be granted
+     * from the shell. Runs once per ADB connection, then (re)starts Dashcam/Sentry if they are enabled.
+     */
+    private fun grantCameraPermissionsViaAdb() {
+        serviceScope.launch(Dispatchers.IO) {
+            var granted = 0
+            AvmCameraBackend.grantCommands(packageName).forEach { cmd ->
+                val r = runCatching { adbClient.shell(cmd) }.getOrNull()
+                if (r != null) granted++
+            }
+            if (granted > 0 && (prefs.dashcamEnabled || prefs.sentryEnabled)) {
+                withContext(Dispatchers.Main) {
+                    if (dashcamEngine.hasCameraPermission()) dashcamEngine.syncFromPrefs()
+                }
+            }
+        }
+    }
+
     private fun startAdbMonitor() {
         adbMonitorJob?.cancel()
         serviceScope.launch {
@@ -556,6 +576,7 @@ class CompanionService : Service() {
                 if (isConnected && !wasConnected) {
                     // Immediately fetch live autonomy & button states upon ADB connection
                     requestTelemetryRefreshNow()
+                    grantCameraPermissionsViaAdb()
                     if (prefs.customNavBarEnabled && prefs.hideSystemNavBarViaAdb) {
                         serviceScope.launch {
                             SystemNavBarController.applyHideSystemNavBar(adbClient, prefs)

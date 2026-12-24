@@ -353,7 +353,7 @@ class AutonomyTrendChartView @JvmOverloads constructor(
         val avgTxt = "méd ${"%.${dec}f".format(ptBr, avgV)}"
         val avgTw = avgBadgeTextPaint.measureText(avgTxt)
         val abL = padLeft + 6f * density
-        val abT = (avgY - 14f * density).coerceIn(padTop, padTop + plotH - 16f * density)
+        val abT = (avgY - 14f * density).coerceIn(padTop, maxOf(padTop, padTop + plotH - 16f * density))
         avgRect.set(abL, abT, abL + avgTw + 10f * density, abT + 15f * density)
         canvas.drawRoundRect(avgRect, 8f * density, 8f * density, avgBadgeBgPaint)
         canvas.drawText(avgTxt, abL + 5f * density, abT + 10.6f * density, avgBadgeTextPaint)
@@ -376,7 +376,7 @@ class AutonomyTrendChartView @JvmOverloads constructor(
                 val tw = maxOf(tooltipValuePaint.measureText(valTxt), tooltipSubPaint.measureText(subTxt)) + 16f * density
                 val th = if (subTxt.isNotBlank()) 31f * density else 20f * density
                 val preferredLeft = if (sx > padLeft + plotW * 0.72f) sx - tw - 12f * density else sx - tw * 0.5f
-                val tx = preferredLeft.coerceIn(padLeft, w - padRight - tw)
+                val tx = preferredLeft.coerceIn(padLeft, maxOf(padLeft, w - padRight - tw))
                 val ty = if (sy - th - 12f * density >= 2f * density) {
                     sy - th - 12f * density
                 } else {

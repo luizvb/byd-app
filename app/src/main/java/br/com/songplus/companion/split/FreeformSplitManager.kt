@@ -185,6 +185,16 @@ class FreeformSplitManager(
                 .clamped(screenW, screenH, minSize = 180)
         }
 
+        /**
+         * Top margin preference actually used for layout: explicit user value wins; otherwise when the
+         * split hides the status bar the windows may use the full height from y=0.
+         */
+        fun effectiveTopMarginPref(prefs: br.com.songplus.companion.data.AppPrefs): Int {
+            val explicit = prefs.splitTopMarginPx
+            if (explicit >= 0) return explicit
+            return if (prefs.splitHideStatusBar) 0 else -1
+        }
+
         fun computeSafeVerticalBounds(
             screenH: Int,
             topMarginPref: Int,
@@ -199,8 +209,10 @@ class FreeformSplitManager(
             val bottomMargin = if (bottomMarginPref >= 0) {
                 bottomMarginPref.coerceIn(0, (screenH / 3).coerceAtLeast(0))
             } else {
+                // Custom nav bar replaces the system one: windows stop exactly at its top edge
+                // (2px safety), instead of leaving the old fixed 90px strip unused.
                 val defaultBottom = if (screenH >= 1000) 90 else 0
-                if (customNavBarHeightPx > 0) maxOf(defaultBottom, customNavBarHeightPx + 6) else defaultBottom
+                if (customNavBarHeightPx > 0) customNavBarHeightPx + 2 else defaultBottom
             }
             val bottom = (screenH - bottomMargin).coerceAtLeast(top + 200).coerceAtMost(screenH)
             return top to bottom
@@ -552,7 +564,7 @@ class FreeformSplitManager(
             ratioPercent = ratio,
             gapPx = prefs.splitDividerGapPx,
             orientation = normOrient,
-            topMarginPref = prefs.splitTopMarginPx,
+            topMarginPref = effectiveTopMarginPref(prefs),
             bottomMarginPref = prefs.splitBottomMarginPx,
             customApp1Bounds = customApp1Bounds,
             customApp2Bounds = customApp2Bounds,
@@ -780,7 +792,7 @@ class FreeformSplitManager(
             ratioPercent = effectiveRatio,
             gapPx = prefs.splitDividerGapPx,
             orientation = normOrient,
-            topMarginPref = prefs.splitTopMarginPx,
+            topMarginPref = effectiveTopMarginPref(prefs),
             bottomMarginPref = prefs.splitBottomMarginPx,
             customApp1Bounds = customApp1Bounds,
             customApp2Bounds = customApp2Bounds,
@@ -853,7 +865,7 @@ class FreeformSplitManager(
             ratioPercent = ratio,
             gapPx = prefs.splitDividerGapPx,
             orientation = normOrient,
-            topMarginPref = prefs.splitTopMarginPx,
+            topMarginPref = effectiveTopMarginPref(prefs),
             bottomMarginPref = prefs.splitBottomMarginPx,
             customApp1Bounds = customApp1Bounds,
             customApp2Bounds = customApp2Bounds,
@@ -914,7 +926,7 @@ class FreeformSplitManager(
             ratioPercent = safeRatio,
             gapPx = prefs.splitDividerGapPx,
             orientation = normOrient,
-            topMarginPref = prefs.splitTopMarginPx,
+            topMarginPref = effectiveTopMarginPref(prefs),
             bottomMarginPref = prefs.splitBottomMarginPx,
             customApp1Bounds = customApp1Bounds,
             customApp2Bounds = customApp2Bounds,
@@ -1040,7 +1052,7 @@ class FreeformSplitManager(
                         ratioPercent = effRatio,
                         gapPx = prefs.splitDividerGapPx,
                         orientation = current?.layout?.orientation ?: prefs.splitOrientation,
-                        topMarginPref = prefs.splitTopMarginPx,
+                        topMarginPref = effectiveTopMarginPref(prefs),
                         bottomMarginPref = prefs.splitBottomMarginPx,
                         customApp1Bounds = if (prefs.splitFreeformManualEnabled) prefs.splitApp1CustomBounds else null,
                         customApp2Bounds = if (prefs.splitFreeformManualEnabled) prefs.splitApp2CustomBounds else null,
@@ -1080,7 +1092,7 @@ class FreeformSplitManager(
                 ratioPercent = prefs.splitRatioPercent,
                 gapPx = prefs.splitDividerGapPx,
                 orientation = prefs.splitOrientation,
-                topMarginPref = prefs.splitTopMarginPx,
+                topMarginPref = effectiveTopMarginPref(prefs),
                 bottomMarginPref = prefs.splitBottomMarginPx,
                 customApp1Bounds = if (prefs.splitFreeformManualEnabled) prefs.splitApp1CustomBounds else null,
                 customApp2Bounds = if (prefs.splitFreeformManualEnabled) prefs.splitApp2CustomBounds else null
@@ -1138,7 +1150,7 @@ class FreeformSplitManager(
                         ratioPercent = mirroredRatio,
                         gapPx = cur.layout.gapPx,
                         orientation = cur.layout.orientation,
-                        topMarginPref = prefs.splitTopMarginPx,
+                        topMarginPref = effectiveTopMarginPref(prefs),
                         bottomMarginPref = prefs.splitBottomMarginPx,
                         customNavBarHeightPx = activeCustomNavBarHeightPx()
                     )

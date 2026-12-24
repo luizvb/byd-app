@@ -21,6 +21,24 @@
         <item name="android:fontFamily">sans-serif</item>
         <item name="fontFamily">sans-serif</item>
         <item name="alertDialogTheme">@style/ThemeOverlay.SongPlus.AlertDialog</item>
+        <item name="android:windowAnimationStyle">@style/Animation.SongPlus.HmiFade</item>
+    </style>
+
+    <!-- One transition for EVERY screen change (Cockpit / Widgets / Clima / Mapa & Autonomia / Config):
+         same fade-in/out, same duration, no per-activity slide differences. -->
+    <style name="Animation.SongPlus.HmiFade" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/hmi_fade_in</item>
+        <item name="android:activityOpenExitAnimation">@anim/hmi_fade_out</item>
+        <item name="android:activityCloseEnterAnimation">@anim/hmi_fade_in</item>
+        <item name="android:activityCloseExitAnimation">@anim/hmi_fade_out</item>
+        <item name="android:taskOpenEnterAnimation">@anim/hmi_fade_in</item>
+        <item name="android:taskOpenExitAnimation">@anim/hmi_fade_out</item>
+        <item name="android:taskCloseEnterAnimation">@anim/hmi_fade_in</item>
+        <item name="android:taskCloseExitAnimation">@anim/hmi_fade_out</item>
+        <item name="android:taskToFrontEnterAnimation">@anim/hmi_fade_in</item>
+        <item name="android:taskToFrontExitAnimation">@anim/hmi_fade_out</item>
+        <item name="android:taskToBackEnterAnimation">@anim/hmi_fade_in</item>
+        <item name="android:taskToBackExitAnimation">@anim/hmi_fade_out</item>
     </style>
 
     <style name="ThemeOverlay.SongPlus.AlertDialog" parent="ThemeOverlay.MaterialComponents.Dialog.Alert">

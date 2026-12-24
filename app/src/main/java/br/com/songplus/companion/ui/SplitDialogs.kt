@@ -164,7 +164,7 @@ object SplitDialogs {
             ratioPercent = prefs.splitRatioPercent,
             gapPx = prefs.splitDividerGapPx,
             orientation = prefs.splitOrientation,
-            topMarginPref = prefs.splitTopMarginPx,
+            topMarginPref = FreeformSplitManager.effectiveTopMarginPref(prefs),
             bottomMarginPref = prefs.splitBottomMarginPx,
             customApp1Bounds = if (prefs.splitFreeformManualEnabled) prefs.splitApp1CustomBounds else null,
             customApp2Bounds = if (prefs.splitFreeformManualEnabled) prefs.splitApp2CustomBounds else null
@@ -251,6 +251,24 @@ object SplitDialogs {
         val (row2, f2, _) = makeBoundsRow("App 2 · ${preview.app2Label}", p.mint, initialLayout.app2Rect)
         root.addView(row1)
         root.addView(row2)
+        root.addView(TextView(context).apply {
+            text = "⤒⤓  Altura máxima (usar toda a área livre entre barras)"
+            setTextColor(p.primary)
+            textSize = 12f
+            typeface = HmiFonts.SANS_BOLD
+            gravity = Gravity.CENTER
+            minimumHeight = dp(44)
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            setOnClickListener {
+                val lay = preview.layout ?: initialLayout
+                val maxH = (lay.bottomBound - lay.topBound).coerceAtLeast(200)
+                cbManual.isChecked = true
+                listOf(f1, f2).forEach { f ->
+                    f[1].setText(lay.topBound.toString())
+                    f[3].setText(maxH.toString())
+                }
+            }
+        })
 
         val etTop = numField(prefs.splitTopMarginPx)
         val etBottom = numField(prefs.splitBottomMarginPx)
@@ -544,7 +562,7 @@ object SplitDialogs {
                 ratioPercent = ratio,
                 gapPx = prefs.splitDividerGapPx,
                 orientation = selectedOrientation,
-                topMarginPref = prefs.splitTopMarginPx,
+                topMarginPref = FreeformSplitManager.effectiveTopMarginPref(prefs),
                 bottomMarginPref = prefs.splitBottomMarginPx,
                 customApp1Bounds = if (useManualBounds) prefs.splitApp1CustomBounds else null,
                 customApp2Bounds = if (useManualBounds) prefs.splitApp2CustomBounds else null
