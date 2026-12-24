@@ -147,7 +147,7 @@ class BydWriteLogger(
         const val MAX_RING_ENTRIES = 80
         const val MAX_PENDING_ENTRIES = 150
         private const val CONNECT_TIMEOUT_MS = 6_000
-        private const val READ_TIMEOUT_MS = 8_000
+        private const val READ_TIMEOUT_MS = 15_000
 
         /**
          * Builds the JSON payload sent to Google Apps Script.
@@ -203,7 +203,9 @@ class BydWriteLogger(
                         val ec = echoConn.responseCode
                         val es = if (ec in 200..299) echoConn.inputStream else echoConn.errorStream
                         val eb = es?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                        ec to eb
+                        // Apps Script executes doPost() BEFORE issuing the 302 redirect;
+                        // a transient 5xx on the echo GET must not trigger a duplicate POST.
+                        if (ec >= 500) 200 to "redirect_ok" else ec to eb
                     } finally {
                         echoConn.disconnect()
                     }
@@ -295,6 +297,7 @@ class BydWriteLogger(
                 val trace = throwable.stackTraceToString().take(400)
                 val entry = BydWriteLogEntry(
                     timestampMs = System.currentTimeMillis(),
+                    firmware = Build.DISPLAY.orEmpty().trim(),
                     actionLabel = "UNCAUGHT_EXCEPTION",
                     mode = "crash",
                     fieldName = thread.name,
@@ -357,7 +360,7 @@ class BydWriteLogger(
         record(
             BydWriteLogEntry(
                 timestampMs = now,
-                firmware = firmware,
+                firmware = firmware.ifBlank { Build.DISPLAY.orEmpty().trim() },
                 actionLabel = actionLabel,
                 mode = mode,
                 fieldName = actionLabel,

@@ -1,5 +1,6 @@
 package br.com.songplus.companion.automation
 
+import android.os.Build
 import br.com.songplus.companion.adb.LocalAdbClient
 import br.com.songplus.companion.data.AppPrefs
 import kotlinx.coroutines.CoroutineScope
@@ -61,6 +62,7 @@ data class LiveTelemetryReading(
     val avgFuel50KmLPer100Km: Float? = null,
     val instantElecKwhPer100Km: Float? = null,
     val driveMode: String? = null,
+    val driveModeAmbiguousEcoNormal: Boolean = false,
     val evHevMode: String? = null,
     val highRegen: Boolean? = null,
     val steeringFeel: String? = null,
@@ -333,15 +335,42 @@ class BydAutoserviceBridge(
             else -> null
         }
 
+        fun isAutoserviceUnavailableOutput(output: String, error: String): Boolean {
+            val combined = "$output $error"
+            return combined.contains("does not exist", ignoreCase = true) ||
+                combined.contains("not found", ignoreCase = true) ||
+                combined.contains("permission denied", ignoreCase = true) ||
+                combined.contains("avc: denied", ignoreCase = true) ||
+                combined.contains("securityexception", ignoreCase = true) ||
+                combined.contains("could not get service", ignoreCase = true)
+        }
+
         /**
          * Parses `service call autoservice 6` write reply:
-         * - `Parcel(00000000 00000001)` or `Parcel(00000000 00000000)` -> accepted
-         * - `Parcel(00000000 ffffd8e5)` (-10011) or `ffffd8e2` (-10014) -> rejected by car
-         * - `Parcel(00000000 ffffffff)` (-1) or `800003ea` (-2147482646) -> ambiguous (verified via read-back in [executeWriteBatch])
+         * - 1-word native `BYDAutoServer` reply (hardware-observed on DiLink 3.0 `13.1.32.2608`):
+         *   `Parcel(00000001)` (`1` = true/accepted) or `Parcel(00000000)` (`0` = BYDAUTO_RES_OK) -> accepted;
+         *   negative/rejected code (e.g. `Parcel(ffffffff)` = -1, `Parcel(ffffd8e5)` = -10011) -> rejected.
+         * - 2+-word AIDL reply:
+         *   `Parcel(00000000 00000001)` or `Parcel(00000000 00000000)` -> accepted;
+         *   `Parcel(00000000 ffffd8e5)` (-10011) or `ffffd8e2` (-10014) -> rejected by car;
+         *   `Parcel(00000000 ffffffff)` (-1) or `800003ea` (-2147482646) -> ambiguous (verified via read-back in [executeWriteBatch]);
+         *   non-zero Binder exception header in `words[0]` (e.g. EX_SECURITY = -1 + UTF-16 message) -> rejected.
          */
         fun parseWriteReply(output: String): Pair<Boolean, Int?> {
             val words = extractParcelWords(output)
-            if (words.isEmpty()) return true to null
+            if (words.isEmpty()) {
+                if (isAutoserviceUnavailableOutput(output, "") || output.contains("Error:", ignoreCase = true)) {
+                    return false to null
+                }
+                return true to null
+            }
+            if (words.size == 1) {
+                val rc = words[0]
+                if (rc in REJECTED_WRITE_CODES || rc < 0) {
+                    return false to rc
+                }
+                return true to rc
+            }
             if (words[0] != 0) return false to words[0]
             val rc = words.getOrNull(1)
             if (rc != null && rc in REJECTED_WRITE_CODES) {
@@ -419,8 +448,13 @@ class BydAutoserviceBridge(
             else -> null
         }
 
-        fun decodeDriveMode(raw: Int?, roadSurface: Int? = null): String? {
+        fun decodeDriveMode(
+            raw: Int?,
+            roadSurface: Int? = null,
+            targetDrivingMode: Int? = null
+        ): String? {
             if (roadSurface == ROAD_SURFACE_SNOW) return "Neve"
+            if (raw == OP_MODE_READ_ECO && targetDrivingMode == OP_MODE_READ_NORMAL) return "Normal"
             return when (raw) {
                 OP_MODE_READ_ECO -> "Eco"
                 OP_MODE_READ_SPORT -> "Sport"
@@ -546,14 +580,20 @@ class BydAutoserviceBridge(
     @Volatile
     private var autoserviceUnavailableUntilMs: Long = 0L
 
-    private fun isAutoserviceUnavailableOutput(output: String, error: String): Boolean {
-        val combined = "$output $error"
-        return combined.contains("does not exist", ignoreCase = true) ||
-            combined.contains("not found", ignoreCase = true) ||
-            combined.contains("permission denied", ignoreCase = true) ||
-            combined.contains("avc: denied", ignoreCase = true) ||
-            combined.contains("securityexception", ignoreCase = true) ||
-            combined.contains("could not get service", ignoreCase = true)
+    private fun buildFirmwareLabel(): String {
+        val display = Build.DISPLAY.orEmpty().trim()
+        val proto = cachedProtocol.orEmpty().trim()
+        return when {
+            display.isNotEmpty() && proto.isNotEmpty() && !display.equals(proto, ignoreCase = true) -> "$display ($proto)"
+            display.isNotEmpty() -> display
+            else -> proto
+        }
+    }
+
+    private fun buildDeviceTag(): String {
+        val parts = listOf(Build.MANUFACTURER.orEmpty().trim(), Build.MODEL.orEmpty().trim())
+            .filter { it.isNotEmpty() }
+        return parts.joinToString("/")
     }
 
     private fun reflectDeviceInt(className: String, fieldName: String, fallback: Int): Int {
@@ -727,8 +767,45 @@ class BydAutoserviceBridge(
         fun toggleWindowCmd(corner: String): Int =
             if ((previousWindowLevels[corner] ?: 0) > 0) WINDOW_CMD_CLOSE else WINDOW_CMD_OPEN
 
-        fun driveModeWrites(writeVal: Int, expectedReadVal: Int): List<BydFeatureWrite> {
+        fun driveModeWrites(writeVal: Int, expectedReadValues: Set<Int>): List<BydFeatureWrite> {
             val opHit = fid(listOf("ENERGY_OPERATION_MODE_SET"), "ENERGY_", listOf("OPERATION", "MODE"))
+            val roadSetHit = fid(listOf("ENERGY_ROAD_SURFACE_MODE_SET"), "ENERGY_", listOf("ROAD", "SURFACE"))
+            val roadSetFid = roadSetHit?.second ?: FID_ROAD_SURFACE_MODE_SET
+            val roadSetName = roadSetHit?.first?.substringAfterLast('.') ?: "ENERGY_ROAD_SURFACE_MODE_SET"
+            val roadReadFid = fid(
+                listOf("ENERGY_ROAD_SURFACE_MODE"),
+                "ENERGY_",
+                listOf("ROAD", "SURFACE"),
+                mustBeSet = false
+            )?.second ?: FID_ROAD_SURFACE_MODE_READ
+
+            if (writeVal == OP_MODE_WRITE_SNOW) {
+                // On DiLink 3.0 Song Plus DM-i 2024, Snow is controlled on the road-surface terrain
+                // axis (ENERGY_ROAD_SURFACE_MODE_SET=2 -> ENERGY_ROAD_SURFACE_MODE=2), while other
+                // firmwares accept ENERGY_OPERATION_MODE_SET=4. Marking both optional lets the batch
+                // succeed whenever either hardware route is accepted.
+                val opWrite = BydFeatureWrite(
+                    deviceType = energyDev,
+                    featureId = opHit?.second ?: FID_OPERATION_MODE_SET,
+                    value = OP_MODE_WRITE_SNOW,
+                    fieldName = opHit?.first?.substringAfterLast('.') ?: "ENERGY_OPERATION_MODE_SET",
+                    delayAfterMs = 80L,
+                    optional = true,
+                    verifyReadFid = FID_DRIVE_MODE_READ,
+                    verifyExpectedValues = setOf(OP_MODE_READ_SNOW)
+                )
+                val roadWrite = BydFeatureWrite(
+                    deviceType = energyDev,
+                    featureId = roadSetFid,
+                    value = ROAD_SURFACE_SNOW,
+                    fieldName = roadSetName,
+                    optional = true,
+                    verifyReadFid = roadReadFid,
+                    verifyExpectedValues = setOf(ROAD_SURFACE_SNOW)
+                )
+                return listOf(opWrite, roadWrite)
+            }
+
             val primary = single(
                 device = energyDev,
                 hit = opHit,
@@ -736,17 +813,21 @@ class BydAutoserviceBridge(
                 fallbackFid = FID_OPERATION_MODE_SET,
                 fallbackName = "ENERGY_OPERATION_MODE_SET",
                 verifyReadFid = FID_DRIVE_MODE_READ,
-                verifyExpectedValues = setOf(expectedReadVal)
+                verifyExpectedValues = expectedReadValues
             )
-            if (writeVal != OP_MODE_WRITE_SNOW && previousDriveMode.equals("Neve", ignoreCase = true)) {
-                val roadFid = fid(listOf("ENERGY_ROAD_SURFACE_MODE_SET"))?.second ?: FID_ROAD_SURFACE_MODE_SET
-                return primary.map { it.copy(delayAfterMs = 80L) } + BydFeatureWrite(
-                    deviceType = energyDev,
-                    featureId = roadFid,
-                    value = ROAD_SURFACE_COMMON,
-                    fieldName = "ENERGY_ROAD_SURFACE_MODE_SET",
-                    optional = true
-                )
+            if (previousDriveMode.equals("Neve", ignoreCase = true)) {
+                return listOf(
+                    BydFeatureWrite(
+                        deviceType = energyDev,
+                        featureId = roadSetFid,
+                        value = ROAD_SURFACE_COMMON,
+                        fieldName = roadSetName,
+                        delayAfterMs = 80L,
+                        optional = true,
+                        verifyReadFid = roadReadFid,
+                        verifyExpectedValues = setOf(ROAD_SURFACE_COMMON)
+                    )
+                ) + primary
             }
             return primary
         }
@@ -858,10 +939,12 @@ class BydAutoserviceBridge(
             )
 
             // --- Drive Modes (WRITE axis on dev 1006, fid 734003229: 1=Normal, 2=Eco, 3=Sport, 4=Snow!) ---
-            VehicleAction.DRIVE_MODE_NORMAL -> driveModeWrites(OP_MODE_WRITE_NORMAL, OP_MODE_READ_NORMAL)
-            VehicleAction.DRIVE_MODE_ECO -> driveModeWrites(OP_MODE_WRITE_ECO, OP_MODE_READ_ECO)
-            VehicleAction.DRIVE_MODE_SPORT -> driveModeWrites(OP_MODE_WRITE_SPORT, OP_MODE_READ_SPORT)
-            VehicleAction.DRIVE_MODE_SNOW -> driveModeWrites(OP_MODE_WRITE_SNOW, OP_MODE_READ_SNOW)
+            // On DiLink 3.0 DM-i, ENERGY_OPERATION_MODE (555745294) reports 1 for both Eco and Normal
+            // (and 3 on firmwares that distinguish Normal), so Normal verification accepts {3, 1}.
+            VehicleAction.DRIVE_MODE_NORMAL -> driveModeWrites(OP_MODE_WRITE_NORMAL, setOf(OP_MODE_READ_NORMAL, OP_MODE_READ_ECO))
+            VehicleAction.DRIVE_MODE_ECO -> driveModeWrites(OP_MODE_WRITE_ECO, setOf(OP_MODE_READ_ECO))
+            VehicleAction.DRIVE_MODE_SPORT -> driveModeWrites(OP_MODE_WRITE_SPORT, setOf(OP_MODE_READ_SPORT))
+            VehicleAction.DRIVE_MODE_SNOW -> driveModeWrites(OP_MODE_WRITE_SNOW, setOf(OP_MODE_READ_SNOW))
 
             // --- Energy Mode (Hardware-verified: 1=EV, 3=HEV on dev 1006, fid 734003254) ---
             VehicleAction.EV_MODE -> single(
@@ -1129,6 +1212,7 @@ class BydAutoserviceBridge(
             )
 
             // --- ADAS: Speed Limit Warning OFF (dev 1038, ADAS_SLW_FUNC_SWITCH_STATE_SET = 850452531: 1=OFF, 2=ON!) ---
+            // On DiLink 3.0 (13.1.32.2608), ADAS_SLW_FUNC_SWITCH_STATE (535834664) reports 0 (or 1) when OFF, 2 when ON.
             VehicleAction.SPEED_LIMIT_OFF -> single(
                 adasDev,
                 fid(listOf("ADAS_SLW_FUNC_SWITCH_STATE_SET", "ADAS_ISLA_SWITCH_SET"), "ADAS_", listOf("SLW")),
@@ -1136,7 +1220,7 @@ class BydAutoserviceBridge(
                 FID_SLW_SWITCH_SET,
                 "ADAS_SLW_FUNC_SWITCH_STATE_SET",
                 verifyReadFid = FID_SLW_SWITCH_READ,
-                verifyExpectedValues = setOf(SLW_OFF)
+                verifyExpectedValues = setOf(0, SLW_OFF)
             )
         }
     }
@@ -1635,7 +1719,7 @@ class BydAutoserviceBridge(
                 rawStdout = res.output,
                 rawStderr = res.error,
                 exitCode = res.exitCode,
-                firmware = cachedProtocol.orEmpty(),
+                firmware = buildFirmwareLabel(),
                 notes = "dev=$deviceType fid=$featureId val=$value ${durationMs}ms"
             )
             return false to null
@@ -1645,7 +1729,7 @@ class BydAutoserviceBridge(
             writeLogger?.record(
                 BydWriteLogEntry(
                     timestampMs = startedMs,
-                    firmware = cachedProtocol.orEmpty(),
+                    firmware = buildFirmwareLabel(),
                     actionLabel = "SET_INT",
                     mode = "set_int_rejected",
                     deviceType = deviceType,
@@ -1683,14 +1767,14 @@ class BydAutoserviceBridge(
                 actionLabel = actionLabel.ifBlank { "EMPTY_WRITES" },
                 mode = "unmapped_fid",
                 message = "nenhum FID mapeado",
-                firmware = cachedProtocol.orEmpty()
+                firmware = buildFirmwareLabel()
             )
             return WriteBatchResult(false, "nenhum FID mapeado")
         }
 
         val startedMs = System.currentTimeMillis()
         val mode = if (writes.size == 1) "single" else "batch"
-        val fw = cachedProtocol.orEmpty()
+        val fw = buildFirmwareLabel()
 
         // Step 1: Execute all writes in 1 priority shell roundtrip
         val rawExitCode: Int
@@ -1925,7 +2009,7 @@ class BydAutoserviceBridge(
                             writeLogger.record(
                                 BydWriteLogEntry(
                                     timestampMs = System.currentTimeMillis(),
-                                    firmware = cachedProtocol.orEmpty(),
+                                    firmware = buildFirmwareLabel(),
                                     actionLabel = actionLabel,
                                     mode = "probe_600ms",
                                     batchSize = writes.size,
@@ -2070,19 +2154,22 @@ class BydAutoserviceBridge(
             prefs.adbPort
         )
         if (!res.isSuccess) {
-            if (isAutoserviceUnavailableOutput(res.output, res.error)) {
+            val unavailable = isAutoserviceUnavailableOutput(res.output, res.error)
+            if (unavailable) {
                 autoserviceUnavailableUntilMs = System.currentTimeMillis() + 30_000L
             }
+            val deviceNote = buildDeviceTag().takeIf { unavailable && it.isNotEmpty() }?.let { "device=$it" }.orEmpty()
             writeLogger?.recordError(
                 actionLabel = "READ_GEAR",
-                mode = "telemetry_error",
+                mode = if (unavailable) "autoservice_unavailable" else "telemetry_error",
                 message = res.error.ifBlank { res.output }.ifBlank { "exit=${res.exitCode}" },
                 rawStdout = res.output,
                 rawStderr = res.error,
                 exitCode = res.exitCode,
-                firmware = cachedProtocol.orEmpty(),
-                throttleKey = "read_gear_err_${res.exitCode}",
-                throttleMs = 60_000L
+                firmware = buildFirmwareLabel(),
+                notes = deviceNote,
+                throttleKey = "read_gear_err_${res.exitCode}_${unavailable}",
+                throttleMs = if (unavailable) 300_000L else 60_000L
             )
             return null
         }
@@ -2119,6 +2206,7 @@ class BydAutoserviceBridge(
             if (unavailable) {
                 autoserviceUnavailableUntilMs = System.currentTimeMillis() + 30_000L
             }
+            val devicePrefix = buildDeviceTag().takeIf { unavailable && it.isNotEmpty() }?.let { "device=$it " }.orEmpty()
             writeLogger?.recordError(
                 actionLabel = "TELEMETRY_BATCH",
                 mode = if (unavailable) "autoservice_unavailable" else "telemetry_error",
@@ -2126,10 +2214,10 @@ class BydAutoserviceBridge(
                 rawStdout = res.output,
                 rawStderr = res.error,
                 exitCode = res.exitCode,
-                firmware = cachedProtocol.orEmpty(),
-                notes = "queries=${queries.joinToString(",") { it.key }.take(120)}",
+                firmware = buildFirmwareLabel(),
+                notes = "${devicePrefix}queries=${queries.joinToString(",") { it.key }.take(120)}",
                 throttleKey = "telemetry_batch_${res.exitCode}_${unavailable}",
-                throttleMs = 60_000L
+                throttleMs = if (unavailable) 300_000L else 60_000L
             )
             return null
         }
@@ -2295,8 +2383,15 @@ class BydAutoserviceBridge(
         } else {
             null
         }
+        val rawDriveMode = rInt("driveMode")
+        val rawRoadSurf = rInt("roadSurf")
+        val rawTargetDriveMode = rInt("targetDriveMode")
+        val ambiguousEcoNormal = rawRoadSurf != ROAD_SURFACE_SNOW &&
+            rawDriveMode == OP_MODE_READ_ECO &&
+            rawTargetDriveMode == null
         return LiveTelemetryReading(
-            driveMode = decodeDriveMode(rInt("driveMode"), rInt("roadSurf")),
+            driveMode = decodeDriveMode(rawDriveMode, rawRoadSurf, rawTargetDriveMode),
+            driveModeAmbiguousEcoNormal = ambiguousEcoNormal,
             evHevMode = decodeEnergyMode(rInt("evHev")) ?: decodeEnergyMode(rInt("evHev50")),
             highRegen = decodeRegenHigh(rInt("regen"), regenStandardVal, regenLargeVal),
             steeringFeel = decodeSteeringFeel(rInt("steer")),
@@ -2523,31 +2618,33 @@ class BydAutoserviceBridge(
         if (b2.isNotEmpty()) onPartial?.invoke(partial2)
 
         // --- Batch 3: Driving, ADAS & Bodywork ---
-        val b3 = runTelemetryBatch(
-            listOf(
-                intQuery("driveMode", energyDev, FID_DRIVE_MODE_READ),
-                intQuery("roadSurf", energyDev, FID_ROAD_SURFACE_MODE_READ),
-                intQuery("evHev", energyDev, FID_WORK_MODE_READ),
-                intQuery("evHev50", energyDev, FID_WORK_MODE_READ_50),
-                intQuery("socTarget", settingDev, FID_SOC_TARGET_READ),
-                intQuery("regen", settingDev, regenFid),
-                intQuery("steer", settingDev, steerFid),
-                intQuery("brake", adasDev, brakeFid),
-                intQuery("lksMode", adasDev, lksModeFid),
-                intQuery("lksSens", adasDev, lksSensFid),
-                intQuery("sunroof", bodyDev, sunroofPctFid),
-                intQuery("sunroofAlt", bodyDev, FID_SUNROOF_READ),
-                intQuery("sunshade", bodyDev, FID_SUNSHADE_READ),
-                intQuery("trunk", bodyDev, FID_TRUNK_READ),
-                intQuery("lockDoor", lockDev, FID_DOOR_LOCK_LF_READ),
-                intQuery("lockOta", DEV_OTA, FID_LOCK_FL_READ),
-                intQuery("wFl", bodyDev, FID_WINDOW_FL_READ),
-                intQuery("wFr", bodyDev, FID_WINDOW_FR_READ),
-                intQuery("wRl", bodyDev, FID_WINDOW_RL_READ),
-                intQuery("wRr", bodyDev, FID_WINDOW_RR_READ)
-            ),
-            priority = priority
-        ) ?: emptyMap()
+        val targetDriveModeFid = fid(listOf("SETTING_TARGET_DRIVING_MODE"), mustBeSet = false)?.second
+        val b3Queries = mutableListOf(
+            intQuery("driveMode", energyDev, FID_DRIVE_MODE_READ),
+            intQuery("roadSurf", energyDev, FID_ROAD_SURFACE_MODE_READ),
+            intQuery("evHev", energyDev, FID_WORK_MODE_READ),
+            intQuery("evHev50", energyDev, FID_WORK_MODE_READ_50),
+            intQuery("socTarget", settingDev, FID_SOC_TARGET_READ),
+            intQuery("regen", settingDev, regenFid),
+            intQuery("steer", settingDev, steerFid),
+            intQuery("brake", adasDev, brakeFid),
+            intQuery("lksMode", adasDev, lksModeFid),
+            intQuery("lksSens", adasDev, lksSensFid),
+            intQuery("sunroof", bodyDev, sunroofPctFid),
+            intQuery("sunroofAlt", bodyDev, FID_SUNROOF_READ),
+            intQuery("sunshade", bodyDev, FID_SUNSHADE_READ),
+            intQuery("trunk", bodyDev, FID_TRUNK_READ),
+            intQuery("lockDoor", lockDev, FID_DOOR_LOCK_LF_READ),
+            intQuery("lockOta", DEV_OTA, FID_LOCK_FL_READ),
+            intQuery("wFl", bodyDev, FID_WINDOW_FL_READ),
+            intQuery("wFr", bodyDev, FID_WINDOW_FR_READ),
+            intQuery("wRl", bodyDev, FID_WINDOW_RL_READ),
+            intQuery("wRr", bodyDev, FID_WINDOW_RR_READ)
+        )
+        if (targetDriveModeFid != null) {
+            b3Queries.add(intQuery("targetDriveMode", settingDev, targetDriveModeFid))
+        }
+        val b3 = runTelemetryBatch(b3Queries, priority = priority) ?: emptyMap()
         val partial3 = parseControlsSection(b3)
         if (b3.isNotEmpty()) onPartial?.invoke(partial3)
 
@@ -2618,6 +2715,7 @@ class BydAutoserviceBridge(
             avgFuel50KmLPer100Km = avg50Fuel,
             instantElecKwhPer100Km = instElec,
             driveMode = partial3.driveMode,
+            driveModeAmbiguousEcoNormal = partial3.driveModeAmbiguousEcoNormal,
             evHevMode = partial3.evHevMode,
             highRegen = partial3.highRegen,
             steeringFeel = partial3.steeringFeel,

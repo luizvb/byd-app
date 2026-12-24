@@ -150,6 +150,11 @@ class BydVehicleController(
             val statusLine = buildTelemetryStatusLine(r, nextTotal)
             val hasStatusMetrics = r.socPercent != null || r.evRangeKm != null || r.fuelRangeKm != null ||
                 r.battery12vVolts != null || r.gear != null || r.outsideTempC != null
+            val resolvedDriveMode = when {
+                r.driveMode == null -> s.driveMode
+                r.driveModeAmbiguousEcoNormal && r.driveMode == "Eco" && s.driveMode.equals("Normal", ignoreCase = true) -> s.driveMode
+                else -> r.driveMode
+            }
             s.copy(
                 socPercent = r.socPercent ?: s.socPercent,
                 socExactPercent = r.socExactPercent ?: (r.socPercent?.toFloat() ?: s.socExactPercent),
@@ -185,7 +190,7 @@ class BydVehicleController(
                 avgFuel50KmLPer100Km = r.avgFuel50KmLPer100Km ?: s.avgFuel50KmLPer100Km,
                 consumptionKwhPer100 = r.instantElecKwhPer100Km ?: s.consumptionKwhPer100,
                 consumptionHistory = nextHistory,
-                driveMode = r.driveMode ?: s.driveMode,
+                driveMode = resolvedDriveMode,
                 evHevMode = r.evHevMode ?: s.evHevMode,
                 highRegen = r.highRegen ?: s.highRegen,
                 steeringFeel = r.steeringFeel ?: s.steeringFeel,

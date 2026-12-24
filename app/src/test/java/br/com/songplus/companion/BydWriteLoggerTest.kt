@@ -265,4 +265,49 @@ class BydWriteLoggerTest {
         assertFalse(persistFile.exists())
         persistFile.delete()
     }
+
+    @Test
+    fun postJsonFollowRedirect_treats5xxAfter302AsAcceptedToPreventDuplicates() {
+        val server = ServerSocket(0)
+        val port = server.localPort
+        val worker = thread(start = true) {
+            repeat(2) {
+                server.accept().use { sock ->
+                    val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
+                    val reqLine = reader.readLine().orEmpty()
+                    var contentLen = 0
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                            contentLen = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                        }
+                    }
+                    if (contentLen > 0) {
+                        val buf = CharArray(contentLen)
+                        reader.read(buf, 0, contentLen)
+                    }
+                    val out = sock.getOutputStream()
+                    if (reqLine.startsWith("POST /exec")) {
+                        val hdr = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:$port/echo\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        out.write(hdr.toByteArray(Charsets.UTF_8))
+                    } else {
+                        val body = "temporarily unavailable"
+                        val hdr = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+                        out.write(hdr.toByteArray(Charsets.UTF_8))
+                    }
+                    out.flush()
+                }
+            }
+            server.close()
+        }
+
+        val (code, body) = BydWriteLogger.postJsonFollowRedirect(
+            "http://127.0.0.1:$port/exec",
+            """{"entries":[]}"""
+        )
+        worker.join(3000)
+        assertEquals(200, code)
+        assertEquals("redirect_ok", body)
+    }
 }

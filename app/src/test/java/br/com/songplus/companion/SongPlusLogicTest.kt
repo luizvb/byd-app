@@ -250,16 +250,38 @@ class SongPlusLogicTest {
         val bridge = br.com.songplus.companion.automation.BydAutoserviceBridge(fakeAdb, prefs)
 
         // Drive modes WRITE axis (1=NORMAL, 2=ECO, 3=SPORT, 4=SNOW on dev 1006, fid 734003229)
-        assertEquals(1, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.DRIVE_MODE_NORMAL).single().value)
+        val normalWrite = bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.DRIVE_MODE_NORMAL).single()
+        assertEquals(1, normalWrite.value)
+        assertEquals(setOf(3, 1), normalWrite.verifyExpectedValues)
         assertEquals(2, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.DRIVE_MODE_ECO).single().value)
         assertEquals(3, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.DRIVE_MODE_SPORT).single().value)
-        assertEquals(4, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.DRIVE_MODE_SNOW).single().value)
+
+        // Snow mode sends BOTH ENERGY_OPERATION_MODE_SET=4 and ENERGY_ROAD_SURFACE_MODE_SET=2 (optional pair)
+        val snowWrites = bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.DRIVE_MODE_SNOW)
+        assertEquals(2, snowWrites.size)
+        assertEquals(4, snowWrites[0].value)
+        assertEquals(br.com.songplus.companion.automation.BydAutoserviceBridge.FID_ROAD_SURFACE_MODE_SET, snowWrites[1].featureId)
+        assertEquals(2, snowWrites[1].value)
+        assertEquals(br.com.songplus.companion.automation.BydAutoserviceBridge.FID_ROAD_SURFACE_MODE_READ, snowWrites[1].verifyReadFid)
+        assertEquals(setOf(2), snowWrites[1].verifyExpectedValues)
+
+        // Leaving Snow clears road-surface mode (1=Common) BEFORE writing Eco/Normal/Sport
+        val exitSnowWrites = bridge.resolveActionWrites(
+            br.com.songplus.companion.automation.VehicleAction.DRIVE_MODE_ECO,
+            previousDriveMode = "Neve"
+        )
+        assertEquals(2, exitSnowWrites.size)
+        assertEquals(br.com.songplus.companion.automation.BydAutoserviceBridge.FID_ROAD_SURFACE_MODE_SET, exitSnowWrites[0].featureId)
+        assertEquals(1, exitSnowWrites[0].value)
+        assertEquals(2, exitSnowWrites[1].value)
 
         // Drive modes READ axis (1=Eco, 2=Sport, 3=Normal, 4=Neve on fid 555745294)
         assertEquals("Eco", br.com.songplus.companion.automation.BydAutoserviceBridge.decodeDriveMode(1))
+        assertEquals("Normal", br.com.songplus.companion.automation.BydAutoserviceBridge.decodeDriveMode(1, targetDrivingMode = 3))
         assertEquals("Sport", br.com.songplus.companion.automation.BydAutoserviceBridge.decodeDriveMode(2))
         assertEquals("Normal", br.com.songplus.companion.automation.BydAutoserviceBridge.decodeDriveMode(3))
         assertEquals("Neve", br.com.songplus.companion.automation.BydAutoserviceBridge.decodeDriveMode(4))
+        assertEquals("Neve", br.com.songplus.companion.automation.BydAutoserviceBridge.decodeDriveMode(2, roadSurface = 2))
 
         // Energy modes (1=EV, 3=HEV on dev 1006, fid 734003254)
         assertEquals(1, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.EV_MODE).single().value)
@@ -286,7 +308,26 @@ class SongPlusLogicTest {
         assertEquals(2, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.SEAT_VENT_DRIVER, currentSeatVentLevel = 1).single().value)
         assertEquals(2, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.AC_MAX_COOL).size)
 
-        // Honest tx-6 reply parser: 00000001 accepted, ffffd8e5 (-10011) rejected!
+        // Honest tx-6 reply parser: 1-word native Parcel(00000001) & 2-word AIDL accepted, negative/rejected codes rejected!
+        val singleWordOk = br.com.songplus.companion.automation.BydAutoserviceBridge.parseWriteReply("Result: Parcel(00000001    '....')")
+        assertTrue(singleWordOk.first)
+        assertEquals(1, singleWordOk.second)
+
+        val singleWordZero = br.com.songplus.companion.automation.BydAutoserviceBridge.parseWriteReply("Result: Parcel(00000000    '....')")
+        assertTrue(singleWordZero.first)
+        assertEquals(0, singleWordZero.second)
+
+        val singleWordAmbig = br.com.songplus.companion.automation.BydAutoserviceBridge.parseWriteReply("Result: Parcel(ffffffff    '....')")
+        assertFalse(singleWordAmbig.first)
+        assertEquals(-1, singleWordAmbig.second)
+
+        val singleWordHardReject = br.com.songplus.companion.automation.BydAutoserviceBridge.parseWriteReply("Result: Parcel(ffffd8e5    '....')")
+        assertFalse(singleWordHardReject.first)
+        assertEquals(-10011, singleWordHardReject.second)
+
+        val noServiceErr = br.com.songplus.companion.automation.BydAutoserviceBridge.parseWriteReply("service: Service autoservice does not exist")
+        assertFalse(noServiceErr.first)
+
         val okReply = br.com.songplus.companion.automation.BydAutoserviceBridge.parseWriteReply("Result: Parcel(00000000 00000001   '........')")
         assertTrue(okReply.first)
         assertEquals(1, okReply.second)
@@ -721,6 +762,75 @@ class SongPlusLogicTest {
 
         bridge.readAutonomyQuick(priority = false)
         assertEquals(3, adb.commands.size)
+    }
+
+    @Test
+    fun vehicleController_handlesRealDiLinkSingleWordWriteRepliesAndDriveModeQuirks() = runTest {
+        prefs.applyOnlyInPark = false
+        prefs.ecoModeEnabled = true
+        prefs.driveMode = "Eco"
+        prefs.brakeFeel = "Sport"
+        prefs.laneAssistFeel = "Sport"
+        prefs.highRegenEnabled = true
+
+        val store = br.com.songplus.companion.data.VehicleStateStore()
+        val adb = FakeAdbClient(context) { cmd ->
+            when {
+                cmd.contains("@@W0") && cmd.contains("autoservice 6") -> ShellResult(
+                    0,
+                    "@@W0\nResult: Parcel(00000001    '....')\n@@W1\nResult: Parcel(00000001    '....')"
+                )
+                cmd.contains("autoservice 6") -> ShellResult(0, "Result: Parcel(00000001    '....')")
+                cmd.contains("@@driveMode") -> ShellResult(
+                    0,
+                    """
+                    @@driveMode
+                    Result: Parcel(00000000 00000001   '........')
+                    @@roadSurf
+                    Result: Parcel(00000000 00000001   '........')
+                    """.trimIndent()
+                )
+                cmd.contains("@@gear") -> ShellResult(0, "@@gear\nResult: Parcel(00000000 00000001   '........')")
+                cmd.contains("@@acPower") -> ShellResult(0, "@@acPower\nResult: Parcel(00000000 00000001   '........')")
+                else -> ShellResult(0, "@@proto\nCANFD")
+            }
+        }
+        val controller = BydVehicleController(adb, prefs, store)
+
+        // 1. Startup automations (Eco + Brake Sport + LKS Sport + Regen High) must ALL succeed on 1-word Parcel(00000001)
+        //    without falling back to settings put global key_eco_sport_state!
+        val startup = controller.applyStartupAutomations()
+        assertTrue("Startup automations should succeed:\n${startup.summary}", startup.success)
+        assertFalse(adb.commands.any { it.contains("key_eco_sport_state") })
+
+        // 2. Switching to Normal succeeds directly on 1-word Parcel(00000001) and survives ambiguous raw=1 telemetry poll
+        val normalRes = controller.executeAction(br.com.songplus.companion.automation.VehicleAction.DRIVE_MODE_NORMAL)
+        assertTrue(normalRes.success)
+        assertEquals("Normal", store.current.driveMode)
+        controller.refreshLiveTelemetry(priority = true)
+        assertEquals("Normal", store.current.driveMode)
+
+        // 3. Switching to Snow dispatches BOTH ENERGY_OPERATION_MODE_SET=4 and ENERGY_ROAD_SURFACE_MODE_SET=2
+        val snowRes = controller.executeAction(br.com.songplus.companion.automation.VehicleAction.DRIVE_MODE_SNOW)
+        assertTrue(snowRes.success)
+        assertEquals("Neve", store.current.driveMode)
+        assertTrue(adb.commands.any { it.contains("734003229 i32 4") && it.contains("977545 i32 2") })
+
+        // 4. SLW OFF readback accepts 0 (observed on DiLink 3.0 13.1.32.2608) even after an ambiguous -1 reply
+        val slwAdb = FakeAdbClient(context) { cmd ->
+            when {
+                cmd.contains("autoservice 6") -> ShellResult(0, "Result: Parcel(ffffffff    '....')")
+                cmd.contains("autoservice 5 i32 1038 i32 535834664") -> ShellResult(0, "Result: Parcel(00000000 00000000   '........')")
+                else -> ShellResult(0, "Result: Parcel(00000001    '....')")
+            }
+        }
+        val slwBridge = br.com.songplus.companion.automation.BydAutoserviceBridge(slwAdb, prefs)
+        val slwRes = slwBridge.executeWriteBatch(
+            slwBridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.SPEED_LIMIT_OFF),
+            actionLabel = "SPEED_LIMIT_OFF"
+        )
+        assertTrue(slwRes.accepted)
+        assertTrue(slwRes.summary.contains("confirmado"))
     }
 
     private fun registerFakeApp(pkg: String, activityName: String) {
