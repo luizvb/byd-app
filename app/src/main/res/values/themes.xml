@@ -18,6 +18,8 @@
         <item name="android:textColorPrimary">@color/obsidian_on_surface</item>
         <item name="android:textColorSecondary">@color/obsidian_on_surface_variant</item>
         <item name="android:colorBackground">@color/obsidian_bg</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="fontFamily">sans-serif</item>
         <item name="alertDialogTheme">@style/ThemeOverlay.SongPlus.AlertDialog</item>
     </style>
 
@@ -31,10 +33,38 @@
         <item name="android:textColorSecondary">@color/obsidian_on_surface_variant</item>
     </style>
 
-    <!-- Primary CTA: Emerald-teal surface with deep green high-contrast label -->
+    <!-- =================================================================== -->
+    <!-- Canonical HMI Typography Styles (Oceano & Obsidian shared roles)    -->
+    <!-- =================================================================== -->
+    <style name="TextAppearance.SongPlus.Eyebrow" parent="TextAppearance.AppCompat">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textSize">10.5sp</item>
+        <item name="android:letterSpacing">0.08</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+
+    <style name="TextAppearance.SongPlus.MonoTelemetry" parent="TextAppearance.AppCompat">
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:maxLines">1</item>
+    </style>
+
+    <style name="TextAppearance.SongPlus.DisplayNumeric" parent="TextAppearance.AppCompat">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:maxLines">1</item>
+    </style>
+
+    <!-- =================================================================== -->
+    <!-- Obsidian Graphite HMI Component Styles                              -->
+    <!-- =================================================================== -->
     <style name="Widget.SongPlus.Button.Primary" parent="Widget.MaterialComponents.Button.UnelevatedButton">
         <item name="backgroundTint">@null</item>
         <item name="android:background">@drawable/bg_btn_primary_obsidian</item>
+        <item name="android:fontFamily">sans-serif</item>
         <item name="android:textColor">@color/obsidian_on_primary</item>
         <item name="android:textAllCaps">false</item>
         <item name="android:textStyle">bold</item>
@@ -48,10 +78,10 @@
         <item name="rippleColor">#33003824</item>
     </style>
 
-    <!-- Secondary CTA: Elevated tonal carbon surface with crisp hairline border -->
     <style name="Widget.SongPlus.Button.Secondary" parent="Widget.MaterialComponents.Button.UnelevatedButton">
         <item name="backgroundTint">@null</item>
         <item name="android:background">@drawable/bg_btn_secondary_obsidian</item>
+        <item name="android:fontFamily">sans-serif</item>
         <item name="android:textColor">@color/obsidian_on_surface</item>
         <item name="android:textAllCaps">false</item>
         <item name="android:textStyle">bold</item>
@@ -66,6 +96,7 @@
     </style>
 
     <style name="Widget.SongPlus.Switch" parent="Widget.MaterialComponents.CompoundButton.Switch">
+        <item name="android:fontFamily">sans-serif</item>
         <item name="android:textColor">@color/obsidian_on_surface</item>
         <item name="android:textSize">13.5sp</item>
         <item name="trackTint">@color/switch_track_obsidian</item>
@@ -73,10 +104,49 @@
         <item name="android:minHeight">48dp</item>
     </style>
 
-    <!-- Ocean Translúcido button & switch styles (pill capsules matching SpatialSettings.html) -->
+    <style name="Widget.SongPlus.Obsidian.NavTab" parent="">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">36dp</item>
+        <item name="android:background">@drawable/bg_seg_inactive</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:drawablePadding">6dp</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:paddingLeft">12dp</item>
+        <item name="android:paddingRight">12dp</item>
+        <item name="android:textColor">@color/obsidian_on_surface_variant</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="Widget.SongPlus.Obsidian.FooterPill" parent="">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">36dp</item>
+        <item name="android:background">@drawable/bg_luxury_card</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:drawablePadding">6dp</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:paddingLeft">12dp</item>
+        <item name="android:paddingRight">12dp</item>
+        <item name="android:textColor">@color/obsidian_on_surface</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <!-- =================================================================== -->
+    <!-- Ocean Translúcido Spatial Component Styles                          -->
+    <!-- =================================================================== -->
     <style name="Widget.SongPlus.Button.Ocean.Cyan" parent="Widget.MaterialComponents.Button.UnelevatedButton">
         <item name="backgroundTint">@null</item>
         <item name="android:background">@drawable/bg_ocean_pill_cyan</item>
+        <item name="android:fontFamily">sans-serif</item>
         <item name="android:textColor">@color/ocean_deep</item>
         <item name="android:textAllCaps">false</item>
         <item name="android:textStyle">bold</item>
@@ -93,6 +163,7 @@
     <style name="Widget.SongPlus.Button.Ocean.Mint" parent="Widget.MaterialComponents.Button.UnelevatedButton">
         <item name="backgroundTint">@null</item>
         <item name="android:background">@drawable/bg_ocean_pill_mint</item>
+        <item name="android:fontFamily">sans-serif</item>
         <item name="android:textColor">@color/ocean_deep</item>
         <item name="android:textAllCaps">false</item>
         <item name="android:textStyle">bold</item>
@@ -109,6 +180,7 @@
     <style name="Widget.SongPlus.Button.Ocean.Ghost" parent="Widget.MaterialComponents.Button.UnelevatedButton">
         <item name="backgroundTint">@null</item>
         <item name="android:background">@drawable/bg_ocean_pill_ghost</item>
+        <item name="android:fontFamily">sans-serif</item>
         <item name="android:textColor">@color/ocean_ink</item>
         <item name="android:textAllCaps">false</item>
         <item name="android:textStyle">normal</item>
@@ -124,6 +196,7 @@
 
     <style name="Widget.SongPlus.Switch.Ocean" parent="Widget.MaterialComponents.CompoundButton.Switch">
         <item name="useMaterialThemeColors">false</item>
+        <item name="android:fontFamily">sans-serif</item>
         <item name="android:textColor">@color/ocean_ink</item>
         <item name="android:textSize">13.5sp</item>
         <item name="android:thumb">@drawable/ocean_switch_thumb</item>
@@ -132,5 +205,49 @@
         <item name="trackTint">@null</item>
         <item name="switchMinWidth">48dp</item>
         <item name="android:minHeight">46dp</item>
+    </style>
+
+    <style name="Widget.SongPlus.Ocean.NavTab" parent="">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">36dp</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:paddingLeft">15dp</item>
+        <item name="android:paddingRight">15dp</item>
+        <item name="android:textColor">@color/ocean_ink</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+
+    <style name="Widget.SongPlus.Ocean.DockPill" parent="">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">44dp</item>
+        <item name="android:background">@drawable/bg_ocean_pill_ghost</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:gravity">center</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:paddingLeft">15dp</item>
+        <item name="android:paddingRight">15dp</item>
+    </style>
+
+    <style name="Widget.SongPlus.Ocean.CategoryTab" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:background">@drawable/bg_ocean_nav_tab_inactive</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:drawablePadding">12dp</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:gravity">start|center_vertical</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:paddingLeft">16dp</item>
+        <item name="android:paddingRight">16dp</item>
+        <item name="android:textColor">@color/ocean_muted</item>
+        <item name="android:textSize">13.5sp</item>
     </style>
 </resources>

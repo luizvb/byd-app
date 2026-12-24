@@ -2,7 +2,6 @@ package br.com.songplus.companion.overlay
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -16,12 +15,14 @@ import android.widget.TextView
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.TripRecord
 import br.com.songplus.companion.data.VehicleSnapshot
+import br.com.songplus.companion.ui.HmiFonts
+import br.com.songplus.companion.ui.HmiUiUtils
+import br.com.songplus.companion.ui.ObsidianTokens
 import java.util.Locale
 
 /**
- * Manages optional draggable floating overlays over Waze / YouTube / CarPlay:
- * 1) Quick Button Pill (1-tap access to quick actions / Split / Alerts off)
- * 2) Telemetry Mini-Window (power kW, consumption, SoC %, EV range or charging status)
+ * Manages optional draggable floating overlays over Waze / YouTube / CarPlay,
+ * automatically harmonized with active Oceano Translúcido or Obsidian Graphite tokens.
  */
 class FloatingOverlayManager(private val context: Context) {
 
@@ -64,16 +65,18 @@ class FloatingOverlayManager(private val context: Context) {
         if (!canDrawOverlays() || windowManager == null) return false
         if (quickButtonView != null) return true
 
+        val p = ObsidianTokens.palette(context)
         val params = overlayLayoutParams(x = 32, y = 180)
         val pill = TextView(context).apply {
             text = "⚡ BYD Quick"
-            setTextColor(Color.parseColor("#082F49"))
+            setTextColor(p.onCyan)
             textSize = 13f
+            typeface = HmiFonts.SANS_BOLD
             setPadding(28, 16, 28, 16)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#38BDF8"))
+                setColor(p.cyan)
                 cornerRadius = 999f
-                setStroke(2, Color.parseColor("#80FFFFFF"))
+                setStroke(2, ObsidianTokens.withAlpha(p.onSurface, 128))
             }
             var initX = 0
             var initY = 0
@@ -131,22 +134,27 @@ class FloatingOverlayManager(private val context: Context) {
             return true
         }
 
+        val p = ObsidianTokens.palette(context)
         val params = overlayLayoutParams(x = 32, y = 260)
         val primary = TextView(context).apply {
-            setTextColor(Color.parseColor("#E1E2E9"))
+            setTextColor(p.onSurface)
             textSize = 13f
+            typeface = HmiFonts.MONO_BOLD
+            fontFeatureSettings = "tnum"
         }
         val secondary = TextView(context).apply {
-            setTextColor(Color.parseColor("#A9ABB2"))
+            setTextColor(p.onSurfaceVariant)
             textSize = 11f
+            typeface = HmiFonts.MONO_REGULAR
+            fontFeatureSettings = "tnum"
         }
         val box = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 14, 24, 14)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#E60B121E"))
-                cornerRadius = 24f
-                setStroke(2, Color.parseColor("#2E3036"))
+                setColor(p.modalBg)
+                cornerRadius = HmiUiUtils.dpF(context, if (p.isOcean) 20f else 12f)
+                setStroke(2, p.outlineVariant)
             }
             addView(primary)
             addView(secondary)
@@ -216,10 +224,6 @@ class FloatingOverlayManager(private val context: Context) {
     fun isTelemetryVisible(): Boolean = telemetryView != null
     fun isTripSummaryVisible(): Boolean = tripSummaryOverlayView != null
 
-    /**
-     * Displays a sleek Obsidian floating trip summary card over Waze / YouTube / Split Screen
-     * when the car shifts into P (Park) while the app is not in the foreground.
-     */
     fun showTripSummaryOverlay(
         record: TripRecord,
         prefs: AppPrefs,
@@ -229,6 +233,7 @@ class FloatingOverlayManager(private val context: Context) {
         if (!canDrawOverlays() || windowManager == null) return false
         hideTripSummaryOverlay()
 
+        val p = ObsidianTokens.palette(prefs.activeCockpitTheme)
         val ptBr = Locale("pt", "BR")
         val kmL = record.effectiveAvgKmPerL
         val consumptionTxt = when {
@@ -259,43 +264,51 @@ class FloatingOverlayManager(private val context: Context) {
             gravity = Gravity.CENTER
         }
 
+        val btnRadius = HmiUiUtils.dpF(context, if (p.isOcean) 999f else 8f)
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             minimumWidth = 440
             setPadding(36, 28, 36, 24)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F2111620"))
-                cornerRadius = 28f
-                setStroke(2, Color.parseColor("#38BDF8"))
+                setColor(p.modalBg)
+                cornerRadius = HmiUiUtils.dpF(context, p.cardRadiusDp)
+                setStroke(2, p.cyan)
             }
 
             addView(TextView(context).apply {
                 text = "Viagem encerrada · Modo P"
-                setTextColor(Color.parseColor("#E1E2E9"))
+                setTextColor(p.onSurface)
                 textSize = 16f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                typeface = HmiFonts.SANS_BOLD
             })
             addView(TextView(context).apply {
                 text = "${"%.1f".format(ptBr, record.distanceKm)} km · ${record.formattedDuration()}"
-                setTextColor(Color.parseColor("#A9ABB2"))
+                setTextColor(p.onSurfaceVariant)
+                typeface = HmiFonts.MONO_REGULAR
+                fontFeatureSettings = "tnum"
                 textSize = 12.5f
                 setPadding(0, 4, 0, 14)
             })
             addView(TextView(context).apply {
                 text = "Consumo: $consumptionTxt"
-                setTextColor(Color.parseColor("#38BDF8"))
+                setTextColor(p.cyan)
                 textSize = 14.5f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                typeface = HmiFonts.MONO_BOLD
+                fontFeatureSettings = "tnum"
             })
             addView(TextView(context).apply {
                 text = "Autonomia total: $rangeTxt"
-                setTextColor(Color.parseColor("#E1E2E9"))
+                setTextColor(p.onSurface)
+                typeface = HmiFonts.SANS_MEDIUM
+                fontFeatureSettings = "tnum"
                 textSize = 13.5f
                 setPadding(0, 6, 0, 2)
             })
             addView(TextView(context).apply {
                 text = "Custo: R$ ${"%.2f".format(ptBr, record.totalCostBrl)} · Economia: ${savingsSign}R$ ${"%.2f".format(ptBr, record.savingsVsGasBrl)}"
-                setTextColor(if (record.savingsVsGasBrl >= 0f) Color.parseColor("#4EDEA3") else Color.parseColor("#F59E0B"))
+                setTextColor(if (record.savingsVsGasBrl >= 0f) p.mint else p.warning)
+                typeface = HmiFonts.MONO_MEDIUM
+                fontFeatureSettings = "tnum"
                 textSize = 12.5f
                 setPadding(0, 2, 0, 16)
             })
@@ -306,12 +319,14 @@ class FloatingOverlayManager(private val context: Context) {
             }
             val btnClose = TextView(context).apply {
                 text = "Fechar"
-                setTextColor(Color.parseColor("#A9ABB2"))
+                setTextColor(p.onSurface)
                 textSize = 13f
+                typeface = HmiFonts.SANS_MEDIUM
                 setPadding(24, 12, 24, 12)
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#272A30"))
-                    cornerRadius = 16f
+                    setColor(if (p.isOcean) ObsidianTokens.OCEAN_PILL_FILL else p.surfaceHigh)
+                    cornerRadius = btnRadius
+                    setStroke(1, p.outlineVariant)
                 }
                 setOnClickListener {
                     hideTripSummaryOverlay()
@@ -320,13 +335,13 @@ class FloatingOverlayManager(private val context: Context) {
             }
             val btnDetails = TextView(context).apply {
                 text = "Ver detalhes"
-                setTextColor(Color.parseColor("#082F49"))
+                setTextColor(p.onPrimary)
                 textSize = 13f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                typeface = HmiFonts.SANS_BOLD
                 setPadding(26, 12, 26, 12)
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#38BDF8"))
-                    cornerRadius = 16f
+                    setColor(p.primary)
+                    cornerRadius = btnRadius
                 }
                 setOnClickListener {
                     hideTripSummaryOverlay()

@@ -253,7 +253,7 @@ object AdbWindowTool {
                             isNonFullscreenBounds(checked2.bounds, displayW, displayH)
                         )
                     val ok = if (isLiveResize) {
-                        resizeLog == "OK" && primarySplit
+                        resizeLog.startsWith("OK") && primarySplit
                     } else {
                         primarySplit && secondaryReady
                     }
@@ -869,7 +869,31 @@ object AdbWindowTool {
             )
             if (s2 == "OK") anyOk = true
         }
-        return if (anyOk) "OK" else dockedRes
+        if (anyOk) return "OK"
+
+        // Fallback (Android 10 / DiLink 3.0): shell `am stack resize <stackId> <l> <t> <r> <b>`
+        var shellOk = false
+        if (primary.stackOrRootId > 0) {
+            if (runShellCommand("am stack resize ${primary.stackOrRootId} ${r1.left} ${r1.top} ${r1.right} ${r1.bottom}")) {
+                shellOk = true
+            }
+        }
+        if (secondary.stackOrRootId > 0 && secondary.stackOrRootId != primary.stackOrRootId) {
+            if (runShellCommand("am stack resize ${secondary.stackOrRootId} ${r2.left} ${r2.top} ${r2.right} ${r2.bottom}")) {
+                shellOk = true
+            }
+        }
+        return if (shellOk) "OK_AM_STACK_RESIZE" else dockedRes
+    }
+
+    private fun runShellCommand(cmd: String): Boolean {
+        return runCatching {
+            val proc = Runtime.getRuntime().exec(arrayOf("sh", "-c", cmd))
+            val out = proc.inputStream.bufferedReader().readText()
+            val err = proc.errorStream.bufferedReader().readText()
+            val exit = proc.waitFor()
+            exit == 0 && !out.contains("Exception") && !err.contains("Exception") && !err.contains("Error")
+        }.getOrDefault(false)
     }
 
     private fun isSplitScreenMode(windowingMode: String?): Boolean {

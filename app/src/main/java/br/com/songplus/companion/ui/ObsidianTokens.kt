@@ -1,11 +1,60 @@
 package br.com.songplus.companion.ui
 
+import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import br.com.songplus.companion.R
+import br.com.songplus.companion.data.AppPrefs
+import br.com.songplus.companion.data.CockpitTheme
+import kotlin.math.roundToInt
 
 /**
- * Single source of truth for Obsidian Graphite HMI tokens in Kotlin code.
- * Matches Stitch project "App UI Modernization Overhaul" (12367769268150284243) and DESIGN.md.
+ * Semantic dual-template palette resolving every UI token for either:
+ * - [CockpitTheme.OCEAN_SPATIAL] (Oceano Translúcido — spatial glass & cyan/mint capsules)
+ * - [CockpitTheme.OBSIDIAN_DETAILED] (Obsidian Graphite — Precision Chamfer carbon surfaces)
+ */
+data class HmiPalette(
+    val theme: CockpitTheme,
+    val isOcean: Boolean,
+    val stageBg: Int,
+    val chromeBg: Int,
+    val modalBg: Int,
+    val surfaceCard: Int,
+    val surfaceLow: Int,
+    val surfaceHigh: Int,
+    val primary: Int,
+    val onPrimary: Int,
+    val secondary: Int,
+    val onSecondary: Int,
+    val cyan: Int,
+    val onCyan: Int,
+    val mint: Int,
+    val onMint: Int,
+    val warning: Int,
+    val error: Int,
+    val errorContainer: Int,
+    val onSurface: Int,
+    val onSurfaceVariant: Int,
+    val outline: Int,
+    val outlineVariant: Int,
+    val tonalActiveBg: Int,
+    val tonalDangerBg: Int,
+    val cardRadiusDp: Float,
+    val controlRadiusDp: Float,
+    val rowRadiusDp: Float,
+    val cardDrawableRes: Int,
+    val inputDrawableRes: Int,
+    val primaryBtnDrawableRes: Int,
+    val secondaryBtnDrawableRes: Int,
+    val segContainerDrawableRes: Int,
+    val segActiveDrawableRes: Int,
+    val segInactiveDrawableRes: Int
+)
+
+/**
+ * Single source of truth for Obsidian Graphite & Ocean Translúcido HMI tokens in Kotlin.
  */
 object ObsidianTokens {
     // Hex constants
@@ -41,11 +90,13 @@ object ObsidianTokens {
     const val OUTLINE_HEX = "#75777D"
     const val OUTLINE_VARIANT_HEX = "#2E3036"
 
-    // Parsed ARGB Int constants
+    // Parsed ARGB Int constants (Obsidian Graphite)
     val PRIMARY: Int = Color.parseColor(PRIMARY_HEX)
     val ON_PRIMARY: Int = Color.parseColor(ON_PRIMARY_HEX)
     val PRIMARY_CONTAINER: Int = Color.parseColor(PRIMARY_CONTAINER_HEX)
     val ON_PRIMARY_CONTAINER: Int = Color.parseColor(ON_PRIMARY_CONTAINER_HEX)
+    val TONAL_PRIMARY_BG: Int = Color.parseColor("#162922")
+    val TONAL_DANGER_BG: Int = Color.parseColor("#2C1618")
 
     val SECONDARY: Int = Color.parseColor(SECONDARY_HEX)
     val ON_SECONDARY: Int = Color.parseColor(ON_SECONDARY_HEX)
@@ -74,21 +125,112 @@ object ObsidianTokens {
     val OUTLINE: Int = Color.parseColor(OUTLINE_HEX)
     val OUTLINE_VARIANT: Int = Color.parseColor(OUTLINE_VARIANT_HEX)
 
-    // Ocean Translúcido palette (default Cockpit theme)
+    // Ocean Translúcido palette (aligned 1:1 with colors.xml)
     val OCEAN_DEEP: Int = Color.parseColor("#061325")
-    val OCEAN_GLASS: Int = Color.parseColor("#C70C1D36")
+    val OCEAN_GLASS: Int = Color.parseColor("#CC0C1D36")
+    val OCEAN_MODAL_BG: Int = Color.parseColor("#F00A1A30")
+    val OCEAN_SURFACE_LOW: Int = Color.parseColor("#1494D2FF")
+    val OCEAN_SURFACE_HIGH: Int = Color.parseColor("#2494D2FF")
+    val OCEAN_TONAL_ACTIVE: Int = Color.parseColor("#2922D3EE")
+    val OCEAN_TONAL_DANGER: Int = Color.parseColor("#3393000A")
     val OCEAN_BORDER: Int = Color.parseColor("#3894D2FF")
+    val OCEAN_BORDER_SUBTLE: Int = Color.parseColor("#2294D2FF")
     val OCEAN_CYAN: Int = Color.parseColor("#22D3EE")
     val OCEAN_MINT: Int = Color.parseColor("#34D399")
     val OCEAN_INK: Int = Color.parseColor("#F0F9FF")
     val OCEAN_MUTED: Int = Color.parseColor("#94A3B8")
+    val OCEAN_PILL_FILL: Int = Color.parseColor("#1AFFFFFF")
 
-    // Precision Chamfer shape tokens (dp)
+    // Shape tokens (dp)
     const val RADIUS_SM_DP = 6f
     const val RADIUS_CONTROL_DP = 8f
     const val RADIUS_CARD_DP = 12f
     const val RADIUS_LG_DP = 16f
+    const val RADIUS_OCEAN_BTN_DP = 14f
+    const val RADIUS_OCEAN_CARD_DP = 24f
     const val RADIUS_FULL_DP = 999f
+
+    val PALETTE_OCEAN = HmiPalette(
+        theme = CockpitTheme.OCEAN_SPATIAL,
+        isOcean = true,
+        stageBg = OCEAN_DEEP,
+        chromeBg = OCEAN_DEEP,
+        modalBg = OCEAN_MODAL_BG,
+        surfaceCard = OCEAN_GLASS,
+        surfaceLow = OCEAN_SURFACE_LOW,
+        surfaceHigh = OCEAN_SURFACE_HIGH,
+        primary = OCEAN_CYAN,
+        onPrimary = OCEAN_DEEP,
+        secondary = SECONDARY,
+        onSecondary = ON_SECONDARY,
+        cyan = OCEAN_CYAN,
+        onCyan = OCEAN_DEEP,
+        mint = OCEAN_MINT,
+        onMint = OCEAN_DEEP,
+        warning = WARNING,
+        error = ERROR,
+        errorContainer = ERROR_CONTAINER,
+        onSurface = OCEAN_INK,
+        onSurfaceVariant = OCEAN_MUTED,
+        outline = OCEAN_MUTED,
+        outlineVariant = OCEAN_BORDER,
+        tonalActiveBg = OCEAN_TONAL_ACTIVE,
+        tonalDangerBg = TONAL_DANGER_BG,
+        cardRadiusDp = RADIUS_OCEAN_CARD_DP,
+        controlRadiusDp = RADIUS_LG_DP,
+        rowRadiusDp = RADIUS_OCEAN_BTN_DP,
+        cardDrawableRes = R.drawable.bg_ocean_glass_card,
+        inputDrawableRes = R.drawable.bg_ocean_input,
+        primaryBtnDrawableRes = R.drawable.bg_ocean_pill_cyan,
+        secondaryBtnDrawableRes = R.drawable.bg_ocean_pill_ghost,
+        segContainerDrawableRes = R.drawable.bg_ocean_seg_track,
+        segActiveDrawableRes = R.drawable.bg_ocean_btn_cyan_sm,
+        segInactiveDrawableRes = 0
+    )
+
+    val PALETTE_OBSIDIAN = HmiPalette(
+        theme = CockpitTheme.OBSIDIAN_DETAILED,
+        isOcean = false,
+        stageBg = SURFACE,
+        chromeBg = BG,
+        modalBg = SURFACE_CARD,
+        surfaceCard = SURFACE_CARD,
+        surfaceLow = SURFACE_LOW,
+        surfaceHigh = SURFACE_HIGH,
+        primary = PRIMARY,
+        onPrimary = ON_PRIMARY,
+        secondary = SECONDARY,
+        onSecondary = ON_SECONDARY,
+        cyan = EV_CYAN,
+        onCyan = ON_EV_CYAN,
+        mint = PRIMARY,
+        onMint = ON_PRIMARY,
+        warning = WARNING,
+        error = ERROR,
+        errorContainer = ERROR_CONTAINER,
+        onSurface = ON_SURFACE,
+        onSurfaceVariant = ON_SURFACE_VARIANT,
+        outline = OUTLINE,
+        outlineVariant = OUTLINE_VARIANT,
+        tonalActiveBg = TONAL_PRIMARY_BG,
+        tonalDangerBg = TONAL_DANGER_BG,
+        cardRadiusDp = RADIUS_CARD_DP,
+        controlRadiusDp = RADIUS_CONTROL_DP,
+        rowRadiusDp = RADIUS_CONTROL_DP,
+        cardDrawableRes = R.drawable.bg_luxury_card,
+        inputDrawableRes = R.drawable.bg_input_obsidian,
+        primaryBtnDrawableRes = R.drawable.bg_btn_primary_obsidian,
+        secondaryBtnDrawableRes = R.drawable.bg_btn_secondary_obsidian,
+        segContainerDrawableRes = R.drawable.bg_seg_container,
+        segActiveDrawableRes = R.drawable.bg_seg_active,
+        segInactiveDrawableRes = R.drawable.bg_seg_inactive
+    )
+
+    fun palette(theme: CockpitTheme): HmiPalette =
+        if (theme == CockpitTheme.OCEAN_SPATIAL) PALETTE_OCEAN else PALETTE_OBSIDIAN
+
+    fun palette(context: Context): HmiPalette =
+        palette(AppPrefs(context).activeCockpitTheme)
 
     fun withAlpha(color: Int, alpha: Int): Int =
         Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
@@ -105,5 +247,32 @@ object ObsidianTokens {
         if (strokeColor != null && strokeWidthPx > 0) {
             setStroke(strokeWidthPx, strokeColor)
         }
+    }
+
+    fun rippleSurface(
+        context: Context,
+        fillColor: Int,
+        strokeColor: Int? = OUTLINE_VARIANT,
+        radiusDp: Float = RADIUS_CONTROL_DP,
+        strokeWidthDp: Float = 1f,
+        rippleColor: Int = withAlpha(PRIMARY, 42)
+    ): RippleDrawable {
+        val density = context.resources.displayMetrics.density
+        val radiusPx = radiusDp * density
+        val strokePx = (strokeWidthDp * density).roundToInt().coerceAtLeast(1)
+        val content = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx
+            setColor(fillColor)
+            if (strokeColor != null && strokeWidthDp > 0f) {
+                setStroke(strokePx, strokeColor)
+            }
+        }
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx
+            setColor(Color.WHITE)
+        }
+        return RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
     }
 }

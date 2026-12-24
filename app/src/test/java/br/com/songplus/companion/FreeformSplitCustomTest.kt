@@ -582,4 +582,98 @@ class FreeformSplitCustomTest {
         btnNative.performClick()
         assertEquals(FreeformSplitManager.MODE_NATIVE, prefs.splitMode)
     }
+
+    @Test
+    fun statusBarOverscanCommands_preserveBottomNavBarOverscanWhenActive() {
+        assertEquals(
+            "wm overscan 0,-48,0,0",
+            br.com.songplus.companion.overlay.SystemNavBarController.buildHideStatusBarOverscanCommand(
+                statusBarHeightPx = 48,
+                customNavBarEnabled = false,
+                systemNavBarHideMode = br.com.songplus.companion.overlay.SystemNavBarController.HIDE_MODE_IMMERSIVE,
+                systemNavBarOverscanPx = 90
+            )
+        )
+        assertEquals(
+            "wm overscan reset",
+            br.com.songplus.companion.overlay.SystemNavBarController.buildRestoreStatusBarOverscanCommand(
+                customNavBarEnabled = false,
+                systemNavBarHideMode = br.com.songplus.companion.overlay.SystemNavBarController.HIDE_MODE_OVERSCAN,
+                systemNavBarOverscanPx = 90
+            )
+        )
+        assertEquals(
+            "wm overscan 0,-48,0,-90",
+            br.com.songplus.companion.overlay.SystemNavBarController.buildHideStatusBarOverscanCommand(
+                statusBarHeightPx = 48,
+                customNavBarEnabled = true,
+                systemNavBarHideMode = br.com.songplus.companion.overlay.SystemNavBarController.HIDE_MODE_OVERSCAN,
+                systemNavBarOverscanPx = 90
+            )
+        )
+        assertEquals(
+            "wm overscan 0,0,0,-90",
+            br.com.songplus.companion.overlay.SystemNavBarController.buildRestoreStatusBarOverscanCommand(
+                customNavBarEnabled = true,
+                systemNavBarHideMode = br.com.songplus.companion.overlay.SystemNavBarController.HIDE_MODE_OVERSCAN,
+                systemNavBarOverscanPx = 90
+            )
+        )
+    }
+
+    @Test
+    fun amStackResizeHelper_andBoundsDriftDetection_workAsExpected() {
+        val target = WindowRect(0, 80, 1344, 990)
+        assertEquals("am stack resize 7 0 80 1344 990", FreeformSplitManager.buildAmStackResizeCommand(7, target))
+        assertFalse(FreeformSplitManager.areBoundsDrifted(WindowRect(0, 80, 1340, 990), target))
+        assertTrue(FreeformSplitManager.areBoundsDrifted(WindowRect(0, 80, 960, 990), target))
+        assertFalse(FreeformSplitManager.areBoundsDrifted(null, target))
+    }
+
+    @Test
+    fun stickySplitMonitor_restoresOverscanOnLeaveAndReappliesDriftedBoundsOnReturn() = runTest {
+        registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
+        registerLauncherApp("com.google.android.youtube", "com.google.android.youtube.HomeActivity")
+        prefs.splitMode = FreeformSplitManager.MODE_NATIVE
+        prefs.splitHideStatusBar = true
+
+        val driftedStackDump = """
+            Stack id=3 bounds=[0,80][960,990] displayId=0 userId=0
+              configuration={1.0 ?mcc?mnc [pt_BR] mWindowingMode=split-screen-primary}
+              taskId=10: com.waze/com.waze.FreeMapAppActivity bounds=[0,80][960,990]
+            Stack id=4 bounds=[960,80][1920,990] displayId=0 userId=0
+              configuration={1.0 ?mcc?mnc [pt_BR] mWindowingMode=split-screen-secondary}
+              taskId=11: com.google.android.youtube/com.google.android.youtube.HomeActivity bounds=[960,80][1920,990]
+        """.trimIndent()
+
+        val fakeAdb = FakeAdb(context) { cmd ->
+            when {
+                cmd == "wm size" -> ShellResult(0, "Physical size: 1920x1080")
+                cmd.contains("AdbWindowTool native_dock") -> ShellResult(0, "OK_NATIVE_DOCK\nAPP1: com.waze#10")
+                cmd.contains("AdbWindowTool native_split") -> ShellResult(
+                    0,
+                    "OK_NATIVE_SPLIT\nAPP1: com.waze#10 stack#3 mode=split-screen-primary\nAPP2: com.google.android.youtube#11 stack#4 mode=split-screen-secondary"
+                )
+                cmd == "am stack list" -> ShellResult(0, driftedStackDump)
+                else -> ShellResult(0, "ok")
+            }
+        }
+
+        val manager = FreeformSplitManager(context, fakeAdb, prefs)
+        val res = manager.launchCustomSplit("com.waze", "com.google.android.youtube", ratioPercent = 70)
+        assertTrue(res.success)
+        assertTrue(fakeAdb.commands.any { it.startsWith("wm overscan 0,-") })
+
+        // Leaving both split apps resets overscan
+        fakeAdb.commands.clear()
+        manager.onForegroundPackageChanged("com.other.app")
+        assertTrue(fakeAdb.commands.any { it == "wm overscan reset" })
+
+        // Returning to a split app re-applies overscan and re-applies drifted bounds via `am stack resize`
+        fakeAdb.commands.clear()
+        manager.onForegroundPackageChanged("com.waze")
+        assertTrue(fakeAdb.commands.any { it.startsWith("wm overscan 0,-") })
+        assertTrue(fakeAdb.commands.any { it.startsWith("am stack resize 3 ") })
+        assertTrue(fakeAdb.commands.any { it.startsWith("am stack resize 4 ") })
+    }
 }

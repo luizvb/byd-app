@@ -6,254 +6,10 @@
     android:background="@color/obsidian_surface"
     android:orientation="vertical">
 
-    <!-- Unified Top Status & Navigation Bar -->
-    <LinearLayout
+    <!-- Shared Canonical Top Status & Navigation Bar (Obsidian Template) -->
+    <include
         android:id="@+id/obsidianTopBar"
-        android:layout_width="match_parent"
-        android:layout_height="54dp"
-        android:background="@color/obsidian_bg"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="16dp">
-
-        <!-- Left: Car Icon Box + Greeting + Live Gear Status -->
-        <LinearLayout
-            android:id="@+id/btnGreetingArea"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:defaultFocusHighlightEnabled="false"
-            android:gravity="center_vertical"
-            android:minWidth="0dp"
-            android:orientation="horizontal">
-
-            <FrameLayout
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:background="@drawable/bg_btn_secondary_obsidian">
-
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:layout_gravity="center"
-                    android:contentDescription="Veículo"
-                    android:src="@drawable/ic_car_front"
-                    android:tint="@color/obsidian_primary" />
-            </FrameLayout>
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:layout_weight="1"
-                android:minWidth="0dp"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/tvGreeting"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="Boa noite, Motorista"
-                    android:textColor="@color/obsidian_on_surface"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvLiveMotionStatus"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:letterSpacing="0.04"
-                    android:maxLines="1"
-                    android:text="P · ESTACIONADO · SONG PLUS DM-i 2024"
-                    android:textColor="@color/obsidian_on_surface_variant"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- Center: Primary Shell Navigation Rail -->
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginHorizontal="10dp"
-            android:background="@drawable/bg_seg_container"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:padding="3dp">
-
-            <TextView
-                android:id="@+id/btnNavCockpit"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:background="@drawable/bg_seg_active"
-                android:drawablePadding="6dp"
-                android:drawableStart="@drawable/ic_speed"
-                android:drawableTint="@color/obsidian_on_primary"
-                android:gravity="center"
-                android:maxLines="1"
-                android:paddingHorizontal="12dp"
-                android:text="Cockpit"
-                android:textColor="@color/obsidian_on_primary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnToggleBoard"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginStart="2dp"
-                android:background="@drawable/bg_seg_inactive"
-                android:drawablePadding="6dp"
-                android:drawableStart="@drawable/ic_widgets"
-                android:drawableTint="@color/obsidian_on_surface_variant"
-                android:gravity="center"
-                android:maxLines="1"
-                android:paddingHorizontal="12dp"
-                android:text="Widgets"
-                android:textColor="@color/obsidian_on_surface_variant"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnNavClimate"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginStart="2dp"
-                android:background="@drawable/bg_seg_inactive"
-                android:drawablePadding="6dp"
-                android:drawableStart="@drawable/ic_climate"
-                android:drawableTint="@color/obsidian_on_surface_variant"
-                android:gravity="center"
-                android:maxLines="1"
-                android:paddingHorizontal="12dp"
-                android:text="Clima"
-                android:textColor="@color/obsidian_on_surface_variant"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnOpenRouteMap"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginStart="2dp"
-                android:background="@drawable/bg_seg_inactive"
-                android:drawablePadding="6dp"
-                android:drawableStart="@drawable/ic_map"
-                android:drawableTint="@color/obsidian_on_surface_variant"
-                android:gravity="center"
-                android:maxLines="1"
-                android:paddingHorizontal="12dp"
-                android:text="Mapa"
-                android:textColor="@color/obsidian_on_surface_variant"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnOpenSettings"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginStart="2dp"
-                android:background="@drawable/bg_seg_inactive"
-                android:drawablePadding="6dp"
-                android:drawableStart="@drawable/ic_tune"
-                android:drawableTint="@color/obsidian_on_surface_variant"
-                android:gravity="center"
-                android:maxLines="1"
-                android:paddingHorizontal="12dp"
-                android:text="Config"
-                android:textColor="@color/obsidian_on_surface_variant"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <!-- Right: Live Telemetry Pill & Quick System Actions -->
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="end|center_vertical"
-            android:orientation="horizontal">
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:background="@drawable/bg_seg_container"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="10dp">
-
-                <TextView
-                    android:id="@+id/tvTopTemp"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:fontFeatureSettings="tnum"
-                    android:text="31°C"
-                    android:textColor="@color/obsidian_on_surface"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="7dp"
-                    android:text="|"
-                    android:textColor="@color/obsidian_outline_variant"
-                    android:textSize="12sp" />
-
-                <TextClock
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:fontFeatureSettings="tnum"
-                    android:format12Hour="HH:mm"
-                    android:format24Hour="HH:mm"
-                    android:textColor="@color/obsidian_on_surface"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/btnProfilePill"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_luxury_card"
-                android:gravity="center"
-                android:paddingHorizontal="10dp"
-                android:text="P1 ▾"
-                android:textColor="@color/obsidian_on_surface"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <ImageView
-                android:id="@+id/btnVoice"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_luxury_card"
-                android:contentDescription="Comando de voz PT-BR"
-                android:padding="8dp"
-                android:src="@drawable/ic_mic"
-                android:tint="@color/obsidian_primary" />
-
-            <TextView
-                android:id="@+id/btnBydHome"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_luxury_card"
-                android:gravity="center"
-                android:paddingHorizontal="10dp"
-                android:text="BYD"
-                android:textColor="@color/obsidian_on_surface_variant"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-    </LinearLayout>
+        layout="@layout/view_obsidian_top_bar" />
 
     <View
         android:id="@+id/obsidianTopDivider"
@@ -267,20 +23,21 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
+        <!-- Single Shared Ocean Stage Backdrop (reused across Cockpit, Widgets & Climate; zero duplicate 1080p bitmaps) -->
+        <ImageView
+            android:id="@+id/ivOceanHeroCar"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="BYD Song Plus DM-i em Píer Noturno"
+            android:scaleType="centerCrop"
+            android:src="@drawable/byd_song_plus_ocean" />
+
         <!-- VIEW 0: OCEAN TRANSLÚCIDO SPATIAL 3D COCKPIT (Default Theme) -->
         <FrameLayout
             android:id="@+id/oceanSpatialCockpitContainer"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@color/ocean_deep">
-
-            <ImageView
-                android:id="@+id/ivOceanHeroCar"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:contentDescription="BYD Song Plus DM-i em Píer Noturno"
-                android:scaleType="centerCrop"
-                android:src="@drawable/byd_song_plus_ocean" />
+            android:background="@android:color/transparent">
 
             <View
                 android:layout_width="match_parent"
@@ -302,10 +59,10 @@
                     android:gravity="top"
                     android:orientation="horizontal">
 
-                    <!-- Top-Left: Autonomy & Power Pod -->
+                    <!-- Top-Left: Autonomy & Power Pod (Expandable) -->
                     <LinearLayout
                         android:id="@+id/cardOceanAutonomy"
-                        android:layout_width="300dp"
+                        android:layout_width="320dp"
                         android:layout_height="wrap_content"
                         android:background="@drawable/bg_ocean_glass_card"
                         android:clickable="true"
@@ -372,6 +129,19 @@
                                     android:textColor="@color/ocean_muted"
                                     android:textSize="11sp" />
                             </LinearLayout>
+
+                            <ImageView
+                                android:id="@+id/btnOceanAutonomyExpand"
+                                android:layout_width="26dp"
+                                android:layout_height="26dp"
+                                android:layout_marginStart="8dp"
+                                android:background="@drawable/bg_ocean_pill_ghost"
+                                android:clickable="true"
+                                android:contentDescription="Expandir detalhes de autonomia, consumo e assistência"
+                                android:focusable="true"
+                                android:padding="4dp"
+                                android:src="@drawable/ic_arrow_down"
+                                android:tint="@color/ocean_cyan" />
                         </LinearLayout>
 
                         <LinearLayout
@@ -427,7 +197,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="6dp"
                             android:layout_marginTop="10dp"
-                            android:background="@drawable/bg_ocean_bar_track"
+                            android:background="@drawable/bg_ocean_pill_ghost"
                             android:orientation="horizontal">
 
                             <View
@@ -435,14 +205,14 @@
                                 android:layout_width="0dp"
                                 android:layout_height="match_parent"
                                 android:layout_weight="18"
-                                android:background="@drawable/bg_ocean_bar_ev" />
+                                android:background="@drawable/bg_ocean_pill_cyan" />
 
                             <View
                                 android:id="@+id/barOceanFuelProgress"
                                 android:layout_width="0dp"
                                 android:layout_height="match_parent"
                                 android:layout_weight="74"
-                                android:background="@drawable/bg_ocean_bar_fuel" />
+                                android:background="@drawable/bg_ocean_pill_mint" />
 
                             <View
                                 android:id="@+id/barOceanEmptyProgress"
@@ -482,6 +252,333 @@
                                 android:textColor="@color/ocean_muted"
                                 android:textSize="11sp" />
                         </LinearLayout>
+
+                        <!-- Expandable Autonomy Details: Consumption, Battery Save & Lane Assist -->
+                        <LinearLayout
+                            android:id="@+id/oceanAutonomyDetails"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:visibility="gone">
+
+                            <View
+                                android:layout_width="match_parent"
+                                android:layout_height="1dp"
+                                android:layout_marginTop="12dp"
+                                android:layout_marginBottom="10dp"
+                                android:background="@color/ocean_divider" />
+
+                            <!-- Consumption Breakdown Row 1 -->
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:baselineAligned="false"
+                                android:orientation="horizontal">
+
+                                <LinearLayout
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="6dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_ocean_btn_ghost_sm"
+                                    android:orientation="vertical"
+                                    android:paddingHorizontal="10dp"
+                                    android:paddingVertical="7dp">
+
+                                    <TextView
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:maxLines="1"
+                                        android:text="Consumo Elétrico"
+                                        android:textColor="@color/ocean_muted"
+                                        android:textSize="10sp" />
+
+                                    <TextView
+                                        android:id="@+id/tvOceanElecRate"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:fontFamily="monospace"
+                                        android:fontFeatureSettings="tnum"
+                                        android:maxLines="1"
+                                        android:text="14,2 kWh/100km"
+                                        android:textColor="@color/ocean_cyan"
+                                        android:textSize="11sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
+
+                                <LinearLayout
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_ocean_btn_ghost_sm"
+                                    android:orientation="vertical"
+                                    android:paddingHorizontal="10dp"
+                                    android:paddingVertical="7dp">
+
+                                    <TextView
+                                        android:id="@+id/tvOceanBatteryCapLabel"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:maxLines="1"
+                                        android:text="Blade (18,3 kWh)"
+                                        android:textColor="@color/ocean_muted"
+                                        android:textSize="10sp" />
+
+                                    <TextView
+                                        android:id="@+id/tvOceanBatteryKwh"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:fontFamily="monospace"
+                                        android:fontFeatureSettings="tnum"
+                                        android:maxLines="1"
+                                        android:text="3,3 kWh rest."
+                                        android:textColor="@color/ocean_mint"
+                                        android:textSize="11sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
+                            </LinearLayout>
+
+                            <!-- Consumption Breakdown Row 2 -->
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:baselineAligned="false"
+                                android:orientation="horizontal">
+
+                                <LinearLayout
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="6dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_ocean_btn_ghost_sm"
+                                    android:orientation="vertical"
+                                    android:paddingHorizontal="10dp"
+                                    android:paddingVertical="7dp">
+
+                                    <TextView
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:maxLines="1"
+                                        android:text="Custo estimado"
+                                        android:textColor="@color/ocean_muted"
+                                        android:textSize="10sp" />
+
+                                    <TextView
+                                        android:id="@+id/tvOceanCostPerKm"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:fontFamily="monospace"
+                                        android:fontFeatureSettings="tnum"
+                                        android:maxLines="1"
+                                        android:text="R$ 0,32/km"
+                                        android:textColor="@color/ocean_ink"
+                                        android:textSize="11sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
+
+                                <LinearLayout
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_ocean_btn_ghost_sm"
+                                    android:orientation="vertical"
+                                    android:paddingHorizontal="10dp"
+                                    android:paddingVertical="7dp">
+
+                                    <TextView
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:maxLines="1"
+                                        android:text="Média 50 km"
+                                        android:textColor="@color/ocean_muted"
+                                        android:textSize="10sp" />
+
+                                    <TextView
+                                        android:id="@+id/tvOceanAvg50Km"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:fontFamily="monospace"
+                                        android:fontFeatureSettings="tnum"
+                                        android:maxLines="1"
+                                        android:text="19,2 km/L"
+                                        android:textColor="@color/ocean_mint"
+                                        android:textSize="11sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
+                            </LinearLayout>
+
+                            <!-- Save de Bateria (Meta SoC) -->
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:letterSpacing="0.06"
+                                    android:maxLines="1"
+                                    android:text="SAVE DE BATERIA (META SOC)"
+                                    android:textColor="@color/ocean_muted"
+                                    android:textSize="9.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="monospace"
+                                    android:text="SOC"
+                                    android:textColor="@color/ocean_cyan"
+                                    android:textSize="9.5sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="34dp"
+                                android:layout_marginTop="5dp"
+                                android:background="@drawable/bg_ocean_seg_track"
+                                android:orientation="horizontal"
+                                android:padding="3dp">
+
+                                <TextView
+                                    android:id="@+id/btnOceanSocOff"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_ocean_btn_cyan_sm"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:text="Off"
+                                    android:textColor="@color/ocean_deep"
+                                    android:textSize="11sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/btnOceanSoc30"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:text="30%"
+                                    android:textColor="@color/ocean_muted"
+                                    android:textSize="11sp" />
+
+                                <TextView
+                                    android:id="@+id/btnOceanSoc50"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:text="50%"
+                                    android:textColor="@color/ocean_muted"
+                                    android:textSize="11sp" />
+
+                                <TextView
+                                    android:id="@+id/btnOceanSoc70"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:text="70%"
+                                    android:textColor="@color/ocean_muted"
+                                    android:textSize="11sp" />
+                            </LinearLayout>
+
+                            <!-- Assistência de Faixa (Desligar / Aviso / Manutenção / Ambos) -->
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:letterSpacing="0.06"
+                                android:maxLines="1"
+                                android:text="ASSISTÊNCIA DE FAIXA"
+                                android:textColor="@color/ocean_muted"
+                                android:textSize="9.5sp"
+                                android:textStyle="bold" />
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="34dp"
+                                android:layout_marginTop="5dp"
+                                android:background="@drawable/bg_ocean_seg_track"
+                                android:orientation="horizontal"
+                                android:padding="3dp">
+
+                                <TextView
+                                    android:id="@+id/btnOceanLaneOff"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_ocean_btn_cyan_sm"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:text="Desligar"
+                                    android:textColor="@color/ocean_deep"
+                                    android:textSize="10.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/btnOceanLaneWarn"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:text="Aviso"
+                                    android:textColor="@color/ocean_muted"
+                                    android:textSize="10.5sp" />
+
+                                <TextView
+                                    android:id="@+id/btnOceanLaneKeep"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:text="Manut."
+                                    android:textColor="@color/ocean_muted"
+                                    android:textSize="10.5sp" />
+
+                                <TextView
+                                    android:id="@+id/btnOceanLaneBoth"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:text="Ambos"
+                                    android:textColor="@color/ocean_muted"
+                                    android:textSize="10.5sp" />
+                            </LinearLayout>
+                        </LinearLayout>
                     </LinearLayout>
 
                     <View
@@ -489,88 +586,10 @@
                         android:layout_height="1dp"
                         android:layout_weight="1" />
 
-                    <!-- Top-Center: Minimalist Spatial Pill Nav -->
-                    <LinearLayout
+                    <!-- Top-Center: Shared Canonical 5-Tab Spatial Pill Nav -->
+                    <include
                         android:id="@+id/oceanNavPill"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:background="@drawable/bg_ocean_glass_pill"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal"
-                        android:padding="6dp">
-
-                        <TextView
-                            android:id="@+id/btnOceanNavCockpit"
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:background="@drawable/bg_ocean_pill_cyan"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center"
-                            android:maxLines="1"
-                            android:paddingHorizontal="18dp"
-                            android:text="Cockpit"
-                            android:textColor="@color/ocean_deep"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/btnOceanNavWidgets"
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:layout_marginStart="2dp"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center"
-                            android:maxLines="1"
-                            android:paddingHorizontal="14dp"
-                            android:text="Widgets"
-                            android:textColor="@color/ocean_ink"
-                            android:textSize="13sp" />
-
-                        <TextView
-                            android:id="@+id/btnOceanNavClimate"
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:layout_marginStart="2dp"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:fontFeatureSettings="tnum"
-                            android:gravity="center"
-                            android:maxLines="1"
-                            android:paddingHorizontal="14dp"
-                            android:text="Clima 22°C"
-                            android:textColor="@color/ocean_ink"
-                            android:textSize="13sp" />
-
-                        <TextView
-                            android:id="@+id/btnOceanNavMap"
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:layout_marginStart="2dp"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center"
-                            android:maxLines="1"
-                            android:paddingHorizontal="14dp"
-                            android:text="Mapa"
-                            android:textColor="@color/ocean_ink"
-                            android:textSize="13sp" />
-
-                        <TextView
-                            android:id="@+id/btnOceanNavSettings"
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:layout_marginStart="2dp"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center"
-                            android:maxLines="1"
-                            android:paddingHorizontal="14dp"
-                            android:text="Config"
-                            android:textColor="@color/ocean_ink"
-                            android:textSize="13sp" />
-                    </LinearLayout>
+                        layout="@layout/view_ocean_nav_pill" />
 
                     <View
                         android:layout_width="0dp"
@@ -778,210 +797,10 @@
                     android:clickable="true"
                     android:focusable="true" />
 
-                <!-- Bottom Floating Spatial Dock -->
-                <LinearLayout
+                <!-- Shared Canonical Bottom Floating Spatial Dock -->
+                <include
                     android:id="@+id/oceanBottomDock"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center_horizontal"
-                    android:background="@drawable/bg_ocean_glass_pill"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="14dp"
-                    android:paddingVertical="8dp">
-
-                    <LinearLayout
-                        android:id="@+id/btnOceanWindows"
-                        android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:background="@drawable/bg_ocean_pill_ghost"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:orientation="horizontal"
-                        android:paddingHorizontal="16dp">
-
-                        <ImageView
-                            android:id="@+id/ivOceanWindows"
-                            android:layout_width="18dp"
-                            android:layout_height="18dp"
-                            android:contentDescription="Vidros"
-                            android:src="@drawable/ic_window"
-                            android:tint="@color/ocean_cyan" />
-
-                        <TextView
-                            android:id="@+id/tvOceanWindows"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="8dp"
-                            android:maxLines="1"
-                            android:text="Vidros"
-                            android:textColor="@color/ocean_ink"
-                            android:textSize="13sp" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/btnOceanSunroof"
-                        android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:layout_marginStart="8dp"
-                        android:background="@drawable/bg_ocean_pill_ghost"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:orientation="horizontal"
-                        android:paddingHorizontal="16dp">
-
-                        <ImageView
-                            android:id="@+id/ivOceanSunroof"
-                            android:layout_width="18dp"
-                            android:layout_height="18dp"
-                            android:contentDescription="Teto"
-                            android:src="@drawable/ic_sunroof"
-                            android:tint="@color/ocean_cyan" />
-
-                        <TextView
-                            android:id="@+id/tvOceanSunroof"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="8dp"
-                            android:maxLines="1"
-                            android:text="Teto"
-                            android:textColor="@color/ocean_ink"
-                            android:textSize="13sp" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/btnOceanTrunk"
-                        android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:layout_marginStart="8dp"
-                        android:background="@drawable/bg_ocean_pill_ghost"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:orientation="horizontal"
-                        android:paddingHorizontal="16dp">
-
-                        <ImageView
-                            android:id="@+id/ivOceanTrunk"
-                            android:layout_width="18dp"
-                            android:layout_height="18dp"
-                            android:contentDescription="Malas"
-                            android:src="@drawable/ic_trunk"
-                            android:tint="@color/ocean_cyan" />
-
-                        <TextView
-                            android:id="@+id/tvOceanTrunk"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="8dp"
-                            android:maxLines="1"
-                            android:text="Malas"
-                            android:textColor="@color/ocean_ink"
-                            android:textSize="13sp" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/btnOceanLocks"
-                        android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:layout_marginStart="8dp"
-                        android:background="@drawable/bg_ocean_pill_mint"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:orientation="horizontal"
-                        android:paddingHorizontal="16dp">
-
-                        <ImageView
-                            android:id="@+id/ivOceanLocks"
-                            android:layout_width="18dp"
-                            android:layout_height="18dp"
-                            android:contentDescription="Travas"
-                            android:src="@drawable/ic_lock"
-                            android:tint="@color/ocean_deep" />
-
-                        <TextView
-                            android:id="@+id/tvOceanLocks"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="8dp"
-                            android:maxLines="1"
-                            android:text="Travado"
-                            android:textColor="@color/ocean_deep"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <View
-                        android:layout_width="1dp"
-                        android:layout_height="26dp"
-                        android:layout_marginHorizontal="10dp"
-                        android:background="@color/ocean_divider" />
-
-                    <LinearLayout
-                        android:id="@+id/btnOceanWaze"
-                        android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:background="@drawable/bg_ocean_pill_cyan"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:orientation="horizontal"
-                        android:paddingHorizontal="18dp">
-
-                        <ImageView
-                            android:id="@+id/ivOceanWaze"
-                            android:layout_width="18dp"
-                            android:layout_height="18dp"
-                            android:contentDescription="Waze"
-                            android:src="@drawable/ic_navigation"
-                            android:tint="@color/ocean_deep" />
-
-                        <TextView
-                            android:id="@+id/tvOceanWaze"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="8dp"
-                            android:maxLines="1"
-                            android:text="Waze"
-                            android:textColor="@color/ocean_deep"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/btnOceanEq"
-                        android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:layout_marginStart="8dp"
-                        android:background="@drawable/bg_ocean_pill_ghost"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:orientation="horizontal"
-                        android:paddingHorizontal="16dp">
-
-                        <ImageView
-                            android:id="@+id/ivOceanEq"
-                            android:layout_width="18dp"
-                            android:layout_height="18dp"
-                            android:contentDescription="EQ"
-                            android:src="@drawable/ic_equalizer"
-                            android:tint="@color/ocean_ink" />
-
-                        <TextView
-                            android:id="@+id/tvOceanEq"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="8dp"
-                            android:maxLines="1"
-                            android:text="EQ"
-                            android:textColor="@color/ocean_ink"
-                            android:textSize="13sp" />
-                    </LinearLayout>
-                </LinearLayout>
+                    layout="@layout/view_ocean_floating_dock" />
             </LinearLayout>
 
             <!-- OCEAN TRANSLÚCIDO: MODO ESTRADA (Marcha D — Limpo & Ergonômico) -->
@@ -1090,85 +909,10 @@
                         android:layout_height="1dp"
                         android:layout_weight="1" />
 
-                    <!-- Inline Navigation Pills -->
-                    <LinearLayout
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/btnOceanRoadNavCockpit"
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:background="@drawable/bg_ocean_pill_cyan"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center"
-                            android:maxLines="1"
-                            android:paddingHorizontal="16dp"
-                            android:text="Cockpit"
-                            android:textColor="@color/ocean_deep"
-                            android:textSize="12.5sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/btnOceanRoadNavWidgets"
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:layout_marginStart="2dp"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center"
-                            android:maxLines="1"
-                            android:paddingHorizontal="12dp"
-                            android:text="Widgets"
-                            android:textColor="@color/ocean_ink"
-                            android:textSize="12.5sp" />
-
-                        <TextView
-                            android:id="@+id/btnOceanRoadNavClimate"
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:layout_marginStart="2dp"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:fontFeatureSettings="tnum"
-                            android:gravity="center"
-                            android:maxLines="1"
-                            android:paddingHorizontal="12dp"
-                            android:text="Clima 22°C"
-                            android:textColor="@color/ocean_ink"
-                            android:textSize="12.5sp" />
-
-                        <TextView
-                            android:id="@+id/btnOceanRoadNavMap"
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:layout_marginStart="2dp"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center"
-                            android:maxLines="1"
-                            android:paddingHorizontal="12dp"
-                            android:text="Mapa"
-                            android:textColor="@color/ocean_ink"
-                            android:textSize="12.5sp" />
-
-                        <TextView
-                            android:id="@+id/btnOceanRoadNavSettings"
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:layout_marginStart="2dp"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center"
-                            android:maxLines="1"
-                            android:paddingHorizontal="12dp"
-                            android:text="Config"
-                            android:textColor="@color/ocean_ink"
-                            android:textSize="12.5sp" />
-                    </LinearLayout>
+                    <!-- Shared Inline Navigation Pills -->
+                    <include
+                        android:id="@+id/oceanRoadNavPill"
+                        layout="@layout/view_ocean_nav_pill" />
 
                     <View
                         android:layout_width="0dp"
@@ -1398,7 +1142,7 @@
                             android:layout_height="match_parent"
                             android:layout_marginEnd="10dp"
                             android:layout_weight="1"
-                            android:background="@drawable/bg_ocean_launcher_cyan"
+                            android:background="@drawable/bg_ocean_nav_tab_active"
                             android:clickable="true"
                             android:focusable="true"
                             android:gravity="center"
@@ -2966,8 +2710,25 @@
             android:orientation="vertical"
             android:visibility="gone">
 
+            <!-- Shared Ocean Top Bar when Widgets Board is opened under Oceano template -->
+            <LinearLayout
+                android:id="@+id/oceanWidgetsHeaderWrap"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingHorizontal="20dp"
+                android:paddingTop="14dp"
+                android:paddingBottom="2dp"
+                android:visibility="gone">
+
+                <include
+                    android:id="@+id/oceanWidgetsTopBar"
+                    layout="@layout/view_ocean_top_bar" />
+            </LinearLayout>
+
             <!-- Main Widgets Board Content Area -->
             <LinearLayout
+                android:id="@+id/widgetsMainContent"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="1"
@@ -2985,6 +2746,7 @@
                     android:orientation="horizontal">
 
                     <LinearLayout
+                        android:id="@+id/widgetsContextRail"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:background="@drawable/bg_seg_container"
@@ -3119,13 +2881,15 @@
                     android:paddingBottom="6dp" />
             </LinearLayout>
 
-            <!-- Edge-to-Edge 52dp Bottom Dock Footer -->
+            <!-- Bottom Customizable Dock Footer (adapts to Oceano capsule or Obsidian 52dp strip) -->
             <View
+                android:id="@+id/widgetsDockDivider"
                 android:layout_width="match_parent"
                 android:layout_height="1dp"
                 android:background="@color/obsidian_outline_variant" />
 
             <LinearLayout
+                android:id="@+id/widgetsDockFooter"
                 android:layout_width="match_parent"
                 android:layout_height="52dp"
                 android:background="@color/obsidian_surface_lowest"
@@ -3143,6 +2907,7 @@
                     android:orientation="horizontal" />
 
                 <TextView
+                    android:id="@+id/tvWidgetsDockHint"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
@@ -3170,118 +2935,8 @@
             android:visibility="gone" />
     </FrameLayout>
 
-    <!-- Persistent Bottom Quick-App & Status Dock (Cockpit only) -->
-    <LinearLayout
+    <!-- Shared Canonical Persistent Bottom Quick-App & Status Dock (Obsidian Cockpit/Climate) -->
+    <include
         android:id="@+id/cockpitFooterContainer"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical">
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:background="@color/obsidian_outline_variant" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:background="@color/obsidian_bg"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="16dp">
-
-            <TextView
-                android:id="@+id/btnQuickWazeSearch"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:background="@drawable/bg_luxury_card"
-                android:drawablePadding="6dp"
-                android:drawableStart="@drawable/ic_navigation"
-                android:drawableTint="@color/obsidian_ev_cyan"
-                android:gravity="center"
-                android:maxLines="1"
-                android:paddingHorizontal="12dp"
-                android:text="Para onde? Waze"
-                android:textColor="@color/obsidian_on_surface"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnQuickRevanced"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_luxury_card"
-                android:drawablePadding="6dp"
-                android:drawableStart="@drawable/ic_play_circle"
-                android:drawableTint="@color/obsidian_secondary"
-                android:gravity="center"
-                android:maxLines="1"
-                android:paddingHorizontal="12dp"
-                android:text="YT ReVanced"
-                android:textColor="@color/obsidian_on_surface"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnQuickSplit"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_btn_primary_obsidian"
-                android:drawablePadding="6dp"
-                android:drawableStart="@drawable/ic_split"
-                android:drawableTint="@color/obsidian_on_primary"
-                android:gravity="center"
-                android:maxLines="1"
-                android:paddingHorizontal="14dp"
-                android:text="Split 70/30"
-                android:textColor="@color/obsidian_on_primary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <View
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1" />
-
-            <TextView
-                android:id="@+id/tvHeroBodyStatus"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="Cabine 22°C · Bass EQ Ativo (10 Bandas)"
-                android:textColor="@color/obsidian_on_surface_variant"
-                android:textSize="12sp" />
-
-            <ImageView
-                android:id="@+id/btnOverlays"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:layout_marginStart="10dp"
-                android:background="@drawable/bg_luxury_card"
-                android:contentDescription="Overlays"
-                android:padding="8dp"
-                android:src="@drawable/ic_overlay"
-                android:tint="@color/obsidian_on_surface_variant" />
-
-            <TextView
-                android:id="@+id/btnQuickBassToggle"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_luxury_card"
-                android:drawablePadding="6dp"
-                android:drawableStart="@drawable/ic_equalizer"
-                android:drawableTint="@color/obsidian_primary"
-                android:gravity="center"
-                android:maxLines="1"
-                android:paddingHorizontal="12dp"
-                android:text="Bass EQ"
-                android:textColor="@color/obsidian_primary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-    </LinearLayout>
+        layout="@layout/view_obsidian_footer_bar" />
 </LinearLayout>

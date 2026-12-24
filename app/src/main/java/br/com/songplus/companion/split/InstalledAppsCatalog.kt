@@ -5,9 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.graphics.Typeface
+import android.content.res.ColorStateList
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -19,6 +18,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
+import br.com.songplus.companion.ui.HmiFonts
+import br.com.songplus.companion.ui.HmiUiUtils
 import br.com.songplus.companion.ui.ObsidianDialogs
 import br.com.songplus.companion.ui.ObsidianTokens
 
@@ -32,11 +33,6 @@ data class InstalledAppEntry(
 
 /**
  * Discovers installed applications on BYD DiLink 3.0 (Android 10) for arbitrary Freeform split.
- *
- * Includes:
- *  - Standard launcher apps (ACTION_MAIN + CATEGORY_LAUNCHER)
- *  - Leanback / TV / car apps (ACTION_MAIN + CATEGORY_LEANBACK_LAUNCHER)
- *  - Optionally, every installed package with an activity/launch intent (including system/BYD apps)
  */
 object InstalledAppsCatalog {
 
@@ -46,7 +42,6 @@ object InstalledAppsCatalog {
         val pm = context.packageManager
         val entriesByPkg = linkedMapOf<String, InstalledAppEntry>()
 
-        // 1. Standard CATEGORY_LAUNCHER activities
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         runCatching { pm.queryIntentActivities(launcherIntent, 0) }.getOrDefault(emptyList()).forEach { ri ->
             val pkg = ri.activityInfo?.packageName ?: return@forEach
@@ -62,7 +57,6 @@ object InstalledAppsCatalog {
             )
         }
 
-        // 2. Leanback / Android TV / car launcher activities
         val leanbackIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
         runCatching { pm.queryIntentActivities(leanbackIntent, 0) }.getOrDefault(emptyList()).forEach { ri ->
             val pkg = ri.activityInfo?.packageName ?: return@forEach
@@ -78,7 +72,6 @@ object InstalledAppsCatalog {
             )
         }
 
-        // 3. Optional: every installed package (including system/BYD apps & apps without LAUNCHER category)
         if (includeAllInstalled) {
             val allApps = runCatching { pm.getInstalledApplications(0) }.getOrDefault(emptyList())
             for (appInfo in allApps) {
@@ -106,11 +99,6 @@ object InstalledAppsCatalog {
         )
     }
 
-    /**
-     * Resolves the best launch component (`pkg/Activity`) for ANY installed package.
-     * Checks: CATEGORY_LAUNCHER -> CATEGORY_LEANBACK_LAUNCHER -> getLaunchIntentForPackage
-     * -> first exported activity declared by the package.
-     */
     fun resolveLaunchComponent(context: Context, packageName: String): String? {
         val pkg = packageName.trim()
         if (pkg.isBlank()) return null
@@ -136,7 +124,6 @@ object InstalledAppsCatalog {
             return "${it.packageName}/${it.className}"
         }
 
-        // Last local fallback: first exported activity in package info
         runCatching {
             val info = pm.getPackageInfo(pkg, PackageManager.GET_ACTIVITIES)
             val act = info.activities?.firstOrNull { it.exported }
@@ -156,8 +143,7 @@ object InstalledAppsCatalog {
     }
 
     /**
-     * Dark Obsidian searchable picker dialog allowing selection of ANY installed app
-     * (with search by name/package, toggle for system/non-launcher apps, and manual package input).
+     * Dual-template (Oceano & Obsidian) searchable picker dialog allowing selection of ANY installed app.
      */
     fun showPickerDialog(
         context: Context,
@@ -166,8 +152,8 @@ object InstalledAppsCatalog {
         onSelected: (packageName: String) -> Unit
     ) {
         val pm = context.packageManager
-        val density = context.resources.displayMetrics.density
-        val dp: (Int) -> Int = { (it * density).toInt() }
+        val p = ObsidianTokens.palette(context)
+        val dp: (Int) -> Int = { HmiUiUtils.dp(context, it) }
 
         val iconCache = mutableMapOf<String, Drawable?>()
         var currentList: List<InstalledAppEntry> = loadApps(context, includeAllInstalled = false)
@@ -189,7 +175,9 @@ object InstalledAppsCatalog {
 
         val cbAll = CheckBox(context).apply {
             text = "Mostrar todos os pacotes instalados (incl. sistema / BYD)"
-            setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
+            setTextColor(p.onSurfaceVariant)
+            buttonTintList = ColorStateList.valueOf(p.primary)
+            typeface = HmiFonts.SANS_REGULAR
             textSize = 12f
             minimumHeight = dp(48)
             setPadding(dp(4), dp(4), dp(4), dp(4))
@@ -199,12 +187,16 @@ object InstalledAppsCatalog {
         ).apply { topMargin = dp(4) })
 
         val tvCount = TextView(context).apply {
-            setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
+            setTextColor(p.onSurfaceVariant)
             textSize = 11f
+            typeface = HmiFonts.MONO_REGULAR
             fontFeatureSettings = "tnum"
             setPadding(dp(2), dp(2), dp(2), dp(6))
         }
         container.addView(tvCount)
+
+        val rowRadiusPx = HmiUiUtils.dpF(context, p.rowRadiusDp)
+        val pillRadiusPx = HmiUiUtils.dpF(context, ObsidianTokens.RADIUS_FULL_DP)
 
         val adapter = object : BaseAdapter() {
             override fun getCount(): Int = filteredList.size
@@ -218,9 +210,9 @@ object InstalledAppsCatalog {
                     minimumHeight = dp(52)
                     setPadding(dp(12), dp(8), dp(12), dp(8))
                     background = ObsidianTokens.surfaceDrawable(
-                        fillColor = ObsidianTokens.SURFACE_LOW,
-                        strokeColor = ObsidianTokens.OUTLINE_VARIANT,
-                        radiusPx = dp(8).toFloat(),
+                        fillColor = p.surfaceLow,
+                        strokeColor = p.outlineVariant,
+                        radiusPx = rowRadiusPx,
                         strokeWidthPx = dp(1).coerceAtLeast(1)
                     )
                     val iv = ImageView(context).apply {
@@ -232,22 +224,23 @@ object InstalledAppsCatalog {
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                         addView(TextView(context).apply {
                             tag = "label"
-                            setTextColor(ObsidianTokens.ON_SURFACE)
+                            setTextColor(p.onSurface)
                             textSize = 13.5f
-                            setTypeface(typeface, Typeface.BOLD)
+                            typeface = HmiFonts.SANS_BOLD
                             maxLines = 1
                         })
                         addView(TextView(context).apply {
                             tag = "pkg"
-                            setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
+                            setTextColor(p.onSurfaceVariant)
                             textSize = 11f
+                            typeface = HmiFonts.MONO_REGULAR
                             maxLines = 1
                         })
                     }
                     val badge = TextView(context).apply {
                         tag = "badge"
                         textSize = 10f
-                        setTypeface(typeface, Typeface.BOLD)
+                        typeface = HmiFonts.MONO_BOLD
                         setPadding(dp(8), dp(3), dp(8), dp(3))
                     }
                     addView(iv)
@@ -275,20 +268,24 @@ object InstalledAppsCatalog {
                     !entry.isLaunchable -> {
                         badge.visibility = View.VISIBLE
                         badge.text = "ADB"
-                        badge.setTextColor(ObsidianTokens.WARNING)
-                        badge.background = GradientDrawable().apply {
-                            setColor(ObsidianTokens.withAlpha(ObsidianTokens.WARNING, 32))
-                            cornerRadius = dp(8).toFloat()
-                        }
+                        badge.setTextColor(p.warning)
+                        badge.background = ObsidianTokens.surfaceDrawable(
+                            fillColor = ObsidianTokens.withAlpha(p.warning, 32),
+                            strokeColor = ObsidianTokens.withAlpha(p.warning, 96),
+                            radiusPx = pillRadiusPx,
+                            strokeWidthPx = dp(1).coerceAtLeast(1)
+                        )
                     }
                     entry.isSystemApp -> {
                         badge.visibility = View.VISIBLE
                         badge.text = "Sistema"
-                        badge.setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
-                        badge.background = GradientDrawable().apply {
-                            setColor(ObsidianTokens.SURFACE_HIGH)
-                            cornerRadius = dp(8).toFloat()
-                        }
+                        badge.setTextColor(p.onSurfaceVariant)
+                        badge.background = ObsidianTokens.surfaceDrawable(
+                            fillColor = p.surfaceHigh,
+                            strokeColor = p.outlineVariant,
+                            radiusPx = pillRadiusPx,
+                            strokeWidthPx = dp(1).coerceAtLeast(1)
+                        )
                     }
                     else -> badge.visibility = View.GONE
                 }
@@ -352,7 +349,7 @@ object InstalledAppsCatalog {
                         orientation = LinearLayout.VERTICAL
                     }
                     val input = ObsidianDialogs.styledInput(context, "ex: com.netflix.mediaclient")
-                    manualBox.addView(ObsidianDialogs.styledLabel(context, "Package name do aplicativo"))
+                    manualBox.addView(ObsidianDialogs.styledLabel(context, "PACKAGE NAME DO APLICATIVO"))
                     manualBox.addView(input)
                     ObsidianDialogs.showCustom(
                         context = context,

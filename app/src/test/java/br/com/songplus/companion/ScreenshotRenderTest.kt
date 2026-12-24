@@ -35,11 +35,18 @@ class ScreenshotRenderTest {
     fun renderLauncherV2AllContextsAndEditMode() {
         val prefs = AppPrefs(ApplicationProvider.getApplicationContext())
 
-        // 0. Default Ocean Translúcido spatial cockpit (Parked P + Road Mode D)
+        // 0. Default Ocean Translúcido spatial cockpit (Parked P + Expanded Autonomy + Road Mode D)
         prefs.cockpitTheme = CockpitTheme.OCEAN_SPATIAL.key
         val oceanActivity = Robolectric.buildActivity(LauncherActivity::class.java).setup().get()
         renderAndSave(oceanActivity, 1280, 720, "launcher_ocean_default.png")
         assertTrue("launcher_ocean_default.png missing or tiny", File(outDir, "launcher_ocean_default.png").length() > 4096)
+
+        oceanActivity.findViewById<View>(R.id.btnOceanAutonomyExpand).performClick()
+        oceanActivity.findViewById<View>(R.id.btnOceanSoc50).performClick()
+        oceanActivity.findViewById<View>(R.id.btnOceanLaneBoth).performClick()
+        renderAndSave(oceanActivity, 1280, 720, "launcher_ocean_autonomy_expanded.png")
+        assertTrue("launcher_ocean_autonomy_expanded.png missing or tiny", File(outDir, "launcher_ocean_autonomy_expanded.png").length() > 4096)
+        oceanActivity.findViewById<View>(R.id.btnOceanAutonomyExpand).performClick()
 
         oceanActivity.findViewById<View>(R.id.btnOceanParkedGearStatus).performClick()
         renderAndSave(oceanActivity, 1280, 720, "launcher_ocean_road_d.png")
@@ -115,10 +122,18 @@ class ScreenshotRenderTest {
         renderAndSave(activity, 1280, 720, "settings_ocean_diag.png")
         assertTrue(File(outDir, "settings_ocean_diag.png").length() > 4096)
 
-        // Cockpit & Geral
+        // Cockpit & Geral (Oceano)
         activity.findViewById<TextView>(R.id.tabConfigGeneral).performClick()
         renderAndSave(activity, 1280, 720, "settings_v2_panel.png")
         assertTrue(File(outDir, "settings_v2_panel.png").length() > 4096)
+
+        // Live toggle to Obsidian Detailed inside Settings
+        activity.findViewById<View>(R.id.cardThemeObsidian).performClick()
+        renderAndSave(activity, 1280, 720, "settings_obsidian_panel.png")
+        assertTrue(File(outDir, "settings_obsidian_panel.png").length() > 4096)
+
+        // Restore default Ocean theme
+        activity.findViewById<View>(R.id.cardThemeOcean).performClick()
     }
 
     @Test

@@ -3,7 +3,7 @@
     android:id="@+id/autonomyRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_autonomy_stage"
+    android:background="@color/obsidian_surface"
     android:orientation="vertical"
     android:paddingHorizontal="16dp"
     android:paddingTop="10dp"
@@ -149,11 +149,12 @@
 
         <!-- Left Hero Card: Dual-Arc Gauge -->
         <LinearLayout
+            android:id="@+id/cardAutoStudioHero"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_marginEnd="10dp"
             android:layout_weight="37"
-            android:background="@drawable/bg_autonomy_card"
+            android:background="@drawable/bg_luxury_card"
             android:orientation="vertical"
             android:paddingHorizontal="14dp"
             android:paddingVertical="8dp">
@@ -186,6 +187,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_badge_glass"
+                    android:fontFeatureSettings="tnum"
                     android:paddingHorizontal="9dp"
                     android:paddingVertical="2dp"
                     android:text="0,0 kW · P"
@@ -233,6 +235,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:fontFamily="sans-serif-light"
+                            android:fontFeatureSettings="tnum"
                             android:includeFontPadding="false"
                             android:text="887"
                             android:textColor="@color/obsidian_on_surface"
@@ -253,6 +256,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="1dp"
+                        android:fontFeatureSettings="tnum"
                         android:text="13,7 V · 31°C"
                         android:textColor="@color/obsidian_on_surface_variant"
                         android:textSize="9.5sp" />
@@ -270,7 +274,7 @@
                     android:layout_height="match_parent"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_autonomy_kpi"
+                    android:background="@drawable/bg_seg_container"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingHorizontal="10dp">
@@ -311,7 +315,7 @@
                     android:layout_height="match_parent"
                     android:layout_marginStart="6dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_autonomy_kpi"
+                    android:background="@drawable/bg_seg_container"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingHorizontal="10dp">
@@ -370,7 +374,7 @@
                     android:layout_height="match_parent"
                     android:layout_marginEnd="8dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_autonomy_kpi"
+                    android:background="@drawable/bg_seg_container"
                     android:gravity="center_vertical"
                     android:orientation="vertical"
                     android:paddingHorizontal="16dp"
@@ -410,6 +414,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
+                        android:fontFeatureSettings="tnum"
                         android:text="19,2 km/L"
                         android:textColor="@color/obsidian_on_surface"
                         android:textSize="26sp"
@@ -431,7 +436,7 @@
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_autonomy_kpi"
+                    android:background="@drawable/bg_seg_container"
                     android:gravity="center_vertical"
                     android:orientation="vertical"
                     android:paddingHorizontal="16dp"
@@ -468,6 +473,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
+                        android:fontFeatureSettings="tnum"
                         android:text="20,4 km/L"
                         android:textColor="@color/obsidian_ev_cyan"
                         android:textSize="26sp"
@@ -499,7 +505,7 @@
                     android:layout_height="match_parent"
                     android:layout_marginEnd="8dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_autonomy_kpi"
+                    android:background="@drawable/bg_seg_container"
                     android:gravity="center_vertical"
                     android:orientation="vertical"
                     android:paddingHorizontal="16dp"
@@ -536,6 +542,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
+                        android:fontFeatureSettings="tnum"
                         android:text="20,4 km/L"
                         android:textColor="@color/obsidian_secondary"
                         android:textSize="26sp"
@@ -557,7 +564,7 @@
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_autonomy_kpi"
+                    android:background="@drawable/bg_seg_container"
                     android:gravity="center_vertical"
                     android:orientation="vertical"
                     android:paddingHorizontal="16dp"
@@ -598,6 +605,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
+                        android:fontFeatureSettings="tnum"
                         android:text="-- km/L"
                         android:textColor="@color/obsidian_on_surface"
                         android:textSize="26sp"
@@ -617,9 +625,10 @@
 
             <!-- Compact DM-i Efficiency Control Bar -->
             <LinearLayout
+                android:id="@+id/cardAutoStudioControls"
                 android:layout_width="match_parent"
                 android:layout_height="64dp"
-                android:background="@drawable/bg_autonomy_card"
+                android:background="@drawable/bg_luxury_card"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingHorizontal="12dp"
@@ -876,11 +885,12 @@
 
         <!-- Left Analytics Card: Interactive Trend Chart -->
         <LinearLayout
+            android:id="@+id/cardAutoStudioChart"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_marginEnd="10dp"
             android:layout_weight="60"
-            android:background="@drawable/bg_autonomy_card"
+            android:background="@drawable/bg_luxury_card"
             android:orientation="vertical"
             android:padding="14dp">
 
@@ -1064,7 +1074,7 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="42dp"
-                android:background="@drawable/bg_autonomy_kpi"
+                android:background="@drawable/bg_seg_container"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingHorizontal="14dp">
@@ -1172,10 +1182,11 @@
 
         <!-- Right Studio Card: Tabbed Activity / Projection & Cost -->
         <LinearLayout
+            android:id="@+id/cardAutoStudioSide"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="40"
-            android:background="@drawable/bg_autonomy_card"
+            android:background="@drawable/bg_luxury_card"
             android:orientation="vertical"
             android:padding="14dp">
 
@@ -1319,7 +1330,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="7dp"
-                        android:background="@drawable/bg_autonomy_kpi"
+                        android:background="@drawable/bg_seg_container"
                         android:orientation="vertical"
                         android:paddingHorizontal="12dp"
                         android:paddingVertical="9dp">
@@ -1479,7 +1490,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
-                            android:background="@drawable/bg_autonomy_kpi"
+                            android:background="@drawable/bg_seg_container"
                             android:orientation="vertical"
                             android:paddingHorizontal="10dp"
                             android:paddingVertical="7dp">
@@ -1506,7 +1517,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:background="@drawable/bg_autonomy_kpi"
+                            android:background="@drawable/bg_seg_container"
                             android:orientation="vertical"
                             android:paddingHorizontal="10dp"
                             android:paddingVertical="7dp">
@@ -1541,7 +1552,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
-                            android:background="@drawable/bg_autonomy_kpi"
+                            android:background="@drawable/bg_seg_container"
                             android:orientation="vertical"
                             android:paddingHorizontal="10dp"
                             android:paddingVertical="7dp">
@@ -1568,7 +1579,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:background="@drawable/bg_autonomy_kpi"
+                            android:background="@drawable/bg_seg_container"
                             android:orientation="vertical"
                             android:paddingHorizontal="10dp"
                             android:paddingVertical="7dp">
@@ -1597,7 +1608,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="4dp"
-                        android:background="@drawable/bg_autonomy_kpi"
+                        android:background="@drawable/bg_seg_container"
                         android:orientation="vertical"
                         android:paddingHorizontal="11dp"
                         android:paddingVertical="8dp">

@@ -236,10 +236,11 @@ object SongPlus2024Capabilities {
                 VehicleAction.LKA_OFF,
                 VehicleAction.LANE_ASSIST_WARNING,
                 VehicleAction.LANE_ASSIST_KEEP,
+                VehicleAction.LANE_ASSIST_BOTH,
                 VehicleAction.LANE_ASSIST_NORMAL,
                 VehicleAction.LANE_ASSIST_SPORT
             ),
-            notes = "dev 1038, ADAS_LKS_MODE_SET (944767016) e ADAS_LKS_SENSITIVITY_SET (944767012; 0=Normal, 1=Sport)."
+            notes = "dev 1038, ADAS_LKS_MODE_SET (944767016: 0=Off, 1=LDW, 2=LKA, 3=Ambos) e ADAS_LKS_SENSITIVITY_SET (944767012; 0=Normal, 1=Sport)."
         ),
         VehicleCapability(
             id = "speed_limit_alert",

@@ -8,21 +8,18 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.os.Bundle
 import android.os.IBinder
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewOutlineProvider
-import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.RecyclerView
-import br.com.songplus.companion.BuildConfig
 import br.com.songplus.companion.R
 import br.com.songplus.companion.automation.ClimateCommand
 import br.com.songplus.companion.automation.VehicleAction
@@ -42,33 +39,41 @@ import br.com.songplus.companion.data.VehicleSnapshot
 import br.com.songplus.companion.data.VehicleStateStore
 import br.com.songplus.companion.data.WindowState
 import br.com.songplus.companion.databinding.ActivityLauncherBinding
-import br.com.songplus.companion.extras.OtaUpdateChecker
 import br.com.songplus.companion.extras.VoiceCommandResult
 import br.com.songplus.companion.extras.VoiceCommandRouter
+import br.com.songplus.companion.overlay.SystemNavBarController
 import br.com.songplus.companion.service.CompanionService
 import br.com.songplus.companion.split.FreeformSplitManager
+import br.com.songplus.companion.ui.AppToast
 import br.com.songplus.companion.ui.AutonomyActivity
 import br.com.songplus.companion.ui.ClimateAndSeatsController
 import br.com.songplus.companion.ui.ClimateAndSeatsDialog
+import br.com.songplus.companion.ui.ConsumptionExportFormat
 import br.com.songplus.companion.ui.GeminiLiveDialog
+import br.com.songplus.companion.ui.HmiFonts
+import br.com.songplus.companion.ui.HmiNavDestination
+import br.com.songplus.companion.ui.HmiShellController
+import br.com.songplus.companion.ui.HmiUiUtils
 import br.com.songplus.companion.ui.MainActivity
 import br.com.songplus.companion.ui.ObsidianDialogs
 import br.com.songplus.companion.ui.ObsidianTokens
 import br.com.songplus.companion.ui.OceanClimateAndSeatsController
+import br.com.songplus.companion.ui.OtaUpdateDialog
 import br.com.songplus.companion.ui.RouteMapActivity
+import br.com.songplus.companion.ui.SplitDialogs
 import br.com.songplus.companion.ui.TripDialogs
+import br.com.songplus.companion.ui.VehicleQuickDialogs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 
 /**
- * Luxury 3-column ambient DM-i Cockpit + toggleable Customizable Widgets & ADAS Board
+ * Dual-Template Home Launcher (Oceano Translúcido & Obsidian Graphite) +
+ * Customizable Widgets Board + Integrated Dual-Zone Climate & Seats
  * for BYD Song Plus DM-i 2024 (DiLink 3.0 · 13.1.32.2608).
  */
 class LauncherActivity : AppCompatActivity() {
@@ -83,13 +88,22 @@ class LauncherActivity : AppCompatActivity() {
     private lateinit var adapter: LauncherWidgetAdapter
     private lateinit var itemTouchHelper: ItemTouchHelper
 
-    private enum class HomeSection { COCKPIT, WIDGETS, CLIMATE }
+    private enum class HomeSection {
+        COCKPIT, WIDGETS, CLIMATE;
+
+        fun toNavDestination(): HmiNavDestination = when (this) {
+            COCKPIT -> HmiNavDestination.COCKPIT
+            WIDGETS -> HmiNavDestination.WIDGETS
+            CLIMATE -> HmiNavDestination.CLIMATE
+        }
+    }
 
     private var currentContext: LayoutContext = LayoutContext.PARKED
-    private var localStateStore = VehicleStateStore()
+    private val localStateStore = VehicleStateStore()
     private var activeSection: HomeSection = HomeSection.COCKPIT
     private var activeTheme: CockpitTheme = CockpitTheme.OCEAN_SPATIAL
     private var oceanRoadPreviewOverride: Boolean? = null
+    private var oceanAutonomyExpanded: Boolean = false
     private var lastObservedLiveGear: String? = null
     private lateinit var climateController: ClimateAndSeatsController
     private lateinit var oceanClimateController: OceanClimateAndSeatsController
@@ -129,7 +143,7 @@ class LauncherActivity : AppCompatActivity() {
                 serviceForegroundNotified = true
             }
             observeState()
-            refreshProfilePill()
+            renderHeroSnapshot(activeStateStore().current)
             adapter.notifyDataSetChanged()
             startClockRefresh()
             maybeShowPendingTripSummary()
@@ -152,20 +166,10 @@ class LauncherActivity : AppCompatActivity() {
         setContentView(binding.root)
         binding.vehicleStageCard.outlineProvider = ViewOutlineProvider.BACKGROUND
         binding.vehicleStageCard.clipToOutline = true
-        applyCompactCompoundIconSize(
-            listOf(
-                binding.btnNavCockpit,
-                binding.btnToggleBoard,
-                binding.btnNavClimate,
-                binding.btnOpenRouteMap,
-                binding.btnOpenSettings,
-                binding.btnQuickWazeSearch,
-                binding.btnQuickRevanced,
-                binding.btnQuickSplit,
-                binding.btnQuickBassToggle
-            ),
-            sizeDp = 16
-        )
+
+        // Make the Road HUD's included nav pill sit flush without a nested capsule border
+        binding.oceanRoadNavPill.root.background = null
+        binding.oceanRoadNavPill.root.setPadding(0, 0, 0, 0)
 
         prefs = AppPrefs(this)
         activeTheme = prefs.activeCockpitTheme
@@ -185,7 +189,7 @@ class LauncherActivity : AppCompatActivity() {
         ContextCompat.startForegroundService(this, svcIntent)
         bindService(svcIntent, connection, Context.BIND_AUTO_CREATE)
 
-        setupTopBar()
+        setupShellBarsAndWidgetsControls()
         setupOceanSpatialControls()
         setupLuxuryCockpitControls()
         climateController = ClimateAndSeatsController(
@@ -197,7 +201,7 @@ class LauncherActivity : AppCompatActivity() {
             onHotDayStart = ::dispatchLauncherHotDayStart,
             onStatusMessage = { msg ->
                 if (activeSection == HomeSection.CLIMATE) {
-                    binding.tvHeroBodyStatus.text = msg
+                    binding.cockpitFooterContainer.tvHeroBodyStatus.text = msg
                 }
             }
         )
@@ -210,16 +214,12 @@ class LauncherActivity : AppCompatActivity() {
             onHotDayStart = ::dispatchLauncherHotDayStart,
             onStatusMessage = { msg ->
                 if (activeSection == HomeSection.CLIMATE) {
-                    binding.tvHeroBodyStatus.text = msg
+                    binding.cockpitFooterContainer.tvHeroBodyStatus.text = msg
                 }
             }
         )
         setupWidgetGrid()
         rebuildDock()
-        renderHeroSnapshot(activeStateStore().current)
-        updateContextTabs()
-        refreshProfilePill()
-        updateGreetingAndDate()
         setActiveSection(HomeSection.COCKPIT)
         if (intent?.getBooleanExtra(CompanionService.EXTRA_OPEN_WIDGETS, false) == true) {
             binding.root.post { setActiveSection(HomeSection.WIDGETS) }
@@ -247,17 +247,12 @@ class LauncherActivity : AppCompatActivity() {
         if (activeSection != HomeSection.COCKPIT) {
             setActiveSection(HomeSection.COCKPIT)
         }
-        // Stay on Official Home launcher (never close Home on Back press)
     }
 
     override fun onResume() {
         super.onResume()
         isResumed = true
-        br.com.songplus.companion.overlay.SystemNavBarController.applyActivityBottomBarInsets(
-            this,
-            binding.root,
-            prefs
-        )
+        SystemNavBarController.applyActivityBottomBarInsets(this, binding.root, prefs)
         companionService?.let { svc ->
             if (!serviceForegroundNotified) {
                 svc.onActivityForeground()
@@ -266,7 +261,6 @@ class LauncherActivity : AppCompatActivity() {
         }
         activeStateStore().update { s ->
             if (s.telemetryLive) {
-                // Never clobber live car button states with stale SharedPreferences on resume
                 s.copy(
                     sentryArmed = prefs.sentryEnabled,
                     dashcamRecording = prefs.dashcamEnabled
@@ -287,10 +281,8 @@ class LauncherActivity : AppCompatActivity() {
             }
         }
         companionService?.requestTelemetryRefreshIfStale(maxAgeMs = 2_000L)
-        updateGreetingAndDate()
-        refreshProfilePill()
-        rebuildDock()
         activeTheme = prefs.activeCockpitTheme
+        rebuildDock()
         setActiveSection(activeSection)
         if (::adapter.isInitialized) {
             adapter.notifyDataSetChanged()
@@ -314,11 +306,7 @@ class LauncherActivity : AppCompatActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && ::prefs.isInitialized && ::binding.isInitialized && prefs.customNavBarEnabled) {
-            br.com.songplus.companion.overlay.SystemNavBarController.applyActivityBottomBarInsets(
-                this,
-                binding.root,
-                prefs
-            )
+            SystemNavBarController.applyActivityBottomBarInsets(this, binding.root, prefs)
         }
     }
 
@@ -405,7 +393,7 @@ class LauncherActivity : AppCompatActivity() {
                     if (cmd.seat == br.com.songplus.companion.automation.SeatPosition.DRIVER) {
                         s.copy(seatHeatLevel = lvl, seatVentLevel = if (lvl > 0) 0 else s.seatVentLevel)
                     } else {
-                        s.copy(seatPassHeatLevel = lvl, seatPassVentLevel = if (lvl > 0) 0 else s.seatPassVentLevel)
+                        s.copy(seatPassHeatLevel = lvl, seatPassVentLevel = if (lvl > 0) 0 else s.seatPassHeatLevel)
                     }
                 }
                 ClimateCommand.TurnOffAllSeats -> s.copy(
@@ -431,6 +419,13 @@ class LauncherActivity : AppCompatActivity() {
 
     private fun activeStateStore(): VehicleStateStore = companionService?.stateStore ?: localStateStore
 
+    private fun activeProfileCode(): String {
+        val all = profileRepo.loadAll()
+        val active = profileRepo.getActive(prefs)
+        val idx = all.indexOfFirst { it.id == active.id }.coerceAtLeast(0)
+        return "P${idx + 1}"
+    }
+
     private fun observeState() {
         val svc = companionService ?: return
         stateObserverJob?.cancel()
@@ -445,16 +440,12 @@ class LauncherActivity : AppCompatActivity() {
         }
         tripStartObserverJob = lifecycleScope.launch {
             svc.tripTracker.tripStartedEvents.collect {
-                if (isResumed) {
-                    toast("Viagem iniciada automaticamente · Modo D")
-                }
+                if (isResumed) toast("Viagem iniciada automaticamente · Modo D")
             }
         }
         tripSummaryObserverJob = lifecycleScope.launch {
             svc.tripTracker.pendingSummary.collect { record ->
-                if (record != null && isResumed) {
-                    maybeShowPendingTripSummary()
-                }
+                if (record != null && isResumed) maybeShowPendingTripSummary()
             }
         }
     }
@@ -482,48 +473,99 @@ class LauncherActivity : AppCompatActivity() {
         )
     }
 
-    private fun updateGreetingAndDate() {
-        val cal = Calendar.getInstance()
-        val hour = cal.get(Calendar.HOUR_OF_DAY)
+    private fun greetingLabel(): String {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val greeting = when {
             hour in 5..11 -> "Bom dia"
             hour in 12..17 -> "Boa tarde"
             else -> "Boa noite"
         }
         val activeName = prefs.driverDisplayName.ifBlank { profileRepo.getActive(prefs).name }
+        return "$greeting, $activeName"
+    }
+
+    private fun updateGreetingAndDate() {
         if (activeSection == HomeSection.COCKPIT) {
-            binding.tvGreeting.text = "$greeting, $activeName"
+            binding.obsidianTopBar.tvGreeting.text = greetingLabel()
+        }
+    }
+
+    private fun updateHeaderForSection(s: VehicleSnapshot) {
+        when (activeSection) {
+            HomeSection.COCKPIT -> {
+                binding.obsidianTopBar.tvGreeting.text = greetingLabel()
+                binding.obsidianTopBar.tvLiveMotionStatus.text = when {
+                    s.isCharging -> "CARREGANDO · ${"%.1f".format(ptBr, s.chargingPowerKw)} KW · SONG PLUS DM-i 2024"
+                    s.speedKmh >= 1f -> "${s.gear} · EM MOVIMENTO · ${s.speedKmh.toInt()} KM/H"
+                    else -> "${s.gear} · ESTACIONADO · SONG PLUS DM-i 2024"
+                }
+            }
+            HomeSection.WIDGETS -> {
+                binding.obsidianTopBar.tvGreeting.text = "Widgets & Contextos"
+                binding.obsidianTopBar.tvLiveMotionStatus.text = "GRADE CUSTOMIZÁVEL · 13 CATEGORIAS"
+            }
+            HomeSection.CLIMATE -> {
+                binding.obsidianTopBar.tvGreeting.text = "Clima & Bancos"
+                binding.obsidianTopBar.tvLiveMotionStatus.text = "EXTERNA ${s.outsideTempC}°C · CABINE ${s.cabinTempC}°C · SONG PLUS DM-i"
+            }
         }
     }
 
     private fun renderHeroSnapshot(s: VehicleSnapshot) {
         updateHeaderForSection(s)
-        binding.tvTopTemp.text = "${s.outsideTempC}°C"
+        val navDest = activeSection.toNavDestination()
+        val profCode = activeProfileCode()
 
-        // --- LEFT/CENTER STAGE: Autonomy Hero Card ---
+        // --- Shared Shell Chrome (Obsidian Top/Footer + Ocean Nav Pills/TopBars/Docks) ---
+        HmiShellController.renderObsidianTopBar(binding.obsidianTopBar, navDest, s, profCode)
+        val footerStatus = if (activeSection == HomeSection.CLIMATE) {
+            s.lastActionStatus.ifBlank { "Comandos sincronizados via autoservice BYD" }
+        } else {
+            "Cabine ${s.cabinTempC}°C · ${if (prefs.eqEnabled) "Bass EQ Ativo (10 Bandas)" else "Bass EQ Desligado"}"
+        }
+        HmiShellController.renderObsidianFooterBar(binding.cockpitFooterContainer, prefs, footerStatus)
+
+        HmiShellController.renderOceanNavPill(binding.oceanNavPill, navDest, s)
+        HmiShellController.renderOceanNavPill(binding.oceanRoadNavPill, navDest, s)
+        HmiShellController.renderOceanTopBar(binding.oceanWidgetsTopBar, navDest, s, profCode)
+        HmiShellController.renderOceanTopBar(
+            binding.oceanClimateBoardContainer.oceanClimateTopBar,
+            navDest,
+            s,
+            profCode
+        )
+        HmiShellController.renderOceanFloatingDock(binding.oceanBottomDock, s, prefs)
+        HmiShellController.renderOceanFloatingDock(
+            binding.oceanClimateBoardContainer.oceanClimateBottomDock,
+            s,
+            prefs
+        )
+
+        // --- OBSIDIAN DETAILED COCKPIT: Autonomy Hero Card ---
         binding.tvTotalRangeNum.text = s.totalRangeKm.toString()
         binding.tvRangeEv.text = "Elétrico ${s.evRangeKm} km (${s.socPercent}%)"
         binding.tvRangeFuel.text = "Tanque ${s.fuelRangeKm} km (${s.fuelPercent}%)"
 
         val evWeight = s.socPercent.coerceIn(2, 50).toFloat()
-        val fuelWeight = ((s.fuelPercent.coerceIn(0, 100) * 0.7f).coerceAtLeast(2f))
+        val fuelWeight = (s.fuelPercent.coerceIn(0, 100) * 0.7f).coerceAtLeast(2f)
         val emptyWeight = (100f - evWeight - fuelWeight).coerceAtLeast(1f)
-        setLayoutWeight(binding.barEvProgress, evWeight)
-        setLayoutWeight(binding.barFuelProgress, fuelWeight)
-        setLayoutWeight(binding.barEmptyProgress, emptyWeight)
+        HmiUiUtils.setLayoutWeight(binding.barEvProgress, evWeight)
+        HmiUiUtils.setLayoutWeight(binding.barFuelProgress, fuelWeight)
+        HmiUiUtils.setLayoutWeight(binding.barEmptyProgress, emptyWeight)
 
         val remLiters = s.remainingFuelLiters(prefs.fuelTankCapacityLiters)
         binding.tvSocFuelSubline.text =
             "Bateria Blade 18,3 kWh · Tanque ${"%.1f".format(ptBr, remLiters)} L / ${prefs.fuelTankCapacityLiters.toInt()} L"
 
-        // --- LEFT/CENTER STAGE: Consumption km/L Sparkline Card ---
+        // --- OBSIDIAN DETAILED COCKPIT: Consumption km/L Sparkline Card ---
         val showKmL = prefs.showKmPerLiter
         binding.btnToggleUnitKmL.text = if (showKmL) "km/L ⇄" else "L/100 ⇄"
-        binding.tvConsumptionNow.text = if (showKmL) {
+        val consumptionTxt = if (showKmL) {
             if (s.instantKmPerL > 0f) "${"%.1f".format(ptBr, s.instantKmPerL)} km/L" else "-- km/L"
         } else {
             "${"%.1f".format(ptBr, s.instantFuelLPer100Km)} L/100"
         }
+        binding.tvConsumptionNow.text = consumptionTxt
 
         val costKm = s.estimatedCostPerKmBrl(prefs.gasPriceBrl, prefs.acTariffBrl)
         binding.tvCostPerKm.text = "R$ ${"%.2f".format(ptBr, costKm)} / km"
@@ -555,7 +597,7 @@ class LauncherActivity : AppCompatActivity() {
             "${"%.1f".format(ptBr, s.avgFuel50KmLPer100Km)} L/100"
         }
 
-        // --- CENTER VEHICLE STAGE: 12V Pill, TPMS Pill & 2x4 Body Shortcuts ---
+        // --- OBSIDIAN DETAILED COCKPIT: 12V Pill, TPMS Pill & 2x4 Body Shortcuts ---
         if (prefs.showTpmsBar) {
             binding.tvTpmsValues.text = s.tpmsBar.joinToString(" · ") { "%.2f".format(ptBr, it) }
             binding.tvTpmsUnit.text = "TPMS (bar) · Toque para PSI"
@@ -563,26 +605,15 @@ class LauncherActivity : AppCompatActivity() {
             binding.tvTpmsValues.text = s.tpmsPsi.joinToString(" · ")
             binding.tvTpmsUnit.text = "TPMS (PSI) · Toque para bar"
         }
-        binding.btnQuickSplit.text = when {
-            prefs.splitFreeformManualEnabled -> "Split Livre"
-            prefs.splitOrientation == FreeformSplitManager.ORIENTATION_VERTICAL ->
-                "Split ↕ ${prefs.splitRatioPercent}/${100 - prefs.splitRatioPercent}"
-            else -> "Split ${prefs.splitRatioPercent}/${100 - prefs.splitRatioPercent}"
-        }
 
         binding.tvBattery12vVal.text = "${"%.1f".format(ptBr, s.battery12vVolts)} V"
         binding.tvBattery12vHealth.text = "Bateria 12V ${s.battery12vHealthLabel()}"
         binding.tvHeroBatteryBadge.text = if (s.telemetryLive) "● Live" else "↻ Sync"
-        setTextColorIfChanged(
-            binding.tvHeroBatteryBadge,
-            if (s.telemetryLive) Color.parseColor("#4EDEA3") else Color.parseColor("#A9ABB2")
-        )
+        val liveColor = if (s.telemetryLive) ObsidianTokens.PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT
+        setTextColorIfChanged(binding.tvHeroBatteryBadge, liveColor)
 
         binding.tvCanfdLiveBadge.text = if (s.telemetryLive) "CANFD LIVE" else "CANFD STANDBY"
-        setTextColorIfChanged(
-            binding.tvCanfdLiveBadge,
-            if (s.telemetryLive) Color.parseColor("#4EDEA3") else Color.parseColor("#A9ABB2")
-        )
+        setTextColorIfChanged(binding.tvCanfdLiveBadge, liveColor)
 
         binding.tvTileWindowsState.text = if (s.windowsState == WindowState.CLOSED) "Vidros" else s.windowsState.labelPt
         setBgIfChanged(
@@ -613,8 +644,8 @@ class LauncherActivity : AppCompatActivity() {
             binding.tileLocks,
             if (s.doorsLocked) R.drawable.bg_tile_locked_active else R.drawable.bg_stage_pill
         )
-        val lockTextColor = if (s.doorsLocked) Color.parseColor("#002B1B") else Color.parseColor("#E1E2E9")
-        val lockIconColor = if (s.doorsLocked) Color.parseColor("#002B1B") else Color.parseColor("#A9ABB2")
+        val lockTextColor = if (s.doorsLocked) ObsidianTokens.ON_PRIMARY_CONTAINER else ObsidianTokens.ON_SURFACE
+        val lockIconColor = if (s.doorsLocked) ObsidianTokens.ON_PRIMARY_CONTAINER else ObsidianTokens.ON_SURFACE_VARIANT
         setTextColorIfChanged(binding.tvTileLocksState, lockTextColor)
         binding.ivTileLocks.imageTintList = ColorStateList.valueOf(lockIconColor)
 
@@ -623,8 +654,8 @@ class LauncherActivity : AppCompatActivity() {
             binding.tileClimate,
             if (s.acOn) R.drawable.bg_tile_cyan_active else R.drawable.bg_stage_pill
         )
-        val climateTextColor = if (s.acOn) Color.parseColor("#38BDF8") else Color.parseColor("#E1E2E9")
-        val climateIconColor = if (s.acOn) Color.parseColor("#38BDF8") else Color.parseColor("#A9ABB2")
+        val climateTextColor = if (s.acOn) ObsidianTokens.EV_CYAN else ObsidianTokens.ON_SURFACE
+        val climateIconColor = if (s.acOn) ObsidianTokens.EV_CYAN else ObsidianTokens.ON_SURFACE_VARIANT
         setTextColorIfChanged(binding.tvTileClimateState, climateTextColor)
         binding.ivTileClimate.imageTintList = ColorStateList.valueOf(climateIconColor)
 
@@ -639,32 +670,16 @@ class LauncherActivity : AppCompatActivity() {
             binding.tileLights,
             if (s.lightsFlashing) R.drawable.bg_shortcut_tile_active else R.drawable.bg_stage_pill
         )
-        binding.ivTileLights.imageTintList = ColorStateList.valueOf(Color.parseColor("#FFB95F"))
+        binding.ivTileLights.imageTintList = ColorStateList.valueOf(ObsidianTokens.SECONDARY)
 
-        // --- PERSISTENT BOTTOM FOOTER ---
-        if (activeSection == HomeSection.CLIMATE) {
-            binding.tvHeroBodyStatus.text =
-                s.lastActionStatus.ifBlank { "Comandos sincronizados via autoservice BYD" }
-        } else {
-            binding.tvHeroBodyStatus.text =
-                "Cabine ${s.cabinTempC}°C · ${if (prefs.eqEnabled) "Bass EQ Ativo (10 Bandas)" else "Bass EQ Desligado"}"
-        }
         if (::climateController.isInitialized) {
             climateController.render(s)
         }
         if (::oceanClimateController.isInitialized) {
             oceanClimateController.render(s)
         }
-        binding.btnQuickBassToggle.text = "Bass EQ"
-        setBgIfChanged(
-            binding.btnQuickBassToggle,
-            if (prefs.eqEnabled) R.drawable.bg_shortcut_tile_active else R.drawable.bg_luxury_card
-        )
-        val bassColor = if (prefs.eqEnabled) Color.parseColor("#4EDEA3") else Color.parseColor("#A9ABB2")
-        setTextColorIfChanged(binding.btnQuickBassToggle, bassColor)
-        setCompoundTint(binding.btnQuickBassToggle, bassColor)
 
-        // --- RIGHT COLUMN: Segmented Controls ---
+        // --- OBSIDIAN DETAILED COCKPIT: Right Column Segmented Controls ---
         styleSeg(binding.btnSegRegenStd, !s.highRegen)
         styleSeg(binding.btnSegRegenHigh, s.highRegen)
 
@@ -706,22 +721,7 @@ class LauncherActivity : AppCompatActivity() {
         }
         binding.tvTripSubHint.text = "${"%.1f".format(ptBr, s.tripDistanceKm)} km percorridos nesta sessão"
 
-        if (s.routeRecording) {
-            val slopeTxt = s.routeSlopePercent?.let { " ${if (it >= 0f) "+" else ""}${"%.0f".format(ptBr, it)}%" }.orEmpty()
-            binding.btnOpenRouteMap.text = "● Rota$slopeTxt"
-            setBgIfChanged(binding.btnOpenRouteMap, R.drawable.bg_seg_warm_active)
-            val routeColor = Color.parseColor("#472A00")
-            setTextColorIfChanged(binding.btnOpenRouteMap, routeColor)
-            setCompoundTint(binding.btnOpenRouteMap, routeColor)
-        } else {
-            binding.btnOpenRouteMap.text = "Mapa"
-            setBgIfChanged(binding.btnOpenRouteMap, R.drawable.bg_seg_inactive)
-            val mapColor = Color.parseColor("#A9ABB2")
-            setTextColorIfChanged(binding.btnOpenRouteMap, mapColor)
-            setCompoundTint(binding.btnOpenRouteMap, mapColor)
-        }
-
-        renderOceanSpatialSnapshot(s)
+        renderOceanSpatialSnapshot(s, consumptionTxt, evWeight, fuelWeight, emptyWeight)
     }
 
     private fun isOceanRoadMode(s: VehicleSnapshot): Boolean {
@@ -753,7 +753,13 @@ class LauncherActivity : AppCompatActivity() {
         toast(if (nextRoad) "Oceano · Modo Estrada (D)" else "Oceano · Modo Estacionado (P)")
     }
 
-    private fun renderOceanSpatialSnapshot(s: VehicleSnapshot) {
+    private fun renderOceanSpatialSnapshot(
+        s: VehicleSnapshot,
+        consumptionTxt: String,
+        evWeight: Float,
+        fuelWeight: Float,
+        emptyWeight: Float
+    ) {
         val inRoadMode = isOceanRoadMode(s)
         binding.oceanParkedOverlay.visibility = if (inRoadMode) View.GONE else View.VISIBLE
         binding.oceanRoadOverlay.visibility = if (inRoadMode) View.VISIBLE else View.GONE
@@ -761,50 +767,67 @@ class LauncherActivity : AppCompatActivity() {
         binding.tvOceanStatusGear.text = "${s.gear} · "
         binding.tvOceanStatusTemp.text = " · ${s.outsideTempC}°C"
         binding.tvOceanTotalRange.text = s.totalRangeKm.toString()
-
-        val showKmL = prefs.showKmPerLiter
-        val consumptionTxt = if (showKmL) {
-            if (s.instantKmPerL > 0f) "${"%.1f".format(ptBr, s.instantKmPerL)} km/L" else "-- km/L"
-        } else {
-            "${"%.1f".format(ptBr, s.instantFuelLPer100Km)} L/100"
-        }
         binding.tvOceanConsumption.text = consumptionTxt
 
-        val evWeight = s.socPercent.coerceIn(2, 50).toFloat()
-        val fuelWeight = (s.fuelPercent.coerceIn(0, 100) * 0.7f).coerceAtLeast(2f)
-        val emptyWeight = (100f - evWeight - fuelWeight).coerceAtLeast(1f)
-        setLayoutWeight(binding.barOceanEvProgress, evWeight)
-        setLayoutWeight(binding.barOceanFuelProgress, fuelWeight)
-        setLayoutWeight(binding.barOceanEmptyProgress, emptyWeight)
+        HmiUiUtils.setLayoutWeight(binding.barOceanEvProgress, evWeight)
+        HmiUiUtils.setLayoutWeight(binding.barOceanFuelProgress, fuelWeight)
+        HmiUiUtils.setLayoutWeight(binding.barOceanEmptyProgress, emptyWeight)
 
         binding.tvOceanRangeEv.text = "EV ${s.evRangeKm} km (${s.socPercent}%)"
         binding.tvOceanRangeFuel.text = "Tanque ${s.fuelRangeKm} km (${s.fuelPercent}%)"
+        binding.tvOceanBattery12v.text = "12V: ${"%.1f".format(ptBr, s.battery12vVolts)}V"
 
-        val climateLabel = if (s.acOn) "Clima ${s.acTargetTempC}°C" else "Clima OFF"
-        binding.btnOceanNavClimate.text = climateLabel
-        if (s.routeRecording) {
-            val slopeTxt = s.routeSlopePercent?.let { " ${if (it >= 0f) "+" else ""}${"%.0f".format(ptBr, it)}%" }.orEmpty()
-            binding.btnOceanNavMap.text = "● Rota$slopeTxt"
-            setBgIfChanged(binding.btnOceanNavMap, R.drawable.bg_seg_warm_active)
-            setTextColorIfChanged(binding.btnOceanNavMap, Color.parseColor("#472A00"))
+        // --- Expandable Autonomy Details: Consumption, Battery Save & Lane Assist ---
+        binding.oceanAutonomyDetails.visibility = if (oceanAutonomyExpanded) View.VISIBLE else View.GONE
+        binding.btnOceanAutonomyExpand.rotation = if (oceanAutonomyExpanded) 180f else 0f
+        binding.btnOceanAutonomyExpand.contentDescription = if (oceanAutonomyExpanded) {
+            "Recolher detalhes de autonomia, consumo e assistência"
         } else {
-            binding.btnOceanNavMap.text = "Mapa"
-            setBgIfChanged(binding.btnOceanNavMap, 0)
-            setTextColorIfChanged(binding.btnOceanNavMap, ObsidianTokens.OCEAN_INK)
+            "Expandir detalhes de autonomia, consumo e assistência"
         }
 
-        binding.tvOceanBattery12v.text = "12V: ${"%.1f".format(ptBr, s.battery12vVolts)}V"
+        binding.tvOceanElecRate.text = "${"%.1f".format(ptBr, s.consumptionKwhPer100)} kWh/100km"
+        binding.tvOceanBatteryKwh.text = "${"%.1f".format(ptBr, s.remainingBatteryKwh())} kWh rest."
+        val costKm = s.estimatedCostPerKmBrl(prefs.gasPriceBrl, prefs.acTariffBrl)
+        binding.tvOceanCostPerKm.text = "R$ ${"%.2f".format(ptBr, costKm)}/km"
+        binding.tvOceanAvg50Km.text = if (prefs.showKmPerLiter) {
+            "${"%.1f".format(ptBr, s.avg50KmPerL)} km/L"
+        } else {
+            "${"%.1f".format(ptBr, s.avgFuel50KmLPer100Km)} L/100"
+        }
+
+        fun styleOceanTrackBtn(view: TextView, active: Boolean, activeBg: Int) {
+            setBgIfChanged(view, if (active) activeBg else 0)
+            setTextColorIfChanged(view, if (active) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_MUTED)
+            view.typeface = HmiFonts.sans(active)
+        }
+
+        styleOceanTrackBtn(binding.btnOceanSocOff, s.socTargetPercent == 0, R.drawable.bg_ocean_btn_cyan_sm)
+        styleOceanTrackBtn(binding.btnOceanSoc30, s.socTargetPercent == 30, R.drawable.bg_ocean_btn_cyan_sm)
+        styleOceanTrackBtn(binding.btnOceanSoc50, s.socTargetPercent == 50, R.drawable.bg_ocean_btn_cyan_sm)
+        styleOceanTrackBtn(binding.btnOceanSoc70, s.socTargetPercent == 70, R.drawable.bg_ocean_btn_cyan_sm)
+
+        val laneMode = s.laneAssistMode
+        val isLaneOff = laneMode.equals("Off", ignoreCase = true)
+        val isLaneWarn = laneMode.equals("Avisos", ignoreCase = true) || laneMode.equals("Aviso", ignoreCase = true)
+        val isLaneKeep = laneMode.equals("Manutencao", ignoreCase = true) || laneMode.equals("Manutenção", ignoreCase = true)
+        val isLaneBoth = laneMode.equals("Ambos", ignoreCase = true)
+
+        styleOceanTrackBtn(binding.btnOceanLaneOff, isLaneOff, R.drawable.bg_ocean_btn_mint)
+        styleOceanTrackBtn(binding.btnOceanLaneWarn, isLaneWarn, R.drawable.bg_ocean_btn_mint)
+        styleOceanTrackBtn(binding.btnOceanLaneKeep, isLaneKeep, R.drawable.bg_ocean_btn_mint)
+        styleOceanTrackBtn(binding.btnOceanLaneBoth, isLaneBoth, R.drawable.bg_ocean_btn_mint)
 
         fun styleOceanDrive(view: TextView, active: Boolean) {
             setBgIfChanged(view, if (active) R.drawable.bg_ocean_btn_cyan else R.drawable.bg_ocean_btn_ghost)
             setTextColorIfChanged(view, if (active) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_INK)
-            view.setTypeface(null, if (active) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            view.typeface = HmiFonts.sans(active)
         }
 
         fun styleOceanSubSeg(view: TextView, active: Boolean) {
             setBgIfChanged(view, if (active) R.drawable.bg_ocean_btn_mint else 0)
             setTextColorIfChanged(view, if (active) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_MUTED)
-            view.setTypeface(null, if (active) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            view.typeface = HmiFonts.sans(active)
         }
 
         val isEco = s.driveMode.equals("Eco", ignoreCase = true)
@@ -823,69 +846,20 @@ class LauncherActivity : AppCompatActivity() {
         styleOceanSubSeg(binding.btnOceanRegenStd, !s.highRegen)
         styleOceanSubSeg(binding.btnOceanRegenHigh, s.highRegen)
 
-        val windowsOpen = s.windowsState != WindowState.CLOSED
-        setBgIfChanged(
-            binding.btnOceanWindows,
-            if (windowsOpen) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
-        )
-        binding.tvOceanWindows.text = if (windowsOpen) s.windowsState.labelPt else "Vidros"
-
-        val sunroofOpen = s.sunroofState != SunroofState.CLOSED
-        setBgIfChanged(
-            binding.btnOceanSunroof,
-            if (sunroofOpen) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
-        )
-        binding.tvOceanSunroof.text = if (sunroofOpen) s.sunroofState.labelPt else "Teto"
-
-        setBgIfChanged(
-            binding.btnOceanTrunk,
-            if (s.trunkOpen) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
-        )
-        binding.tvOceanTrunk.text = if (s.trunkOpen) "Aberto" else "Malas"
-
-        setBgIfChanged(
-            binding.btnOceanLocks,
-            if (s.doorsLocked) R.drawable.bg_ocean_pill_mint else R.drawable.bg_ocean_pill_ghost
-        )
-        val oceanLockFg = if (s.doorsLocked) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_INK
-        binding.tvOceanLocks.text = if (s.doorsLocked) "Travado" else "Aberto"
-        setTextColorIfChanged(binding.tvOceanLocks, oceanLockFg)
-        binding.tvOceanLocks.setTypeface(null, if (s.doorsLocked) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-        binding.ivOceanLocks.imageTintList = ColorStateList.valueOf(oceanLockFg)
-
-        setBgIfChanged(
-            binding.btnOceanEq,
-            if (prefs.eqEnabled) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
-        )
-        val eqFg = if (prefs.eqEnabled) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.OCEAN_INK
-        setTextColorIfChanged(binding.tvOceanEq, eqFg)
-        binding.ivOceanEq.imageTintList = ColorStateList.valueOf(eqFg)
-
         // --- MODO ESTRADA (Marcha D) ---
         val roadGearLabel = if (s.gear.equals("D", ignoreCase = true)) "D · EM ROTA" else "${s.gear} · EM ROTA"
+        val climateLabel = if (s.acOn) "Clima ${s.acTargetTempC}°C" else "Clima OFF"
         binding.btnOceanRoadGearBadge.text = roadGearLabel
         binding.tvOceanRoadRange.text = "${s.totalRangeKm} km"
         binding.tvOceanRoadConsumption.text = consumptionTxt
         binding.tvOceanRoadSocFuel.text = "EV ${s.socPercent}% · Tanque ${s.fuelPercent}%"
-        binding.btnOceanRoadNavClimate.text = climateLabel
         binding.tvOceanRoadClimateBtn.text = climateLabel
         binding.tvOceanRoadTemp.text = "${s.outsideTempC}°C · "
-
-        if (s.routeRecording) {
-            val slopeTxt = s.routeSlopePercent?.let { " ${if (it >= 0f) "+" else ""}${"%.0f".format(ptBr, it)}%" }.orEmpty()
-            binding.btnOceanRoadNavMap.text = "● Rota$slopeTxt"
-            setBgIfChanged(binding.btnOceanRoadNavMap, R.drawable.bg_seg_warm_active)
-            setTextColorIfChanged(binding.btnOceanRoadNavMap, Color.parseColor("#472A00"))
-        } else {
-            binding.btnOceanRoadNavMap.text = "Mapa"
-            setBgIfChanged(binding.btnOceanRoadNavMap, 0)
-            setTextColorIfChanged(binding.btnOceanRoadNavMap, ObsidianTokens.OCEAN_INK)
-        }
 
         fun styleRoadTrackBtn(view: TextView, active: Boolean, activeBg: Int) {
             setBgIfChanged(view, if (active) activeBg else 0)
             setTextColorIfChanged(view, if (active) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_INK)
-            view.setTypeface(null, if (active) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            view.typeface = HmiFonts.sans(active)
         }
 
         styleRoadTrackBtn(binding.btnOceanRoadEco, isEco, R.drawable.bg_ocean_btn_cyan_sm)
@@ -904,80 +878,8 @@ class LauncherActivity : AppCompatActivity() {
         )
         val roadBassFg = if (prefs.eqEnabled) ObsidianTokens.OCEAN_MINT else ObsidianTokens.OCEAN_INK
         setTextColorIfChanged(binding.tvOceanRoadBassEq, roadBassFg)
-        binding.tvOceanRoadBassEq.setTypeface(
-            null,
-            if (prefs.eqEnabled) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
-        )
-
-        binding.tvOceanRoadSplit.text = binding.btnQuickSplit.text
-
-        // --- OCEAN CLIMATE & SEATS SPATIAL CHROME ---
-        val ocClim = binding.oceanClimateBoardContainer
-        ocClim.btnOcClimNavClimate.text = climateLabel
-        ocClim.tvOcClimGearTemp.text = "${s.gear} · ${s.outsideTempC}°C · "
-        ocClim.tvOcClimBattery12v.text = "12V ${"%.1f".format(ptBr, s.battery12vVolts)}V"
-
-        if (s.routeRecording) {
-            val slopeTxt = s.routeSlopePercent?.let { " ${if (it >= 0f) "+" else ""}${"%.0f".format(ptBr, it)}%" }.orEmpty()
-            ocClim.btnOcClimNavMap.text = "● Rota$slopeTxt"
-            setBgIfChanged(ocClim.btnOcClimNavMap, R.drawable.bg_seg_warm_active)
-            setTextColorIfChanged(ocClim.btnOcClimNavMap, Color.parseColor("#472A00"))
-        } else {
-            ocClim.btnOcClimNavMap.text = "Mapa"
-            setBgIfChanged(ocClim.btnOcClimNavMap, 0)
-            setTextColorIfChanged(ocClim.btnOcClimNavMap, ObsidianTokens.OCEAN_INK)
-        }
-
-        setBgIfChanged(
-            ocClim.btnOcDockWindows,
-            if (windowsOpen) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
-        )
-        ocClim.tvOcDockWindows.text = if (windowsOpen) s.windowsState.labelPt else "Vidros"
-
-        setBgIfChanged(
-            ocClim.btnOcDockSunroof,
-            if (sunroofOpen) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
-        )
-        ocClim.tvOcDockSunroof.text = if (sunroofOpen) s.sunroofState.labelPt else "Teto"
-
-        setBgIfChanged(
-            ocClim.btnOcDockTrunk,
-            if (s.trunkOpen) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
-        )
-        ocClim.tvOcDockTrunk.text = if (s.trunkOpen) "Aberto" else "Malas"
-
-        setBgIfChanged(
-            ocClim.btnOcDockLocks,
-            if (s.doorsLocked) R.drawable.bg_ocean_pill_mint else R.drawable.bg_ocean_pill_ghost
-        )
-        ocClim.tvOcDockLocks.text = if (s.doorsLocked) "Travado" else "Aberto"
-        setTextColorIfChanged(ocClim.tvOcDockLocks, oceanLockFg)
-        ocClim.tvOcDockLocks.setTypeface(null, if (s.doorsLocked) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-        ocClim.ivOcDockLocks.imageTintList = ColorStateList.valueOf(oceanLockFg)
-
-        setBgIfChanged(
-            ocClim.btnOcDockEq,
-            if (prefs.eqEnabled) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
-        )
-        setTextColorIfChanged(ocClim.tvOcDockEq, eqFg)
-        ocClim.ivOcDockEq.imageTintList = ColorStateList.valueOf(
-            if (prefs.eqEnabled) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.OCEAN_MINT
-        )
-        ocClim.tvOcDockSplit.text = binding.btnQuickSplit.text
-    }
-
-    private fun applyCompactCompoundIconSize(views: List<TextView>, sizeDp: Int) {
-        val px = (sizeDp * resources.displayMetrics.density).toInt().coerceAtLeast(1)
-        views.forEach { tv ->
-            val drawables = tv.compoundDrawablesRelative
-            val start = drawables[0]?.mutate() ?: return@forEach
-            start.setBounds(0, 0, px, px)
-            tv.setCompoundDrawablesRelative(start, drawables[1], drawables[2], drawables[3])
-        }
-    }
-
-    private fun setCompoundTint(view: TextView, color: Int) {
-        view.compoundDrawableTintList = ColorStateList.valueOf(color)
+        binding.tvOceanRoadBassEq.typeface = HmiFonts.sans(prefs.eqEnabled)
+        binding.tvOceanRoadSplit.text = HmiUiUtils.formatSplitButtonLabel(prefs)
     }
 
     private fun setBgIfChanged(view: View, resId: Int) {
@@ -998,50 +900,7 @@ class LauncherActivity : AppCompatActivity() {
 
     private fun styleSeg(view: TextView, active: Boolean) {
         setBgIfChanged(view, if (active) R.drawable.bg_seg_active else R.drawable.bg_seg_inactive)
-        setTextColorIfChanged(view, if (active) Color.parseColor("#003824") else Color.parseColor("#A9ABB2"))
-    }
-
-    private fun setLayoutWeight(view: View, weight: Float) {
-        val lp = view.layoutParams as? LinearLayout.LayoutParams ?: return
-        if (lp.weight == weight) return
-        lp.weight = weight
-        view.layoutParams = lp
-    }
-
-    private fun refreshProfilePill() {
-        val all = profileRepo.loadAll()
-        val active = profileRepo.getActive(prefs)
-        val idx = all.indexOfFirst { it.id == active.id }.coerceAtLeast(0)
-        binding.btnProfilePill.text = "P${idx + 1} ▾"
-        binding.oceanClimateBoardContainer.btnOcClimProfile.text = "P${idx + 1}"
-    }
-
-    private fun updateHeaderForSection(s: VehicleSnapshot) {
-        when (activeSection) {
-            HomeSection.COCKPIT -> {
-                val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-                val greeting = when {
-                    hour in 5..11 -> "Bom dia"
-                    hour in 12..17 -> "Boa tarde"
-                    else -> "Boa noite"
-                }
-                val activeName = prefs.driverDisplayName.ifBlank { profileRepo.getActive(prefs).name }
-                binding.tvGreeting.text = "$greeting, $activeName"
-                binding.tvLiveMotionStatus.text = when {
-                    s.isCharging -> "CARREGANDO · ${"%.1f".format(ptBr, s.chargingPowerKw)} KW · SONG PLUS DM-i 2024"
-                    s.speedKmh >= 1f -> "${s.gear} · EM MOVIMENTO · ${s.speedKmh.toInt()} KM/H"
-                    else -> "${s.gear} · ESTACIONADO · SONG PLUS DM-i 2024"
-                }
-            }
-            HomeSection.WIDGETS -> {
-                binding.tvGreeting.text = "Widgets & Contextos"
-                binding.tvLiveMotionStatus.text = "GRADE CUSTOMIZÁVEL · 13 CATEGORIAS"
-            }
-            HomeSection.CLIMATE -> {
-                binding.tvGreeting.text = "Clima & Bancos"
-                binding.tvLiveMotionStatus.text = "EXTERNA ${s.outsideTempC}°C · CABINE ${s.cabinTempC}°C · SONG PLUS DM-i"
-            }
-        }
+        setTextColorIfChanged(view, if (active) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT)
     }
 
     private fun setActiveSection(section: HomeSection) {
@@ -1050,74 +909,163 @@ class LauncherActivity : AppCompatActivity() {
         val showWidgets = section == HomeSection.WIDGETS
         val showClimate = section == HomeSection.CLIMATE
         val isOcean = activeTheme == CockpitTheme.OCEAN_SPATIAL
-        val showOceanCockpit = showCockpit && isOcean
-        val showObsidianCockpit = showCockpit && !isOcean
-        val showOceanClimate = showClimate && isOcean
-        val showObsidianClimate = showClimate && !isOcean
+        val palette = ObsidianTokens.palette(activeTheme)
 
-        binding.oceanSpatialCockpitContainer.visibility = if (showOceanCockpit) View.VISIBLE else View.GONE
-        binding.luxuryCockpitContainer.visibility = if (showObsidianCockpit) View.VISIBLE else View.GONE
+        binding.ivOceanHeroCar.visibility = if (isOcean) View.VISIBLE else View.GONE
+        binding.oceanSpatialCockpitContainer.visibility = if (showCockpit && isOcean) View.VISIBLE else View.GONE
+        binding.luxuryCockpitContainer.visibility = if (showCockpit && !isOcean) View.VISIBLE else View.GONE
         binding.widgetsBoardContainer.visibility = if (showWidgets) View.VISIBLE else View.GONE
-        binding.oceanClimateBoardContainer.root.visibility = if (showOceanClimate) View.VISIBLE else View.GONE
-        binding.climateBoardContainer.root.visibility = if (showObsidianClimate) View.VISIBLE else View.GONE
+        binding.oceanClimateBoardContainer.root.visibility = if (showClimate && isOcean) View.VISIBLE else View.GONE
+        binding.climateBoardContainer.root.visibility = if (showClimate && !isOcean) View.VISIBLE else View.GONE
 
-        val hideObsidianChrome = showOceanCockpit || showOceanClimate
-        binding.obsidianTopBar.visibility = if (hideObsidianChrome) View.GONE else View.VISIBLE
-        binding.obsidianTopDivider.visibility = if (hideObsidianChrome) View.GONE else View.VISIBLE
-        binding.cockpitFooterContainer.visibility = if (showObsidianCockpit || showObsidianClimate) View.VISIBLE else View.GONE
-        binding.btnOverlays.visibility = if (showObsidianClimate) View.GONE else View.VISIBLE
-        binding.btnQuickBassToggle.visibility = if (showObsidianClimate) View.GONE else View.VISIBLE
+        // Obsidian shell chrome is only shown when Obsidian template is active
+        binding.obsidianTopBar.root.visibility = if (isOcean) View.GONE else View.VISIBLE
+        binding.obsidianTopDivider.visibility = if (isOcean) View.GONE else View.VISIBLE
+        val showObsidianFooter = !isOcean && (showCockpit || showClimate)
+        binding.cockpitFooterContainer.root.visibility = if (showObsidianFooter) View.VISIBLE else View.GONE
+        binding.cockpitFooterContainer.btnOverlays.visibility = if (showClimate) View.GONE else View.VISIBLE
+        binding.cockpitFooterContainer.btnQuickBassToggle.visibility = if (showClimate) View.GONE else View.VISIBLE
 
-        binding.launcherRoot.setBackgroundColor(if (isOcean) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.SURFACE)
-        binding.obsidianTopBar.setBackgroundColor(if (isOcean) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.BG)
-        binding.obsidianTopDivider.setBackgroundColor(if (isOcean) ObsidianTokens.OCEAN_BORDER else ObsidianTokens.OUTLINE_VARIANT)
-
-        val activeBg = if (isOcean) R.drawable.bg_ocean_pill_cyan else R.drawable.bg_seg_active
-        val inactiveBg = R.drawable.bg_seg_inactive
-        val activeColor = if (isOcean) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.ON_PRIMARY
-        val inactiveColor = if (isOcean) ObsidianTokens.OCEAN_MUTED else ObsidianTokens.ON_SURFACE_VARIANT
-
-        fun styleNav(tv: TextView, active: Boolean) {
-            setBgIfChanged(tv, if (active) activeBg else inactiveBg)
-            val color = if (active) activeColor else inactiveColor
-            setTextColorIfChanged(tv, color)
-            setCompoundTint(tv, color)
+        // Theme Widgets Board dynamically for BOTH Oceano and Obsidian
+        binding.oceanWidgetsHeaderWrap.visibility = if (showWidgets && isOcean) View.VISIBLE else View.GONE
+        binding.widgetsBoardContainer.setBackgroundResource(
+            if (isOcean) R.drawable.bg_ocean_scrim_75 else 0
+        )
+        binding.widgetsContextRail.setBackgroundResource(
+            if (isOcean) R.drawable.bg_ocean_glass_pill else R.drawable.bg_seg_container
+        )
+        listOf(
+            binding.btnAddWidget to palette.mint,
+            binding.btnEditDock to palette.onSurface,
+            binding.btnResetWidgets to palette.secondary
+        ).forEach { (btn, color) ->
+            btn.setBackgroundResource(palette.secondaryBtnDrawableRes)
+            btn.setTextColor(color)
+        }
+        val editActive = ::adapter.isInitialized && adapter.editMode
+        binding.btnToggleEditMode.setBackgroundResource(
+            if (editActive) palette.primaryBtnDrawableRes else palette.secondaryBtnDrawableRes
+        )
+        binding.btnToggleEditMode.setTextColor(
+            if (editActive) palette.onPrimary else palette.onSurfaceVariant
+        )
+        binding.widgetsDockDivider.setBackgroundColor(palette.outlineVariant)
+        binding.widgetsDockFooter.setBackgroundColor(
+            if (isOcean) ObsidianTokens.OCEAN_MODAL_BG else ObsidianTokens.BG
+        )
+        binding.tvWidgetsDockHint.setTextColor(palette.onSurfaceVariant)
+        updateContextTabs()
+        rebuildDock()
+        if (::adapter.isInitialized) {
+            adapter.notifyDataSetChanged()
         }
 
-        styleNav(binding.btnNavCockpit, showCockpit)
-        binding.btnToggleBoard.text = "Widgets"
-        styleNav(binding.btnToggleBoard, showWidgets)
-        styleNav(binding.btnNavClimate, showClimate)
-
+        binding.launcherRoot.setBackgroundColor(palette.stageBg)
         renderHeroSnapshot(activeStateStore().current)
     }
 
-    private fun setBoardVisible(showWidgets: Boolean) {
-        setActiveSection(if (showWidgets) HomeSection.WIDGETS else HomeSection.COCKPIT)
-    }
+    private fun setupShellBarsAndWidgetsControls() {
+        val navCallbacks = HmiShellController.NavCallbacks(
+            onCockpit = { setActiveSection(HomeSection.COCKPIT) },
+            onWidgets = {
+                setActiveSection(
+                    if (!activeTheme.isOcean() && activeSection == HomeSection.WIDGETS) {
+                        HomeSection.COCKPIT
+                    } else {
+                        HomeSection.WIDGETS
+                    }
+                )
+            },
+            onClimate = { openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC) },
+            onMap = { startActivity(Intent(this, RouteMapActivity::class.java)) },
+            onSettings = { startActivity(Intent(this, MainActivity::class.java)) },
+            onCockpitLongPress = { showThemeSelectorDialog() },
+            onCockpitLongPressAnchor = { anchor -> showThemeSelectorDialog(anchor) }
+        )
 
-    private fun setupTopBar() {
-        binding.btnGreetingArea.setOnClickListener { showRenameDriverDialog() }
-        binding.btnProfilePill.setOnClickListener { showProfileSelectorDialog() }
-        binding.btnNavCockpit.setOnClickListener { setActiveSection(HomeSection.COCKPIT) }
-        binding.btnNavCockpit.setOnLongClickListener {
-            showThemeSelectorDialog()
-            true
+        val triggerVoice = {
+            if (prefs.geminiLiveEnabled && companionService != null) {
+                openGeminiLiveDialog()
+            } else {
+                startVoiceCommand()
+            }
         }
-        binding.btnNavClimate.setOnClickListener {
-            openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC)
+
+        val topCallbacks = HmiShellController.TopBarCallbacks(
+            nav = navCallbacks,
+            onLeftPillClick = {
+                if (activeTheme.isOcean()) triggerLiveTelemetrySync() else showRenameDriverDialog()
+            },
+            on12vSyncClick = { triggerLiveTelemetrySync() },
+            onProfileClick = { showProfileSelectorDialog() },
+            onProfileAnchorClick = { anchor -> showProfileSelectorDialog(anchor) },
+            onVoiceClick = triggerVoice,
+            onVoiceLongClick = { startVoiceCommand() },
+            onBydHomeClick = {
+                prefs.pauseHomeInterceptUntilMs = System.currentTimeMillis() + 20_000L
+                val bydHome = OfficialHomeManager.findStockBydHomeIntent(this)
+                if (bydHome != null) {
+                    runCatching { startActivity(bydHome) }.onFailure {
+                        toast("Tela BYD original não encontrada.")
+                    }
+                } else {
+                    toast("Tela BYD original não encontrada.")
+                }
+            }
+        )
+
+        val toggleBassEq = {
+            val next = !prefs.eqEnabled
+            prefs.eqEnabled = next
+            companionService?.audioManager?.setEnabled(next)
+            renderHeroSnapshot(activeStateStore().current)
+            toast(if (next) "Bass Booster & EQ ATIVO" else "Bass Booster & EQ DESATIVADO")
         }
-        binding.btnOpenRouteMap.setOnClickListener {
-            startActivity(Intent(this, RouteMapActivity::class.java))
-        }
-        binding.btnToggleBoard.setOnClickListener {
-            setActiveSection(if (activeSection == HomeSection.WIDGETS) HomeSection.COCKPIT else HomeSection.WIDGETS)
-        }
+
+        val dockCallbacks = HmiShellController.DockCallbacks(
+            onWindows = { VehicleQuickDialogs.showWindowsDialog(this, snapshot = activeStateStore().current, onAction = ::runVehicleAction) },
+            onWindowsAnchor = { anchor -> VehicleQuickDialogs.showWindowsDialog(this, anchorView = anchor, snapshot = activeStateStore().current, onAction = ::runVehicleAction) },
+            onSunroof = { VehicleQuickDialogs.showSunroofDialog(this, snapshot = activeStateStore().current, onAction = ::runVehicleAction) },
+            onSunroofAnchor = { anchor -> VehicleQuickDialogs.showSunroofDialog(this, anchorView = anchor, snapshot = activeStateStore().current, onAction = ::runVehicleAction) },
+            onTrunk = { runVehicleAction(VehicleAction.TRUNK_TOGGLE) },
+            onLocks = {
+                val action = if (activeStateStore().current.doorsLocked) {
+                    VehicleAction.DOORS_UNLOCK
+                } else {
+                    VehicleAction.DOORS_LOCK
+                }
+                runVehicleAction(action)
+            },
+            onWaze = { launchPackage("com.waze") },
+            onWazeLongClick = { openSplitComposer() },
+            onYouTube = { launchPackage(FreeformSplitManager.resolveBestYouTubePackage(this)) },
+            onToggleBassEq = toggleBassEq,
+            onSplit = { openSplitComposer() },
+            onSplitLongClick = { showSplitPresetsDialog() },
+            onOverlays = { showOverlaysDialog() },
+            onOverlaysAnchor = { anchor -> showOverlaysDialog(anchor) }
+        )
+
+        // Bind EVERY top navbar and bottom dock/footer once through HmiShellController
+        HmiShellController.bindObsidianTopBar(this, binding.obsidianTopBar, topCallbacks)
+        HmiShellController.bindObsidianFooterBar(this, binding.cockpitFooterContainer, dockCallbacks)
+
+        HmiShellController.bindOceanNavPill(binding.oceanNavPill, navCallbacks)
+        HmiShellController.bindOceanNavPill(binding.oceanRoadNavPill, navCallbacks)
+        HmiShellController.bindOceanTopBar(binding.oceanWidgetsTopBar, topCallbacks)
+        HmiShellController.bindOceanTopBar(
+            binding.oceanClimateBoardContainer.oceanClimateTopBar,
+            topCallbacks
+        )
+        HmiShellController.bindOceanFloatingDock(binding.oceanBottomDock, dockCallbacks)
+        HmiShellController.bindOceanFloatingDock(
+            binding.oceanClimateBoardContainer.oceanClimateBottomDock,
+            dockCallbacks
+        )
+
+        // Widgets Board context & edit actions
         binding.btnBackToCockpit.setOnClickListener { setActiveSection(HomeSection.COCKPIT) }
-
-        binding.tabParked.setOnClickListener {
-            switchContext(LayoutContext.PARKED)
-        }
+        binding.tabParked.setOnClickListener { switchContext(LayoutContext.PARKED) }
         binding.tabDriving.setOnClickListener {
             setActiveSection(HomeSection.WIDGETS)
             switchContext(LayoutContext.DRIVING)
@@ -1133,12 +1081,13 @@ class LauncherActivity : AppCompatActivity() {
             }
             val next = !adapter.editMode
             adapter.editMode = next
+            val p = ObsidianTokens.palette(activeTheme)
             binding.btnToggleEditMode.text = if (next) "Concluir" else "Editar"
             binding.btnToggleEditMode.setBackgroundResource(
-                if (next) R.drawable.bg_seg_active else R.drawable.bg_btn_secondary_obsidian
+                if (next) p.primaryBtnDrawableRes else p.secondaryBtnDrawableRes
             )
             binding.btnToggleEditMode.setTextColor(
-                if (next) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT
+                if (next) p.onPrimary else p.onSurfaceVariant
             )
         }
 
@@ -1161,34 +1110,9 @@ class LauncherActivity : AppCompatActivity() {
                 toast("Layout '${currentContext.labelPt}' restaurado!")
             }
         }
-
-        binding.btnVoice.setOnClickListener {
-            if (prefs.geminiLiveEnabled && companionService != null) {
-                openGeminiLiveDialog()
-            } else {
-                startVoiceCommand()
-            }
-        }
-        binding.btnVoice.setOnLongClickListener {
-            startVoiceCommand()
-            true
-        }
-        binding.btnOverlays.setOnClickListener { showOverlaysDialog() }
-        binding.btnBydHome.setOnClickListener {
-            prefs.pauseHomeInterceptUntilMs = System.currentTimeMillis() + 20_000L
-            val bydHome = OfficialHomeManager.findStockBydHomeIntent(this)
-            if (bydHome != null) {
-                runCatching { startActivity(bydHome) }.onFailure {
-                    toast("Tela BYD original não encontrada.")
-                }
-            } else {
-                toast("Tela BYD original não encontrada.")
-            }
-        }
-        binding.btnOpenSettings.setOnClickListener {
-            startActivity(Intent(this, MainActivity::class.java))
-        }
     }
+
+    private fun CockpitTheme.isOcean(): Boolean = this == CockpitTheme.OCEAN_SPATIAL
 
     private fun triggerLiveTelemetrySync() {
         val svc = companionService
@@ -1223,25 +1147,20 @@ class LauncherActivity : AppCompatActivity() {
 
         // --- Parked (P) Overlay ---
         binding.cardOceanAutonomy.setOnClickListener { openAutonomyPage() }
+        binding.btnOceanAutonomyExpand.setOnClickListener {
+            oceanAutonomyExpanded = !oceanAutonomyExpanded
+            renderHeroSnapshot(activeStateStore().current)
+        }
+        binding.btnOceanSocOff.setOnClickListener { runVehicleAction(VehicleAction.SOC_TARGET_OFF) }
+        binding.btnOceanSoc30.setOnClickListener { runVehicleAction(VehicleAction.SOC_TARGET_30) }
+        binding.btnOceanSoc50.setOnClickListener { runVehicleAction(VehicleAction.SOC_TARGET_50) }
+        binding.btnOceanSoc70.setOnClickListener { runVehicleAction(VehicleAction.SOC_TARGET_70) }
+        binding.btnOceanLaneOff.setOnClickListener { runVehicleAction(VehicleAction.LKA_OFF) }
+        binding.btnOceanLaneWarn.setOnClickListener { runVehicleAction(VehicleAction.LANE_ASSIST_WARNING) }
+        binding.btnOceanLaneKeep.setOnClickListener { runVehicleAction(VehicleAction.LANE_ASSIST_KEEP) }
+        binding.btnOceanLaneBoth.setOnClickListener { runVehicleAction(VehicleAction.LANE_ASSIST_BOTH) }
         binding.btnOceanParkedGearStatus.setOnClickListener { toggleOceanRoadPreview() }
         binding.tvOceanConsumption.setOnClickListener(toggleKmLUnit)
-
-        binding.btnOceanNavCockpit.setOnClickListener { setActiveSection(HomeSection.COCKPIT) }
-        binding.btnOceanNavCockpit.setOnLongClickListener {
-            showThemeSelectorDialog()
-            true
-        }
-        binding.btnOceanNavWidgets.setOnClickListener { setActiveSection(HomeSection.WIDGETS) }
-        binding.btnOceanNavClimate.setOnClickListener {
-            openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC)
-        }
-        binding.btnOceanNavMap.setOnClickListener {
-            startActivity(Intent(this, RouteMapActivity::class.java))
-        }
-        binding.btnOceanNavSettings.setOnClickListener {
-            startActivity(Intent(this, MainActivity::class.java))
-        }
-
         binding.tvOceanBattery12v.setOnClickListener { triggerLiveTelemetrySync() }
         binding.oceanCarStageTapArea.setOnClickListener { triggerLiveTelemetrySync() }
 
@@ -1255,40 +1174,10 @@ class LauncherActivity : AppCompatActivity() {
         binding.btnOceanRegenStd.setOnClickListener { runVehicleAction(VehicleAction.REGEN_STANDARD) }
         binding.btnOceanRegenHigh.setOnClickListener { runVehicleAction(VehicleAction.REGEN_HIGH) }
 
-        binding.btnOceanWindows.setOnClickListener { showWindowsDialog() }
-        binding.btnOceanSunroof.setOnClickListener { showSunroofDialog() }
-        binding.btnOceanTrunk.setOnClickListener { runVehicleAction(VehicleAction.TRUNK_TOGGLE) }
-        binding.btnOceanLocks.setOnClickListener {
-            val action = if (activeStateStore().current.doorsLocked) VehicleAction.DOORS_UNLOCK else VehicleAction.DOORS_LOCK
-            runVehicleAction(action)
-        }
-        binding.btnOceanWaze.setOnClickListener { launchPackage("com.waze") }
-        binding.btnOceanWaze.setOnLongClickListener {
-            openSplitComposer()
-            true
-        }
-        binding.btnOceanEq.setOnClickListener(toggleBassEq)
-
         // --- Road Mode (D · Modo Estrada) Overlay ---
         binding.btnOceanRoadGearBadge.setOnClickListener { toggleOceanRoadPreview() }
         binding.btnOceanRoadAutonomy.setOnClickListener { openAutonomyPage() }
         binding.tvOceanRoadConsumption.setOnClickListener(toggleKmLUnit)
-
-        binding.btnOceanRoadNavCockpit.setOnClickListener { setActiveSection(HomeSection.COCKPIT) }
-        binding.btnOceanRoadNavCockpit.setOnLongClickListener {
-            showThemeSelectorDialog()
-            true
-        }
-        binding.btnOceanRoadNavWidgets.setOnClickListener { setActiveSection(HomeSection.WIDGETS) }
-        binding.btnOceanRoadNavClimate.setOnClickListener {
-            openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC)
-        }
-        binding.btnOceanRoadNavMap.setOnClickListener {
-            startActivity(Intent(this, RouteMapActivity::class.java))
-        }
-        binding.btnOceanRoadNavSettings.setOnClickListener {
-            startActivity(Intent(this, MainActivity::class.java))
-        }
 
         binding.btnOceanRoadMic.setOnClickListener {
             if (prefs.geminiLiveEnabled && companionService != null) {
@@ -1326,110 +1215,28 @@ class LauncherActivity : AppCompatActivity() {
             showSplitPresetsDialog()
             true
         }
-
-        // --- Ocean Spatial Climate & Seats Top Bar + Bottom Floating Dock ---
-        val ocClim = binding.oceanClimateBoardContainer
-        ocClim.cardOcClimVehiclePill.setOnClickListener { triggerLiveTelemetrySync() }
-        ocClim.tvOcClimBattery12v.setOnClickListener { triggerLiveTelemetrySync() }
-        ocClim.btnOcClimProfile.setOnClickListener { showProfileSelectorDialog() }
-        ocClim.btnOcClimVoice.setOnClickListener {
-            if (prefs.geminiLiveEnabled && companionService != null) {
-                openGeminiLiveDialog()
-            } else {
-                startVoiceCommand()
-            }
-        }
-        ocClim.btnOcClimVoice.setOnLongClickListener {
-            startVoiceCommand()
-            true
-        }
-
-        ocClim.btnOcClimNavCockpit.setOnClickListener { setActiveSection(HomeSection.COCKPIT) }
-        ocClim.btnOcClimNavCockpit.setOnLongClickListener {
-            showThemeSelectorDialog()
-            true
-        }
-        ocClim.btnOcClimNavWidgets.setOnClickListener { setActiveSection(HomeSection.WIDGETS) }
-        ocClim.btnOcClimNavClimate.setOnClickListener {
-            openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC)
-        }
-        ocClim.btnOcClimNavMap.setOnClickListener {
-            startActivity(Intent(this, RouteMapActivity::class.java))
-        }
-        ocClim.btnOcClimNavSettings.setOnClickListener {
-            startActivity(Intent(this, MainActivity::class.java))
-        }
-
-        ocClim.btnOcDockWindows.setOnClickListener { showWindowsDialog() }
-        ocClim.btnOcDockSunroof.setOnClickListener { showSunroofDialog() }
-        ocClim.btnOcDockTrunk.setOnClickListener { runVehicleAction(VehicleAction.TRUNK_TOGGLE) }
-        ocClim.btnOcDockLocks.setOnClickListener {
-            val action = if (activeStateStore().current.doorsLocked) VehicleAction.DOORS_UNLOCK else VehicleAction.DOORS_LOCK
-            runVehicleAction(action)
-        }
-        ocClim.btnOcDockWaze.setOnClickListener { launchPackage("com.waze") }
-        ocClim.btnOcDockWaze.setOnLongClickListener {
-            openSplitComposer()
-            true
-        }
-        ocClim.btnOcDockEq.setOnClickListener(toggleBassEq)
-        ocClim.btnOcDockSplit.setOnClickListener { openSplitComposer() }
-        ocClim.btnOcDockSplit.setOnLongClickListener {
-            showSplitPresetsDialog()
-            true
-        }
     }
 
-    private fun showThemeSelectorDialog() {
-        val current = prefs.activeCockpitTheme
-        val themes = CockpitTheme.entries
-        val inRoad = isOceanRoadMode(activeStateStore().current)
-        val options = buildList {
-            themes.forEach { theme ->
-                val selected = theme == current
-                add(
-                    ObsidianDialogs.Option(
-                        title = theme.titlePt,
-                        subtitle = theme.descriptionPt,
-                        badge = if (selected) "ATIVO" else theme.badgePt,
-                        badgeColor = if (theme == CockpitTheme.OCEAN_SPATIAL) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.PRIMARY,
-                        selected = selected
-                    )
-                )
-            }
-            if (current == CockpitTheme.OCEAN_SPATIAL) {
-                add(
-                    ObsidianDialogs.Option(
-                        title = if (inRoad) "Voltar ao Modo Estacionado (P)" else "Testar Modo Estrada (Marcha D)",
-                        subtitle = "No carro real alterna automaticamente ao engatar D ou P",
-                        badge = if (inRoad) "EM D" else "EM P",
-                        badgeColor = ObsidianTokens.OCEAN_MINT
-                    )
-                )
-            }
-        }
-        ObsidianDialogs.showOptionList(
+    private fun showThemeSelectorDialog(anchorView: View? = null) {
+        VehicleQuickDialogs.showCockpitThemeDialog(
             context = this,
-            title = "Tema do Cockpit",
-            subtitle = "Alterne entre o palco espacial padrão e o painel detalhado",
-            options = options,
-            cancelText = "Fechar"
-        ) { which ->
-            if (which < themes.size) {
-                val chosen = themes[which]
-                prefs.cockpitTheme = chosen.key
+            prefs = prefs,
+            showRoadPreviewToggle = true,
+            inRoadMode = isOceanRoadMode(activeStateStore().current),
+            anchorView = anchorView,
+            onThemeSelected = { chosen ->
                 activeTheme = chosen
                 setActiveSection(activeSection)
                 toast("Tema ativado: ${chosen.titlePt}")
-            } else {
+            },
+            onToggleRoadPreview = {
                 setActiveSection(HomeSection.COCKPIT)
                 toggleOceanRoadPreview()
             }
-        }
+        )
     }
 
     private fun setupLuxuryCockpitControls() {
-        // Left Column: Dedicated Autonomy & Consumption Studio page
         binding.cardAutonomyHero.setOnClickListener { openAutonomyPage() }
         binding.cardConsumption.setOnClickListener { openAutonomyPage() }
         binding.btnOpenAutonomyCenter.setOnClickListener { openAutonomyPage() }
@@ -1445,22 +1252,15 @@ class LauncherActivity : AppCompatActivity() {
             renderHeroSnapshot(activeStateStore().current)
         }
 
-        binding.btnQuickWazeSearch.setOnClickListener { launchPackage("com.waze") }
-        binding.btnQuickRevanced.setOnClickListener {
-            launchPackage(FreeformSplitManager.resolveBestYouTubePackage(this))
-        }
-        binding.btnQuickSplit.setOnClickListener { openSplitComposer() }
-        binding.btnQuickSplit.setOnLongClickListener {
-            showSplitPresetsDialog()
-            true
-        }
-
-        // Center Column: Sync Telemetry + 8 Body/Comfort Shortcuts + Quick Bass/EQ
         binding.cardBattery12v.setOnClickListener { triggerLiveTelemetrySync() }
         binding.ivHeroCar.setOnClickListener { triggerLiveTelemetrySync() }
 
-        binding.tileWindows.setOnClickListener { showWindowsDialog() }
-        binding.tileSunroof.setOnClickListener { showSunroofDialog() }
+        binding.tileWindows.setOnClickListener { view ->
+            VehicleQuickDialogs.showWindowsDialog(this, anchorView = view, snapshot = activeStateStore().current, onAction = ::runVehicleAction)
+        }
+        binding.tileSunroof.setOnClickListener { view ->
+            VehicleQuickDialogs.showSunroofDialog(this, anchorView = view, snapshot = activeStateStore().current, onAction = ::runVehicleAction)
+        }
         binding.tileSunshade.setOnClickListener {
             val action = if (activeStateStore().current.sunshadeOpen) VehicleAction.SUNSHADE_CLOSE else VehicleAction.SUNSHADE_OPEN
             runVehicleAction(action)
@@ -1470,19 +1270,10 @@ class LauncherActivity : AppCompatActivity() {
             val action = if (activeStateStore().current.doorsLocked) VehicleAction.DOORS_UNLOCK else VehicleAction.DOORS_LOCK
             runVehicleAction(action)
         }
-        binding.tileClimate.setOnClickListener { showClimateDialog() }
-        binding.tileSeats.setOnClickListener { showSeatsDialog() }
+        binding.tileClimate.setOnClickListener { openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC) }
+        binding.tileSeats.setOnClickListener { openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.SEATS) }
         binding.tileLights.setOnClickListener { runVehicleAction(VehicleAction.LIGHTS_FLASH_HORN) }
 
-        binding.btnQuickBassToggle.setOnClickListener {
-            val next = !prefs.eqEnabled
-            prefs.eqEnabled = next
-            companionService?.audioManager?.setEnabled(next)
-            renderHeroSnapshot(activeStateStore().current)
-            toast(if (next) "Bass Booster & EQ ATIVO" else "Bass Booster & EQ DESATIVADO")
-        }
-
-        // Right Column: Yoldas-Style Frosted Segmented Controls
         binding.btnSegRegenStd.setOnClickListener { runVehicleAction(VehicleAction.REGEN_STANDARD) }
         binding.btnSegRegenHigh.setOnClickListener { runVehicleAction(VehicleAction.REGEN_HIGH) }
 
@@ -1513,34 +1304,35 @@ class LauncherActivity : AppCompatActivity() {
 
         binding.btnTripTimerCard.setOnClickListener {
             val svc = companionService
+            val p = ObsidianTokens.palette(this)
             val hasActive = svc?.tripTracker?.activeTrip?.value != null
             val options = listOf(
                 ObsidianDialogs.Option(
                     title = "Ver Histórico & Exportar",
                     subtitle = "Gráficos de consumo, economia DM-i e arquivos CSV/JSON",
                     badge = "HISTÓRICO",
-                    badgeColor = ObsidianTokens.EV_CYAN
+                    badgeColor = p.cyan
                 ),
                 if (hasActive) {
                     ObsidianDialogs.Option(
                         title = "Encerrar viagem atual",
                         subtitle = "Finaliza o registro em andamento e exibe o resumo",
                         badge = "ATIVA",
-                        badgeColor = ObsidianTokens.PRIMARY
+                        badgeColor = p.mint
                     )
                 } else {
                     ObsidianDialogs.Option(
                         title = "Exportar CSV agora",
                         subtitle = "Salva imediatamente o histórico de viagens em CSV",
                         badge = "CSV",
-                        badgeColor = ObsidianTokens.PRIMARY
+                        badgeColor = p.mint
                     )
                 },
                 ObsidianDialogs.Option(
                     title = "Zerar contador de viagem",
                     subtitle = "Reinicia distância, tempo e consumo desta sessão",
                     badge = "ZERAR",
-                    badgeColor = ObsidianTokens.ERROR,
+                    badgeColor = p.error,
                     destructive = true
                 )
             )
@@ -1557,7 +1349,7 @@ class LauncherActivity : AppCompatActivity() {
                         svc?.tripTracker?.endActiveTripManually()
                         maybeShowPendingTripSummary()
                     } else {
-                        TripDialogs.exportConsumptionFile(this, tripRepo, br.com.songplus.companion.ui.ConsumptionExportFormat.CSV).fold(
+                        TripDialogs.exportConsumptionFile(this, tripRepo, ConsumptionExportFormat.CSV).fold(
                             onSuccess = { toast("CSV exportado: ${it.displayLocation}") },
                             onFailure = { toast("Erro ao exportar: ${it.message}") }
                         )
@@ -1628,9 +1420,23 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun updateContextTabs() {
+        val isOcean = activeTheme == CockpitTheme.OCEAN_SPATIAL
         fun style(view: TextView, selected: Boolean) {
-            view.setBackgroundResource(if (selected) R.drawable.bg_seg_active else R.drawable.bg_seg_inactive)
-            view.setTextColor(if (selected) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT)
+            if (isOcean) {
+                if (selected) {
+                    view.setBackgroundResource(R.drawable.bg_ocean_pill_cyan)
+                    view.setTextColor(ObsidianTokens.OCEAN_DEEP)
+                    view.typeface = HmiFonts.SANS_BOLD
+                } else {
+                    view.background = null
+                    view.setTextColor(ObsidianTokens.OCEAN_INK)
+                    view.typeface = HmiFonts.SANS_REGULAR
+                }
+            } else {
+                view.setBackgroundResource(if (selected) R.drawable.bg_seg_active else R.drawable.bg_seg_inactive)
+                view.setTextColor(if (selected) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT)
+                view.typeface = HmiFonts.SANS_BOLD
+            }
         }
         style(binding.tabParked, currentContext == LayoutContext.PARKED)
         style(binding.tabDriving, currentContext == LayoutContext.DRIVING)
@@ -1650,54 +1456,6 @@ class LauncherActivity : AppCompatActivity() {
         }
     }
 
-    private fun showWindowsDialog() {
-        val items = listOf(
-            ObsidianDialogs.Option("Fresta 15% (Ventilar)", "Abre levemente os 4 vidros para circulação", "15%", ObsidianTokens.EV_CYAN) to VehicleAction.WINDOWS_VENT,
-            ObsidianDialogs.Option("Abrir Todos os Vidros", "Abertura completa das 4 janelas", "ABRIR", ObsidianTokens.PRIMARY) to VehicleAction.WINDOWS_OPEN_ALL,
-            ObsidianDialogs.Option("Fechar Todos os Vidros", "Fechamento completo das 4 janelas", "FECHAR", ObsidianTokens.SECONDARY) to VehicleAction.WINDOWS_CLOSE_ALL,
-            ObsidianDialogs.Option("Dianteiro Esquerdo", "Alterna abertura do vidro do motorista", "DE", ObsidianTokens.ON_SURFACE_VARIANT) to VehicleAction.WINDOW_FL_TOGGLE,
-            ObsidianDialogs.Option("Dianteiro Direito", "Alterna abertura do vidro do passageiro", "DD", ObsidianTokens.ON_SURFACE_VARIANT) to VehicleAction.WINDOW_FR_TOGGLE,
-            ObsidianDialogs.Option("Traseiro Esquerdo", "Alterna abertura do vidro traseiro esquerdo", "TE", ObsidianTokens.ON_SURFACE_VARIANT) to VehicleAction.WINDOW_RL_TOGGLE,
-            ObsidianDialogs.Option("Traseiro Direito", "Alterna abertura do vidro traseiro direito", "TD", ObsidianTokens.ON_SURFACE_VARIANT) to VehicleAction.WINDOW_RR_TOGGLE
-        )
-        ObsidianDialogs.showOptionList(
-            context = this,
-            title = "Controle de Vidros",
-            subtitle = "Song Plus DM-i 2024 · Acionamento via autoservice BYD",
-            options = items.map { it.first },
-            cancelText = "Fechar"
-        ) { which ->
-            runVehicleAction(items[which].second)
-        }
-    }
-
-    private fun showSunroofDialog() {
-        val items = listOf(
-            ObsidianDialogs.Option("Abrir Teto Solar (Sky Window)", "Desliza o vidro panorâmico totalmente", "ABRIR", ObsidianTokens.PRIMARY) to VehicleAction.SUNROOF_OPEN,
-            ObsidianDialogs.Option("Bascular Teto Solar (Tilt 25%)", "Eleva a traseira do vidro para ventilação", "25%", ObsidianTokens.EV_CYAN) to VehicleAction.SUNROOF_TILT,
-            ObsidianDialogs.Option("Fechar Teto Solar", "Fecha completamente o vidro panorâmico", "FECHAR", ObsidianTokens.SECONDARY) to VehicleAction.SUNROOF_CLOSE,
-            ObsidianDialogs.Option("Abrir Cortina do Teto", "Recolhe a cortina elétrica solar", "ABRIR", ObsidianTokens.PRIMARY) to VehicleAction.SUNSHADE_OPEN,
-            ObsidianDialogs.Option("Fechar Cortina do Teto", "Fecha a cortina elétrica solar", "FECHAR", ObsidianTokens.SECONDARY) to VehicleAction.SUNSHADE_CLOSE
-        )
-        ObsidianDialogs.showOptionList(
-            context = this,
-            title = "Teto Solar Panorâmico",
-            subtitle = "Sky Window & Cortina elétrica",
-            options = items.map { it.first },
-            cancelText = "Fechar"
-        ) { which ->
-            runVehicleAction(items[which].second)
-        }
-    }
-
-    private fun showClimateDialog() {
-        openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC)
-    }
-
-    private fun showSeatsDialog() {
-        openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.SEATS)
-    }
-
     private fun openClimateAndSeatsPanel(@Suppress("UNUSED_PARAMETER") initialTab: ClimateAndSeatsDialog.Tab) {
         setActiveSection(HomeSection.CLIMATE)
         val svc = companionService
@@ -1706,52 +1464,30 @@ class LauncherActivity : AppCompatActivity() {
                 val r = svc.refreshClimateQuickNow(priority = true)
                 renderHeroSnapshot(svc.stateStore.current)
                 if (activeSection == HomeSection.CLIMATE) {
-                    binding.tvHeroBodyStatus.text =
+                    binding.cockpitFooterContainer.tvHeroBodyStatus.text =
                         "Live · A/C ${if (r.acOn == true) "ON" else if (r.acOn == false) "OFF" else "--"} · ${r.acTargetTempC ?: "--"}°C · Vent ${r.acFanLevel ?: "--"} · Mot V${r.seatDriverVentLevel ?: "-"}/A${r.seatDriverHeatLevel ?: "-"}"
                 }
             }
         }
     }
 
-    private fun showProfileSelectorDialog() {
-        val profiles = profileRepo.loadAll()
-        val activeId = profileRepo.getActive(prefs).id
-        val options = profiles.mapIndexed { idx, p ->
-            val regenLabel = if (p.highRegen) "Regen Alto" else "Regen Padrão"
-            val isSelected = p.id == activeId
-            ObsidianDialogs.Option(
-                title = p.name,
-                subtitle = "${p.driveMode} · $regenLabel · EQ ${p.eqPreset}",
-                badge = if (isSelected) "P${idx + 1} · ATIVO" else "P${idx + 1}",
-                badgeColor = if (isSelected) ObsidianTokens.PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT,
-                selected = isSelected
-            )
-        }
-        ObsidianDialogs.showOptionList(
+    private fun showProfileSelectorDialog(anchorView: View? = null) {
+        VehicleQuickDialogs.showDriverProfileDialog(
             context = this,
-            title = "Selecionar Perfil de Motorista",
-            subtitle = "Aplica modo de condução, regen, EQ e Bass Boost",
-            options = options,
-            cancelText = "Cancelar"
-        ) { which ->
-            val chosen = profiles[which]
-            profileRepo.setActive(chosen.id, prefs)
-            refreshProfilePill()
-            val svc = companionService
-            if (svc != null) {
-                lifecycleScope.launch {
-                    val report = svc.vehicleController.applyDriverProfile(chosen)
-                    svc.audioManager.applyPreset(chosen.eqPreset)
-                    svc.audioManager.setBassStrength(chosen.bassBoostStrength)
-                    toast(report.summary)
-                    adapter.notifyDataSetChanged()
-                }
-            }
+            scope = lifecycleScope,
+            prefs = prefs,
+            profileRepo = profileRepo,
+            companionService = companionService,
+            anchorView = anchorView
+        ) { _, summary ->
+            renderHeroSnapshot(activeStateStore().current)
+            if (::adapter.isInitialized) adapter.notifyDataSetChanged()
+            summary?.let { toast(it) }
         }
     }
 
     private fun openSplitComposer() {
-        br.com.songplus.companion.ui.SplitDialogs.showSplitComposerDialog(
+        SplitDialogs.showSplitComposerDialog(
             context = this,
             prefs = prefs,
             splitPresetRepo = splitPresetRepo
@@ -1777,6 +1513,7 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun showSplitPresetsDialog() {
+        val p = ObsidianTokens.palette(this)
         val presets = splitPresetRepo.loadAll()
         val options = mutableListOf<ObsidianDialogs.Option>()
         presets.forEach {
@@ -1791,7 +1528,7 @@ class LauncherActivity : AppCompatActivity() {
                     title = it.name,
                     subtitle = "${it.app1Pkg} + ${it.app2Pkg}".takeIf { _ -> !it.isSingleFullscreen } ?: it.app1Pkg,
                     badge = desc.uppercase(ptBr),
-                    badgeColor = ObsidianTokens.EV_CYAN
+                    badgeColor = p.cyan
                 )
             )
         }
@@ -1800,7 +1537,7 @@ class LauncherActivity : AppCompatActivity() {
                 title = "Modo do Split",
                 subtitle = "Alternar entre Nativo, Overlay Flutuante e Freeform ADB",
                 badge = FreeformSplitManager.splitModeShortLabel(prefs.splitMode).uppercase(ptBr),
-                badgeColor = ObsidianTokens.PRIMARY
+                badgeColor = p.mint
             )
         )
         options.add(
@@ -1808,7 +1545,7 @@ class LauncherActivity : AppCompatActivity() {
                 title = "Novo split",
                 subtitle = "Escolher quaisquer 2 aplicativos e proporção",
                 badge = "NOVO",
-                badgeColor = ObsidianTokens.PRIMARY
+                badgeColor = p.mint
             )
         )
         options.add(
@@ -1816,7 +1553,7 @@ class LauncherActivity : AppCompatActivity() {
                 title = "Dimensões livres (px)",
                 subtitle = "Definir retângulos personalizados em pixels",
                 badge = "PX",
-                badgeColor = ObsidianTokens.SECONDARY
+                badgeColor = p.secondary
             )
         )
         options.add(
@@ -1824,7 +1561,7 @@ class LauncherActivity : AppCompatActivity() {
                 title = "Alça de redimensionamento ao vivo",
                 subtitle = "Exibe divisor arrastável enquanto os apps estão abertos",
                 badge = if (prefs.splitResizeHandleEnabled) "ON" else "OFF",
-                badgeColor = if (prefs.splitResizeHandleEnabled) ObsidianTokens.PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT,
+                badgeColor = if (prefs.splitResizeHandleEnabled) p.mint else p.onSurfaceVariant,
                 selected = prefs.splitResizeHandleEnabled
             )
         )
@@ -1841,10 +1578,7 @@ class LauncherActivity : AppCompatActivity() {
                 which == presets.size -> showSplitModeChooserDialog()
                 which == presets.size + 1 -> openSplitComposer()
                 which == presets.size + 2 -> {
-                    br.com.songplus.companion.ui.SplitDialogs.showCustomDimensionsDialog(
-                        context = this,
-                        prefs = prefs
-                    ) {
+                    SplitDialogs.showCustomDimensionsDialog(context = this, prefs = prefs) {
                         renderHeroSnapshot(activeStateStore().current)
                         toast("Dimensões salvas! Toque em Split para abrir.")
                     }
@@ -1859,6 +1593,7 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun showSplitModeChooserDialog() {
+        val p = ObsidianTokens.palette(this)
         val modes = listOf(
             Triple(FreeformSplitManager.MODE_NATIVE, "Split Nativo (Android / BYD)", "Mais compatível no DiLink 3.0"),
             Triple(FreeformSplitManager.MODE_OVERLAY, "Sobrepor Apps (Overlay Flutuante)", "Sem precisar de ADB"),
@@ -1870,7 +1605,7 @@ class LauncherActivity : AppCompatActivity() {
                 title = title,
                 subtitle = subtitle,
                 badge = if (selected) "ATIVO" else null,
-                badgeColor = ObsidianTokens.PRIMARY,
+                badgeColor = p.mint,
                 selected = selected
             )
         }
@@ -1900,84 +1635,17 @@ class LauncherActivity : AppCompatActivity() {
         }
     }
 
-    private fun showOverlaysDialog() {
-        val options = listOf(
-            ObsidianDialogs.Option(
-                title = "Barra Inferior do Android",
-                subtitle = "Substituir botões do sistema por barra personalizada",
-                badge = if (prefs.customNavBarEnabled) "ON" else "OFF",
-                badgeColor = if (prefs.customNavBarEnabled) ObsidianTokens.PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT,
-                selected = prefs.customNavBarEnabled
-            ),
-            ObsidianDialogs.Option(
-                title = "Personalizar Barra Inferior",
-                subtitle = "Editar botões, ordem e tamanho dos atalhos",
-                badge = "EDITAR",
-                badgeColor = ObsidianTokens.EV_CYAN
-            ),
-            ObsidianDialogs.Option(
-                title = "Quick Button Flutuante",
-                subtitle = "Botão rápido sempre acessível sobre outros apps",
-                badge = if (prefs.floatingQuickButtonEnabled) "ON" else "OFF",
-                badgeColor = if (prefs.floatingQuickButtonEnabled) ObsidianTokens.PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT,
-                selected = prefs.floatingQuickButtonEnabled
-            ),
-            ObsidianDialogs.Option(
-                title = "Mini-Janela Telemetria",
-                subtitle = "SoC, consumo e autonomia em overlay compacto",
-                badge = if (prefs.floatingTelemetryEnabled) "ON" else "OFF",
-                badgeColor = if (prefs.floatingTelemetryEnabled) ObsidianTokens.PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT,
-                selected = prefs.floatingTelemetryEnabled
-            ),
-            ObsidianDialogs.Option(
-                title = "Alça de Redimensionamento do Split",
-                subtitle = "Divisor arrastável para ajustar janelas em tempo real",
-                badge = if (prefs.splitResizeHandleEnabled) "ON" else "OFF",
-                badgeColor = if (prefs.splitResizeHandleEnabled) ObsidianTokens.PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT,
-                selected = prefs.splitResizeHandleEnabled
-            )
-        )
-        ObsidianDialogs.showOptionList(
-            context = this,
-            title = "Janelas Flutuantes & Barra Inferior",
-            subtitle = "Requer permissão 'Sobrepor a outros apps'",
-            options = options,
-            cancelText = "Fechar"
-        ) { which ->
-            when (which) {
-                0 -> {
-                    val next = !prefs.customNavBarEnabled
-                    val svc = companionService
-                    if (svc != null) {
-                        lifecycleScope.launch {
-                            val (_, msg) = svc.setCustomNavBarEnabled(next)
-                            br.com.songplus.companion.overlay.SystemNavBarController
-                                .applyActivityBottomBarInsets(this@LauncherActivity, binding.root, prefs)
-                            toast(msg)
-                        }
-                    } else {
-                        prefs.customNavBarEnabled = next
-                        br.com.songplus.companion.overlay.SystemNavBarController
-                            .applyActivityBottomBarInsets(this, binding.root, prefs)
-                    }
-                    return@showOptionList
-                }
-                1 -> {
-                    val repo = companionService?.navBarRepo
-                        ?: br.com.songplus.companion.data.NavBarRepository(this)
-                    br.com.songplus.companion.ui.NavBarConfigDialog.show(this, prefs, repo) {
-                        companionService?.syncCustomNavBar(applySystemHide = true)
-                        br.com.songplus.companion.overlay.SystemNavBarController
-                            .applyActivityBottomBarInsets(this, binding.root, prefs)
-                    }
-                    return@showOptionList
-                }
-                2 -> prefs.floatingQuickButtonEnabled = !prefs.floatingQuickButtonEnabled
-                3 -> prefs.floatingTelemetryEnabled = !prefs.floatingTelemetryEnabled
-                4 -> prefs.splitResizeHandleEnabled = !prefs.splitResizeHandleEnabled
-            }
-            companionService?.syncOverlays()
-            toast("Overlays atualizados (requer permissão 'Sobrepor a outros apps').")
+    private fun showOverlaysDialog(anchorView: View? = null) {
+        VehicleQuickDialogs.showOverlaysDialog(
+            activity = this,
+            rootView = binding.root,
+            scope = lifecycleScope,
+            prefs = prefs,
+            companionService = companionService,
+            includeNavBarOptions = true,
+            anchorView = anchorView
+        ) { msg ->
+            msg?.let { toast(it) }
         }
     }
 
@@ -2068,7 +1736,7 @@ class LauncherActivity : AppCompatActivity() {
                 }
 
                 override fun onCheckOta() {
-                    br.com.songplus.companion.ui.OtaUpdateDialog.checkAndShow(this@LauncherActivity, prefs)
+                    OtaUpdateDialog.checkAndShow(this@LauncherActivity, prefs)
                 }
 
                 override fun getSnapshot(): VehicleSnapshot = activeStateStore().current
@@ -2125,11 +1793,11 @@ class LauncherActivity : AppCompatActivity() {
     private fun rebuildDock() {
         val dock = binding.dockContainer
         dock.removeAllViews()
-        val density = resources.displayMetrics.density
-        val padH = (16 * density).toInt()
-        val minW = (76 * density).toInt()
-        val btnH = (36 * density).toInt()
-        val gap = (8 * density).toInt()
+        val p = ObsidianTokens.palette(activeTheme)
+        val padH = HmiUiUtils.dp(this, 16)
+        val minW = HmiUiUtils.dp(this, 76)
+        val btnH = HmiUiUtils.dp(this, 36)
+        val gap = HmiUiUtils.dp(this, 8)
         val items = dockRepo.loadAll()
         items.forEachIndexed { idx, item ->
             val isAccent = item.actionType == DockActionType.OPEN_SPLIT_PRESETS
@@ -2137,13 +1805,13 @@ class LauncherActivity : AppCompatActivity() {
                 text = item.label
                 gravity = Gravity.CENTER
                 maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
+                ellipsize = TextUtils.TruncateAt.END
                 textSize = 12f
                 minWidth = minW
                 setPadding(padH, 0, padH, 0)
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setBackgroundResource(if (isAccent) R.drawable.bg_btn_primary_obsidian else R.drawable.bg_btn_secondary_obsidian)
-                setTextColor(if (isAccent) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE)
+                typeface = if (isAccent || !p.isOcean) HmiFonts.SANS_BOLD else HmiFonts.SANS_MEDIUM
+                setBackgroundResource(if (isAccent) p.primaryBtnDrawableRes else p.secondaryBtnDrawableRes)
+                setTextColor(if (isAccent) p.onPrimary else p.onSurface)
                 setOnClickListener { handleDockClick(item) }
             }
             val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, btnH).apply {
@@ -2164,6 +1832,7 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun showEditDockDialog() {
+        val p = ObsidianTokens.palette(this)
         val items = dockRepo.loadAll()
         val options = items.map { item ->
             val isSplit = item.actionType == DockActionType.OPEN_SPLIT_PRESETS
@@ -2171,7 +1840,7 @@ class LauncherActivity : AppCompatActivity() {
                 title = item.label,
                 subtitle = item.target.ifBlank { item.actionType.name },
                 badge = item.actionType.name.replace("_", " "),
-                badgeColor = if (isSplit) ObsidianTokens.PRIMARY else ObsidianTokens.EV_CYAN
+                badgeColor = if (isSplit) p.mint else p.cyan
             )
         }
         ObsidianDialogs.showOptionList(
@@ -2286,9 +1955,10 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun showAddWidgetDialog() {
+        val p = ObsidianTokens.palette(this)
         val types = WidgetType.values()
         val options = types.map { type ->
-            val accent = runCatching { Color.parseColor(type.defaultAccentHex) }.getOrDefault(ObsidianTokens.PRIMARY)
+            val accent = runCatching { Color.parseColor(type.defaultAccentHex) }.getOrDefault(p.primary)
             ObsidianDialogs.Option(
                 title = type.defaultTitle,
                 subtitle = type.description,
@@ -2342,17 +2012,8 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun launchPackage(pkg: String) {
-        var intent = packageManager.getLaunchIntentForPackage(pkg)
-        if (intent == null && pkg in FreeformSplitManager.YOUTUBE_CANDIDATES) {
-            for (alt in FreeformSplitManager.YOUTUBE_CANDIDATES) {
-                intent = packageManager.getLaunchIntentForPackage(alt)
-                if (intent != null) break
-            }
-        }
-        if (intent != null) {
-            startActivity(intent)
-        } else {
-            toast("App não instalado: $pkg")
+        HmiUiUtils.launchPackageWithYoutubeFallback(this, pkg) { missing ->
+            toast("App não instalado: $missing")
         }
     }
 
@@ -2379,6 +2040,6 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun toast(message: String) {
-        br.com.songplus.companion.ui.AppToast.show(this, message)
+        AppToast.show(this, message)
     }
 }

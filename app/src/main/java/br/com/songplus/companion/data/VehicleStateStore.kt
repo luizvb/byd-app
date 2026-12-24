@@ -86,7 +86,7 @@ data class VehicleSnapshot(
     val evHevMode: String = "HEV",
     val steeringFeel: String = "Comfort",
     val brakeFeel: String = "Comfort",
-    val laneAssistMode: String = "Off", // "Off", "Avisos", "Manutencao"
+    val laneAssistMode: String = "Off", // "Off", "Avisos", "Manutencao", "Ambos"
     val laneAssistFeel: String = "Normal", // "Normal", "Sport"
     val socTargetPercent: Int = 0, // 0 = Desligado, 30, 50, 70
     val sentryArmed: Boolean = false,

@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.provider.Settings
@@ -27,18 +26,13 @@ import br.com.songplus.companion.data.NavBarRepository
 import br.com.songplus.companion.data.VehicleSnapshot
 import br.com.songplus.companion.service.SongPlusAccessibilityService
 import br.com.songplus.companion.split.InstalledAppsCatalog
+import br.com.songplus.companion.ui.HmiFonts
+import br.com.songplus.companion.ui.HmiPalette
+import br.com.songplus.companion.ui.ObsidianTokens
 
 /**
- * Persistent Obsidian replacement for the Android bottom navigation bar on BYD DiLink 3.0.
- *
- * Hosting strategy:
- * - Prefers `TYPE_ACCESSIBILITY_OVERLAY` using [SongPlusAccessibilityService]'s own [WindowManager]
- *   so it renders ABOVE the stock Android navigation bar layer on Android 10 without needing
- *   `SYSTEM_ALERT_WINDOW`.
- * - Falls back to `TYPE_APPLICATION_OVERLAY` via the app [WindowManager] when overlay permission
- *   is granted and Accessibility is not yet active.
- * - Tracks the exact [WindowManager] instance that attached each view so cleanup never throws
- *   `BadTokenException`.
+ * Persistent Dual-Template (Oceano Translúcido & Obsidian Graphite) replacement
+ * for the Android bottom navigation bar on BYD DiLink 3.0.
  */
 class CustomNavBarOverlay(
     private val context: Context,
@@ -84,6 +78,7 @@ class CustomNavBarOverlay(
 
     private val density: Float get() = context.resources.displayMetrics.density
     private fun dp(value: Int): Int = (value * density).toInt()
+    private fun palette(): HmiPalette = ObsidianTokens.palette(prefs.activeCockpitTheme)
 
     private data class Host(val wm: WindowManager, val type: Int)
 
@@ -130,7 +125,6 @@ class CustomNavBarOverlay(
             return false
         }
 
-        // Rebuild cleanly to reflect button edits, height/label changes, or window-type upgrade
         val wasCollapsed = isCollapsed
         val wasDrawerOpen = appDrawerView != null
         hideBarAndPillOnly()
@@ -190,37 +184,35 @@ class CustomNavBarOverlay(
     }
 
     private fun applyClimateVisuals() {
+        val p = palette()
         val label = climateLabelView
         val icon = climateIconView
         if (latestSnapshot.acOn) {
             label?.text = "${latestSnapshot.acTargetTempC}°C"
-            label?.setTextColor(Color.parseColor("#38BDF8"))
-            icon?.setColorFilter(Color.parseColor("#38BDF8"))
+            label?.setTextColor(p.cyan)
+            icon?.setColorFilter(p.cyan)
         } else {
             label?.text = "A/C OFF"
-            label?.setTextColor(Color.parseColor("#A9ABB2"))
-            icon?.setColorFilter(Color.parseColor("#A9ABB2"))
+            label?.setTextColor(p.onSurfaceVariant)
+            icon?.setColorFilter(p.onSurfaceVariant)
         }
     }
 
     private fun applyIndicatorVisuals() {
+        val p = palette()
         val homeActiveBg = GradientDrawable().apply {
-            setColor(if (isHomeForeground) Color.parseColor("#2638BDF8") else Color.TRANSPARENT)
+            setColor(if (isHomeForeground) ObsidianTokens.withAlpha(p.cyan, 40) else Color.TRANSPARENT)
             cornerRadius = dp(12).toFloat()
         }
         homeContainerView?.background = homeActiveBg
-        homeIconView?.setColorFilter(
-            if (isHomeForeground) Color.parseColor("#38BDF8") else Color.parseColor("#E1E2E9")
-        )
+        homeIconView?.setColorFilter(if (isHomeForeground) p.cyan else p.onSurface)
 
         val splitActiveBg = GradientDrawable().apply {
-            setColor(if (isSplitActive) Color.parseColor("#2634D399") else Color.TRANSPARENT)
+            setColor(if (isSplitActive) ObsidianTokens.withAlpha(p.mint, 40) else Color.TRANSPARENT)
             cornerRadius = dp(12).toFloat()
         }
         splitContainerView?.background = splitActiveBg
-        splitIconView?.setColorFilter(
-            if (isSplitActive) Color.parseColor("#4EDEA3") else Color.parseColor("#E1E2E9")
-        )
+        splitIconView?.setColorFilter(if (isSplitActive) p.mint else p.onSurface)
     }
 
     private fun barLayoutParams(host: Host): WindowManager.LayoutParams = WindowManager.LayoutParams(
@@ -240,6 +232,7 @@ class CustomNavBarOverlay(
 
     @SuppressLint("ClickableViewAccessibility")
     private fun addFullBar(host: Host): Boolean {
+        val p = palette()
         val buttons = navBarRepo.loadAll()
         val showLabels = prefs.customNavBarShowLabels
 
@@ -247,7 +240,14 @@ class CustomNavBarOverlay(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(2), dp(6), dp(2))
-            setBackgroundResource(R.drawable.bg_custom_navbar)
+            if (p.isOcean) {
+                background = GradientDrawable().apply {
+                    setColor(ObsidianTokens.OCEAN_MODAL_BG)
+                    setStroke(dp(1).coerceAtLeast(1), p.outlineVariant)
+                }
+            } else {
+                setBackgroundResource(R.drawable.bg_custom_navbar)
+            }
         }
 
         val systemTypes = setOf(NavBarButtonType.BACK, NavBarButtonType.HOME, NavBarButtonType.RECENTS)
@@ -261,7 +261,7 @@ class CustomNavBarOverlay(
                 dividerInserted = true
                 bar.addView(
                     View(context).apply {
-                        setBackgroundColor(Color.parseColor("#33FFFFFF"))
+                        setBackgroundColor(p.outlineVariant)
                     },
                     LinearLayout.LayoutParams(dp(1), dp(24)).apply {
                         marginStart = dp(4)
@@ -270,7 +270,7 @@ class CustomNavBarOverlay(
                 )
             }
 
-            val itemView = buildNavButtonView(btn, showLabels)
+            val itemView = buildNavButtonView(p, btn, showLabels)
             bar.addView(
                 itemView,
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
@@ -280,14 +280,13 @@ class CustomNavBarOverlay(
             )
         }
 
-        // Far-right compact collapse button so fullscreen video is never blocked
         val collapseBtn = LinearLayout(context).apply {
             gravity = Gravity.CENTER
             orientation = LinearLayout.VERTICAL
             minimumWidth = dp(34)
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_nav_collapse)
-                setColorFilter(Color.parseColor("#A9ABB2"))
+                setColorFilter(p.onSurfaceVariant)
             }, LinearLayout.LayoutParams(dp(18), dp(18)))
             attachPressFeedback(this)
             setOnClickListener {
@@ -316,24 +315,25 @@ class CustomNavBarOverlay(
 
     @SuppressLint("ClickableViewAccessibility")
     private fun addCollapsedPill(host: Host): Boolean {
+        val p = palette()
         val pill = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(dp(12), dp(6), dp(12), dp(6))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#E60A0E16"))
+                setColor(p.modalBg)
                 cornerRadius = dp(999).toFloat()
-                setStroke(dp(1), Color.parseColor("#4DFFFFFF"))
+                setStroke(dp(1), p.outlineVariant)
             }
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_nav_expand)
-                setColorFilter(Color.parseColor("#38BDF8"))
+                setColorFilter(p.cyan)
             }, LinearLayout.LayoutParams(dp(16), dp(16)))
             addView(TextView(context).apply {
                 text = "Barra"
-                setTextColor(Color.parseColor("#E1E2E9"))
+                setTextColor(p.onSurface)
                 textSize = 11f
-                setTypeface(typeface, Typeface.BOLD)
+                typeface = HmiFonts.SANS_BOLD
                 setPadding(dp(4), 0, 0, 0)
             })
             attachPressFeedback(this)
@@ -366,21 +366,23 @@ class CustomNavBarOverlay(
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun buildNavButtonView(btn: NavBarButton, showLabels: Boolean): View {
+    private fun buildNavButtonView(p: HmiPalette, btn: NavBarButton, showLabels: Boolean): View {
         val iconRes = iconForType(btn.type)
         val iconSize = if (showLabels) dp(20) else dp(23)
 
         val iconView = ImageView(context).apply {
             setImageResource(iconRes)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setColorFilter(Color.parseColor("#E1E2E9"))
+            setColorFilter(p.onSurface)
         }
 
         val labelView = if (showLabels) {
             TextView(context).apply {
                 text = btn.label.ifBlank { btn.type.defaultLabel }
                 textSize = 9.5f
-                setTextColor(Color.parseColor("#A9ABB2"))
+                typeface = HmiFonts.SANS_MEDIUM
+                fontFeatureSettings = "tnum"
+                setTextColor(p.onSurfaceVariant)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 gravity = Gravity.CENTER
@@ -466,6 +468,7 @@ class CustomNavBarOverlay(
 
     private fun showAppDrawer() {
         val host = resolveHost() ?: return
+        val p = palette()
         hideAppDrawer()
 
         val apps = runCatching { InstalledAppsCatalog.loadApps(context) }.getOrDefault(emptyList())
@@ -473,9 +476,9 @@ class CustomNavBarOverlay(
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(12))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F50D121B"))
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+                setColor(p.modalBg)
+                cornerRadius = dp(p.cardRadiusDp.toInt()).toFloat()
+                setStroke(dp(1), p.outlineVariant)
             }
         }
 
@@ -486,16 +489,18 @@ class CustomNavBarOverlay(
             addView(
                 TextView(context).apply {
                     text = "Todos os Aplicativos (${apps.size})"
-                    setTextColor(Color.parseColor("#E1E2E9"))
+                    setTextColor(p.onSurface)
                     textSize = 14f
-                    setTypeface(typeface, Typeface.BOLD)
+                    typeface = HmiFonts.SANS_BOLD
+                    fontFeatureSettings = "tnum"
                 },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             )
             addView(TextView(context).apply {
                 text = "Fechar ✕"
-                setTextColor(Color.parseColor("#A9ABB2"))
+                setTextColor(p.onSurfaceVariant)
                 textSize = 12f
+                typeface = HmiFonts.SANS_BOLD
                 setPadding(dp(10), dp(4), dp(4), dp(4))
                 setOnClickListener { hideAppDrawer() }
             })
@@ -520,8 +525,9 @@ class CustomNavBarOverlay(
                 }, LinearLayout.LayoutParams(dp(34), dp(34)))
                 addView(TextView(context).apply {
                     text = app.label
-                    setTextColor(Color.parseColor("#E1E2E9"))
+                    setTextColor(p.onSurface)
                     textSize = 10.5f
+                    typeface = HmiFonts.SANS_MEDIUM
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                     gravity = Gravity.CENTER

@@ -166,6 +166,13 @@ class AutonomyPageTest {
         activity.findViewById<TextView>(R.id.btnAutonomyUnitToggle).performClick()
         val nowAfter = activity.findViewById<TextView>(R.id.tvKpiNowValue).text.toString()
         assertTrue("Expected L/100 after toggle, got: $nowAfter", nowAfter.contains("L/100"))
+
+        // 5. Secondary Obsidian Detailed Autonomy Studio
+        prefs.cockpitTheme = br.com.songplus.companion.data.CockpitTheme.OBSIDIAN_DETAILED.key
+        prefs.showKmPerLiter = true
+        val obsidianAutonomy = Robolectric.buildActivity(AutonomyActivity::class.java, Intent()).setup().get()
+        renderAndSave(obsidianAutonomy, 1280, 720, "autonomy_page_obsidian.png")
+        assertTrue(File(outDir, "autonomy_page_obsidian.png").length() > 4096)
     }
 
     private fun renderAndSave(activity: Activity, width: Int, height: Int, filename: String) {

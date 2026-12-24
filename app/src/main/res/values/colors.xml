@@ -5,6 +5,8 @@
     <color name="obsidian_on_primary">#003824</color>
     <color name="obsidian_primary_container">#10B981</color>
     <color name="obsidian_on_primary_container">#002B1B</color>
+    <color name="obsidian_tonal_primary">#162922</color>
+    <color name="obsidian_tonal_danger">#2C1618</color>
 
     <color name="obsidian_secondary">#FFB95F</color>
     <color name="obsidian_on_secondary">#472A00</color>
@@ -40,38 +42,22 @@
     <color name="obsidian_outline">#75777D</color>
     <color name="obsidian_outline_variant">#2E3036</color>
 
-    <!-- Backward-compatible semantic aliases -->
-    <color name="bg_obsidian">@color/obsidian_bg</color>
-    <color name="bg_dark">@color/obsidian_bg</color>
-    <color name="bg_surface">@color/obsidian_surface</color>
-    <color name="card_dark">@color/obsidian_surface_card</color>
-    <color name="card_stroke">@color/obsidian_outline_variant</color>
-    <color name="accent_cyan">@color/obsidian_ev_cyan</color>
-    <color name="accent_cyan_dim">#112432</color>
-    <color name="accent_emerald">@color/obsidian_primary</color>
-    <color name="accent_green">@color/obsidian_success</color>
-    <color name="accent_amber">@color/obsidian_secondary</color>
-    <color name="accent_rose">@color/obsidian_error</color>
-    <color name="accent_violet">#A855F7</color>
-    <color name="text_primary">@color/obsidian_on_surface</color>
-    <color name="text_secondary">@color/obsidian_on_surface_variant</color>
-    <color name="text_muted">@color/obsidian_outline</color>
-
     <!-- Ocean Translúcido theme palette (default Cockpit theme) -->
     <color name="ocean_deep">#061325</color>
     <color name="ocean_deep_scrim">#CC061325</color>
     <color name="ocean_glass">#CC0C1D36</color>
+    <color name="ocean_modal_bg">#F00A1A30</color>
     <color name="ocean_border">#3894D2FF</color>
     <color name="ocean_border_subtle">#2294D2FF</color>
     <color name="ocean_cyan">#22D3EE</color>
     <color name="ocean_cyan_badge">#3322D3EE</color>
+    <color name="ocean_tonal_active">#2922D3EE</color>
     <color name="ocean_mint">#34D399</color>
     <color name="ocean_mint_badge">#3334D399</color>
     <color name="ocean_ink">#F0F9FF</color>
     <color name="ocean_ink_80">#CCF0F9FF</color>
     <color name="ocean_muted">#94A3B8</color>
     <color name="ocean_surface_pill">#1AFFFFFF</color>
-    <color name="ocean_surface_pill_hover">#2EFFFFFF</color>
     <color name="ocean_surface_track">#0DFFFFFF</color>
     <color name="ocean_divider">#33FFFFFF</color>
 </resources>

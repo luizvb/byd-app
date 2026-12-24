@@ -11,6 +11,7 @@ import br.com.songplus.companion.adb.ShellResult
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.SplitPreset
 import br.com.songplus.companion.overlay.SplitAppOverlay
+import br.com.songplus.companion.overlay.SystemNavBarController
 import br.com.songplus.companion.service.SongPlusAccessibilityService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -92,6 +93,12 @@ class FreeformSplitManager(
     @Volatile
     var activeSession: ActiveSplitSession? = null
         private set
+
+    @Volatile
+    private var statusBarHiddenBySplit: Boolean = false
+
+    @Volatile
+    private var lastStickyReapplyMs: Long = 0L
 
     var onSessionChanged: ((ActiveSplitSession?) -> Unit)? = null
 
@@ -371,7 +378,18 @@ class FreeformSplitManager(
             return bounds.width < screenW - 80 || bounds.height < screenH - 80
         }
 
-        private fun readPackageBounds(stackListOutput: String, packageName: String): WindowRect? {
+        fun buildAmStackResizeCommand(stackId: Int, rect: WindowRect): String =
+            "am stack resize $stackId ${rect.toArgs()}"
+
+        fun areBoundsDrifted(actual: WindowRect?, target: WindowRect, tolerancePx: Int = 80): Boolean {
+            if (actual == null) return false
+            return kotlin.math.abs(actual.left - target.left) > tolerancePx ||
+                kotlin.math.abs(actual.top - target.top) > tolerancePx ||
+                kotlin.math.abs(actual.right - target.right) > tolerancePx ||
+                kotlin.math.abs(actual.bottom - target.bottom) > tolerancePx
+        }
+
+        internal fun readPackageBounds(stackListOutput: String, packageName: String): WindowRect? {
             var currentBounds: WindowRect? = null
             val boundsRegex = Regex("""bounds=\[(\d+),(\d+)]\[(\d+),(\d+)]""")
             for (line in stackListOutput.lineSequence()) {
@@ -627,6 +645,7 @@ class FreeformSplitManager(
         if (nsRes.isSuccess && isWindowToolResultOk(nsOut, "native_split")) {
             val session = ActiveSplitSession(finalPkg1, finalPkg2, layout, mode = MODE_NATIVE)
             activeSession = session
+            applyStatusBarHiddenIfEnabled()
             onSessionChanged?.invoke(session)
             val details = nsOut.lines().filter { it.startsWith("APP1:") || it.startsWith("APP2:") }
             return SplitResult(
@@ -643,6 +662,7 @@ class FreeformSplitManager(
         if (app1Split && app2Split) {
             val session = ActiveSplitSession(finalPkg1, finalPkg2, layout, mode = MODE_NATIVE)
             activeSession = session
+            applyStatusBarHiddenIfEnabled()
             onSessionChanged?.invoke(session)
             return SplitResult(
                 success = true,
@@ -858,6 +878,7 @@ class FreeformSplitManager(
         if (res.success) {
             val session = ActiveSplitSession(finalPkg1, finalPkg2, layout, mode = MODE_FREEFORM)
             activeSession = session
+            applyStatusBarHiddenIfEnabled()
             onSessionChanged?.invoke(session)
         }
         return res
@@ -1158,6 +1179,7 @@ class FreeformSplitManager(
 
         // Clear session first so any floating overlay closes cleanly before maximizing
         activeSession = null
+        restoreStatusBarIfHidden()
         onSessionChanged?.invoke(null)
 
         if (prevMode == MODE_OVERLAY) {
@@ -1222,6 +1244,98 @@ class FreeformSplitManager(
     fun clearActiveSession() {
         activeSession = null
         onSessionChanged?.invoke(null)
+    }
+
+    /**
+     * Watches foreground app transitions while a split session is active:
+     * - Leaving both split apps (and this app) restores top status-bar overscan once.
+     * - Returning to either split app re-applies status-bar overscan (if enabled) and
+     *   re-applies the custom split ratio if the OS reset the split stacks back to 50/50.
+     */
+    suspend fun onForegroundPackageChanged(foregroundPkg: String) {
+        val session = activeSession ?: run {
+            restoreStatusBarIfHidden()
+            return
+        }
+        val pkg = foregroundPkg.trim()
+        if (pkg.isBlank()) return
+        val inSplit = pkg == session.app1Pkg || pkg == session.app2Pkg
+        val inSelf = pkg == context.packageName
+
+        if (!inSplit && !inSelf) {
+            restoreStatusBarIfHidden()
+            return
+        }
+
+        if (!inSplit) return
+        val now = System.currentTimeMillis()
+        if (now - lastStickyReapplyMs < 2500L) return
+
+        // Re-apply status bar overscan if user enabled it and it was previously restored
+        if (prefs.splitHideStatusBar && !statusBarHiddenBySplit) {
+            applyStatusBarHiddenIfEnabled()
+        }
+
+        if (session.mode == MODE_OVERLAY) return
+
+        val stackListRes = adb.shell("am stack list", prefs.adbHost, prefs.adbPort)
+        if (!stackListRes.isSuccess) return
+        val stackList = stackListRes.output
+        val bothInSplit = if (session.mode == MODE_NATIVE) {
+            isPackageInSplitScreen(stackList, session.app1Pkg) &&
+                isPackageInSplitScreen(stackList, session.app2Pkg)
+        } else {
+            isPackageInFreeform(stackList, session.app1Pkg) &&
+                isPackageInFreeform(stackList, session.app2Pkg)
+        }
+        if (!bothInSplit) return
+
+        val bounds1 = readPackageBounds(stackList, session.app1Pkg)
+        val bounds2 = readPackageBounds(stackList, session.app2Pkg)
+        val drifted = areBoundsDrifted(bounds1, session.layout.app1Rect) ||
+            areBoundsDrifted(bounds2, session.layout.app2Rect)
+        if (!drifted) return
+
+        lastStickyReapplyMs = now
+        val (s1, _) = findStackOrTaskIdForPackage(stackList, session.app1Pkg)
+        val (s2, _) = findStackOrTaskIdForPackage(stackList, session.app2Pkg)
+        if (s1 != null) {
+            adb.shell(buildAmStackResizeCommand(s1, session.layout.app1Rect), prefs.adbHost, prefs.adbPort)
+        }
+        if (s2 != null && s2 != s1) {
+            adb.shell(buildAmStackResizeCommand(s2, session.layout.app2Rect), prefs.adbHost, prefs.adbPort)
+        }
+    }
+
+    private fun readStatusBarHeightPx(): Int {
+        val resId = context.resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (resId > 0) context.resources.getDimensionPixelSize(resId) else 0
+    }
+
+    suspend fun applyStatusBarHiddenIfEnabled() {
+        if (!prefs.splitHideStatusBar) return
+        val h = readStatusBarHeightPx()
+        if (h <= 0) return
+        val cmd = SystemNavBarController.buildHideStatusBarOverscanCommand(
+            statusBarHeightPx = h,
+            customNavBarEnabled = prefs.customNavBarEnabled,
+            systemNavBarHideMode = prefs.systemNavBarHideMode,
+            systemNavBarOverscanPx = prefs.systemNavBarOverscanPx
+        )
+        if (adb.shell(cmd, prefs.adbHost, prefs.adbPort).isSuccess) {
+            statusBarHiddenBySplit = true
+        }
+    }
+
+    suspend fun restoreStatusBarIfHidden() {
+        if (!statusBarHiddenBySplit) return
+        val cmd = SystemNavBarController.buildRestoreStatusBarOverscanCommand(
+            customNavBarEnabled = prefs.customNavBarEnabled,
+            systemNavBarHideMode = prefs.systemNavBarHideMode,
+            systemNavBarOverscanPx = prefs.systemNavBarOverscanPx
+        )
+        adb.shell(cmd, prefs.adbHost, prefs.adbPort)
+        statusBarHiddenBySplit = false
     }
 
     suspend fun readScreenSize(allowAdb: Boolean = true): Pair<Int, Int> {

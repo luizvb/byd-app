@@ -7,6 +7,14 @@
     <dimen name="obsidian_radius_lg">16dp</dimen>
     <dimen name="obsidian_radius_full">999dp</dimen>
 
+    <!-- Ocean Translúcido Spatial — Glass capsule shape tokens -->
+    <dimen name="ocean_radius_xs">11dp</dimen>
+    <dimen name="ocean_radius_sm">12dp</dimen>
+    <dimen name="ocean_radius_btn">14dp</dimen>
+    <dimen name="ocean_radius_control">16dp</dimen>
+    <dimen name="ocean_radius_card">24dp</dimen>
+    <dimen name="ocean_radius_full">999dp</dimen>
+
     <!-- Spacing tokens -->
     <dimen name="obsidian_gutter_xs">4dp</dimen>
     <dimen name="obsidian_gutter_sm">8dp</dimen>
@@ -18,7 +26,9 @@
 
     <!-- Automotive touch targets & chrome -->
     <dimen name="obsidian_min_touch">48dp</dimen>
-    <dimen name="obsidian_header_height">56dp</dimen>
+    <dimen name="obsidian_header_height">54dp</dimen>
+    <dimen name="obsidian_footer_height">52dp</dimen>
+    <dimen name="ocean_header_height">48dp</dimen>
     <dimen name="obsidian_border_width">1dp</dimen>
 
     <!-- Type scale -->

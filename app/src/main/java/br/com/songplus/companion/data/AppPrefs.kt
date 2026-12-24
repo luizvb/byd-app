@@ -132,7 +132,7 @@ class AppPrefs(context: Context) {
             editor.apply()
         }
 
-    /** "Off", "Avisos", or "Manutencao" */
+    /** "Off", "Avisos", "Manutencao", or "Ambos" */
     var laneAssistMode: String
         get() {
             val saved = prefs.getString("lane_assist_mode", null)
@@ -143,6 +143,7 @@ class AppPrefs(context: Context) {
             val normalized = when (value.trim().lowercase()) {
                 "avisos", "aviso", "warning", "ldw" -> "Avisos"
                 "manutencao", "manutenção", "keep", "lka", "lks" -> "Manutencao"
+                "ambos", "both", "all", "ldw+lka", "lka+ldw" -> "Ambos"
                 else -> "Off"
             }
             prefs.edit()
@@ -556,6 +557,11 @@ class AppPrefs(context: Context) {
     var splitResizeHandleEnabled: Boolean
         get() = prefs.getBoolean("split_resize_handle_enabled", true)
         set(value) = prefs.edit().putBoolean("split_resize_handle_enabled", value).apply()
+
+    /** Hide the top Android status bar via `wm overscan` while split-screen is in the foreground. */
+    var splitHideStatusBar: Boolean
+        get() = prefs.getBoolean("split_hide_status_bar", false)
+        set(value) = prefs.edit().putBoolean("split_hide_status_bar", value).apply()
 
     /** When true, use independent custom bounds ("l,t,r,b") for App 1 and App 2. */
     var splitFreeformManualEnabled: Boolean

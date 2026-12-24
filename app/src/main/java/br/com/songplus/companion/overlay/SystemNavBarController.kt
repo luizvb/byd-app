@@ -51,6 +51,54 @@ object SystemNavBarController {
         "wm overscan reset"
     )
 
+    /**
+     * Builds the `wm overscan` command to hide the top status bar during split-screen
+     * without clobbering bottom overscan when the custom nav bar uses [HIDE_MODE_OVERSCAN].
+     */
+    fun buildHideStatusBarOverscanCommand(
+        statusBarHeightPx: Int,
+        customNavBarEnabled: Boolean,
+        systemNavBarHideMode: String,
+        systemNavBarOverscanPx: Int
+    ): String {
+        val topPx = statusBarHeightPx.coerceIn(1, 200)
+        val bottomPx = if (customNavBarEnabled &&
+            systemNavBarHideMode.trim().equals(HIDE_MODE_OVERSCAN, ignoreCase = true)
+        ) {
+            systemNavBarOverscanPx.coerceIn(40, 180)
+        } else {
+            0
+        }
+        return if (bottomPx > 0) {
+            "wm overscan 0,-$topPx,0,-$bottomPx"
+        } else {
+            "wm overscan 0,-$topPx,0,0"
+        }
+    }
+
+    /**
+     * Restores top status bar overscan after leaving split-screen, preserving bottom overscan
+     * if the custom nav bar uses [HIDE_MODE_OVERSCAN].
+     */
+    fun buildRestoreStatusBarOverscanCommand(
+        customNavBarEnabled: Boolean,
+        systemNavBarHideMode: String,
+        systemNavBarOverscanPx: Int
+    ): String {
+        val bottomPx = if (customNavBarEnabled &&
+            systemNavBarHideMode.trim().equals(HIDE_MODE_OVERSCAN, ignoreCase = true)
+        ) {
+            systemNavBarOverscanPx.coerceIn(40, 180)
+        } else {
+            0
+        }
+        return if (bottomPx > 0) {
+            "wm overscan 0,0,0,-$bottomPx"
+        } else {
+            "wm overscan reset"
+        }
+    }
+
     suspend fun applyHideSystemNavBar(adb: LocalAdbClient, prefs: AppPrefs): Pair<Boolean, String> {
         val cmds = buildHideSystemNavBarCommands(prefs.systemNavBarHideMode, prefs.systemNavBarOverscanPx)
         var allOk = true

@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/obsidian_border_width"
+        android:background="@color/obsidian_outline_variant" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/obsidian_footer_height"
+        android:background="@color/obsidian_bg"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp">
+
+        <TextView
+            android:id="@+id/btnQuickWazeSearch"
+            style="@style/Widget.SongPlus.Obsidian.FooterPill"
+            android:drawableStart="@drawable/ic_navigation"
+            android:drawableTint="@color/obsidian_ev_cyan"
+            android:text="Para onde? Waze" />
+
+        <TextView
+            android:id="@+id/btnQuickRevanced"
+            style="@style/Widget.SongPlus.Obsidian.FooterPill"
+            android:layout_marginStart="8dp"
+            android:drawableStart="@drawable/ic_play_circle"
+            android:drawableTint="@color/obsidian_secondary"
+            android:text="YT ReVanced" />
+
+        <TextView
+            android:id="@+id/btnQuickSplit"
+            style="@style/Widget.SongPlus.Obsidian.FooterPill"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_btn_primary_obsidian"
+            android:drawableStart="@drawable/ic_split"
+            android:drawableTint="@color/obsidian_on_primary"
+            android:paddingHorizontal="14dp"
+            android:text="Split 70/30"
+            android:textColor="@color/obsidian_on_primary" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/tvHeroBodyStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFeatureSettings="tnum"
+            android:maxLines="1"
+            android:text="Cabine 22°C · Bass EQ Ativo (10 Bandas)"
+            android:textColor="@color/obsidian_on_surface_variant"
+            android:textSize="12sp" />
+
+        <ImageView
+            android:id="@+id/btnOverlays"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="10dp"
+            android:background="@drawable/bg_luxury_card"
+            android:clickable="true"
+            android:contentDescription="Overlays"
+            android:focusable="true"
+            android:padding="8dp"
+            android:src="@drawable/ic_overlay"
+            android:tint="@color/obsidian_on_surface_variant" />
+
+        <TextView
+            android:id="@+id/btnQuickBassToggle"
+            style="@style/Widget.SongPlus.Obsidian.FooterPill"
+            android:layout_marginStart="8dp"
+            android:drawableStart="@drawable/ic_equalizer"
+            android:drawableTint="@color/obsidian_primary"
+            android:text="Bass EQ"
+            android:textColor="@color/obsidian_primary" />
+    </LinearLayout>
+</LinearLayout>

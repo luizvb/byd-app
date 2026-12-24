@@ -5,13 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.IBinder
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -67,9 +67,17 @@ class AutonomyActivity : AppCompatActivity() {
     private var serviceForegroundNotified = false
     private var stateObserverJob: Job? = null
 
+    private enum class AutoTextRole { SURFACE, VARIANT, OUTLINE, CYAN, PRIMARY, SECONDARY }
+
     private var activeMetric: AutonomyChartMetric = AutonomyChartMetric.ECONOMY
     private var activeRange: TimeRange = TimeRange.D7
     private var showingProjectionTab: Boolean = false
+
+    private val cachedKpiContainers = mutableListOf<LinearLayout>()
+    private val cachedSegTracks = mutableListOf<LinearLayout>()
+    private val cachedTextRoles = mutableListOf<Pair<TextView, AutoTextRole>>()
+
+    private fun palette(): HmiPalette = ObsidianTokens.palette(prefs.activeCockpitTheme)
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -103,10 +111,12 @@ class AutonomyActivity : AppCompatActivity() {
         tripRepo = TripAndBatteryRepository(this, prefs)
         autonomyRepo = AutonomyHistoryRepository(this)
 
+        captureStudioRoles()
         setupHeaderActions()
         setupDmiControls()
         setupChartControls()
         setupSidePanelControls()
+        applyCockpitTheme()
 
         // Render immediately using persisted prefs + last saved sample before service connects
         val initial = buildInitialSnapshot()
@@ -123,6 +133,7 @@ class AutonomyActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         SystemNavBarController.applyActivityBottomBarInsets(this, binding.root, prefs)
+        applyCockpitTheme()
         companionService?.let { svc ->
             if (!serviceForegroundNotified) {
                 svc.onActivityForeground()
@@ -348,15 +359,165 @@ class AutonomyActivity : AppCompatActivity() {
         updateSideTabs()
     }
 
+    private fun captureStudioRoles() {
+        cachedKpiContainers.clear()
+        cachedSegTracks.clear()
+        cachedTextRoles.clear()
+
+        val mainCardIds = setOf(
+            R.id.cardAutoStudioHero,
+            R.id.cardAutoStudioControls,
+            R.id.cardAutoStudioChart,
+            R.id.cardAutoStudioSide
+        )
+        val headerPillIds = setOf(
+            R.id.btnBackAutonomy,
+            R.id.btnAutonomyUnitToggle,
+            R.id.btnAutonomyOpenMap,
+            R.id.btnAutonomyOpenHistory,
+            R.id.btnAutonomyRefresh,
+            R.id.btnAutonomyCalibrate,
+            R.id.btnLogFuelTrip,
+            R.id.btnLogAcCharge,
+            R.id.btnQuickExportCsv
+        )
+        val dynamicIds = headerPillIds + setOf(
+            R.id.tvAutonomyLivePill, R.id.tvHeroModeTag, R.id.tvHeroPowerKw,
+            R.id.tvKpiEfficiencyBadge, R.id.tvKpiBydDelta, R.id.tvKpiSavingsBadge,
+            R.id.btnResetActiveTrip, R.id.tvProjSoh12v,
+            R.id.btnAutoEv, R.id.btnAutoHev,
+            R.id.btnAutoEco, R.id.btnAutoNormal, R.id.btnAutoSport, R.id.btnAutoSnow,
+            R.id.btnAutoSocOff, R.id.btnAutoSoc30, R.id.btnAutoSoc50, R.id.btnAutoSoc70,
+            R.id.btnAutoRegenStd, R.id.btnAutoRegenHigh,
+            R.id.chipRange24h, R.id.chipRange7d, R.id.chipRange30d, R.id.chipRangeAll,
+            R.id.chipMetricEconomy, R.id.chipMetricTotal, R.id.chipMetricEv,
+            R.id.chipMetricSoc, R.id.chipMetricElec, R.id.chipMetric12v,
+            R.id.tabSideActivity, R.id.tabSideProjection
+        )
+        val segTrackPadMax = HmiUiUtils.dp(this, 5)
+
+        fun traverse(v: View) {
+            when {
+                v is TextView -> {
+                    if (v.id !in dynamicIds) {
+                        val role = when (v.currentTextColor) {
+                            ObsidianTokens.ON_SURFACE -> AutoTextRole.SURFACE
+                            ObsidianTokens.ON_SURFACE_VARIANT -> AutoTextRole.VARIANT
+                            ObsidianTokens.EV_CYAN -> AutoTextRole.CYAN
+                            ObsidianTokens.PRIMARY -> AutoTextRole.PRIMARY
+                            ObsidianTokens.SECONDARY -> AutoTextRole.SECONDARY
+                            else -> AutoTextRole.OUTLINE
+                        }
+                        cachedTextRoles.add(v to role)
+                    }
+                }
+                v is LinearLayout -> {
+                    if (v.id != R.id.autonomyRoot && v.id !in mainCardIds && v.background != null) {
+                        if (v.paddingLeft in 1..segTrackPadMax) {
+                            cachedSegTracks.add(v)
+                        } else if (v.paddingLeft > segTrackPadMax) {
+                            cachedKpiContainers.add(v)
+                        }
+                    }
+                    for (i in 0 until v.childCount) {
+                        traverse(v.getChildAt(i))
+                    }
+                }
+                v is ViewGroup -> {
+                    for (i in 0 until v.childCount) {
+                        traverse(v.getChildAt(i))
+                    }
+                }
+            }
+        }
+        traverse(binding.autonomyRoot)
+    }
+
+    private fun applyCockpitTheme() {
+        val p = palette()
+        val isOcean = p.isOcean
+
+        if (isOcean) {
+            binding.autonomyRoot.background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#081B33"), ObsidianTokens.OCEAN_DEEP, Color.parseColor("#040E1C"))
+            )
+        } else {
+            binding.autonomyRoot.setBackgroundColor(ObsidianTokens.SURFACE)
+        }
+
+        listOf(
+            binding.cardAutoStudioHero,
+            binding.cardAutoStudioControls,
+            binding.cardAutoStudioChart,
+            binding.cardAutoStudioSide
+        ).forEach { it.setBackgroundResource(p.cardDrawableRes) }
+
+        val kpiRes = if (isOcean) R.drawable.bg_ocean_input else R.drawable.bg_seg_container
+        cachedKpiContainers.forEach { it.setBackgroundResource(kpiRes) }
+        cachedSegTracks.forEach { it.setBackgroundResource(p.segContainerDrawableRes) }
+
+        val headerBtnRes = if (isOcean) R.drawable.bg_ocean_pill_ghost else R.drawable.bg_seg_container
+        listOf(
+            binding.btnBackAutonomy to p.onSurface,
+            binding.btnAutonomyUnitToggle to p.onSurface,
+            binding.btnAutonomyOpenMap to p.cyan,
+            binding.btnAutonomyOpenHistory to p.onSurface,
+            binding.btnAutonomyRefresh to p.mint,
+            binding.btnAutonomyCalibrate to p.secondary,
+            binding.btnLogAcCharge to p.mint,
+            binding.btnQuickExportCsv to p.onSurface
+        ).forEach { (btn, fg) ->
+            btn.setBackgroundResource(headerBtnRes)
+            btn.setTextColor(fg)
+        }
+
+        binding.btnLogFuelTrip.setBackgroundResource(
+            if (isOcean) R.drawable.bg_ocean_pill_cyan else R.drawable.bg_seg_cool_active
+        )
+        binding.btnLogFuelTrip.setTextColor(p.onCyan)
+
+        binding.btnResetActiveTrip.setBackgroundResource(
+            if (isOcean) R.drawable.bg_ocean_pill_ghost else R.drawable.bg_autonomy_chip_inactive
+        )
+        binding.btnResetActiveTrip.setTextColor(p.onSurfaceVariant)
+
+        val badgeRes = if (isOcean) R.drawable.bg_ocean_pill_ghost else R.drawable.bg_badge_glass
+        binding.tvAutonomyLivePill.setBackgroundResource(badgeRes)
+        binding.tvHeroPowerKw.setBackgroundResource(badgeRes)
+        binding.tvKpiEfficiencyBadge.setBackgroundResource(badgeRes)
+        binding.tvHeroModeTag.setBackgroundResource(
+            if (isOcean) R.drawable.bg_ocean_badge_cyan else R.drawable.bg_autonomy_chip_active
+        )
+        binding.tvHeroModeTag.setTextColor(p.cyan)
+
+        cachedTextRoles.forEach { (tv, role) ->
+            val color = when (role) {
+                AutoTextRole.SURFACE -> p.onSurface
+                AutoTextRole.VARIANT -> p.onSurfaceVariant
+                AutoTextRole.OUTLINE -> p.outline
+                AutoTextRole.CYAN -> p.cyan
+                AutoTextRole.PRIMARY -> p.mint
+                AutoTextRole.SECONDARY -> p.secondary
+            }
+            tv.setTextColor(color)
+        }
+
+        binding.autonomyTrendChart.applyPalette(p)
+        updateSideTabs()
+    }
+
     private fun updateSideTabs() {
+        val p = palette()
         binding.panelSideActivity.visibility = if (showingProjectionTab) View.GONE else View.VISIBLE
         binding.panelSideProjection.visibility = if (showingProjectionTab) View.VISIBLE else View.GONE
 
-        binding.tabSideActivity.setBackgroundResource(if (!showingProjectionTab) R.drawable.bg_seg_active else 0)
-        binding.tabSideActivity.setTextColor(Color.parseColor(if (!showingProjectionTab) "#003824" else "#A9ABB2"))
+        val activeRes = p.segActiveDrawableRes
+        binding.tabSideActivity.setBackgroundResource(if (!showingProjectionTab) activeRes else 0)
+        binding.tabSideActivity.setTextColor(if (!showingProjectionTab) p.onPrimary else p.onSurfaceVariant)
 
-        binding.tabSideProjection.setBackgroundResource(if (showingProjectionTab) R.drawable.bg_seg_active else 0)
-        binding.tabSideProjection.setTextColor(Color.parseColor(if (showingProjectionTab) "#003824" else "#A9ABB2"))
+        binding.tabSideProjection.setBackgroundResource(if (showingProjectionTab) activeRes else 0)
+        binding.tabSideProjection.setTextColor(if (showingProjectionTab) p.onPrimary else p.onSurfaceVariant)
     }
 
     private fun runVehicleAction(action: VehicleAction) {
@@ -382,6 +543,7 @@ class AutonomyActivity : AppCompatActivity() {
     }
 
     private fun renderAll(s: VehicleSnapshot) {
+        val p = palette()
         val showKmL = prefs.showKmPerLiter
         val totals = tripRepo.getTotals()
 
@@ -395,13 +557,11 @@ class AutonomyActivity : AppCompatActivity() {
             else -> "● Última leitura"
         }
         binding.tvAutonomyLivePill.setTextColor(
-            Color.parseColor(
-                when {
-                    s.isCharging -> "#4EDEA3"
-                    s.telemetryLive -> "#38BDF8"
-                    else -> "#A9ABB2"
-                }
-            )
+            when {
+                s.isCharging -> p.mint
+                s.telemetryLive -> p.cyan
+                else -> p.onSurfaceVariant
+            }
         )
 
         // --- Hero Dual-Arc Gauge ---
@@ -422,13 +582,11 @@ class AutonomyActivity : AppCompatActivity() {
             else -> "0,0 kW · ${s.gear}"
         }
         binding.tvHeroPowerKw.setTextColor(
-            Color.parseColor(
-                when {
-                    s.isCharging || s.powerKw < -0.2f -> "#4EDEA3"
-                    s.powerKw > 35f -> "#F59E0B"
-                    else -> "#E1E2E9"
-                }
-            )
+            when {
+                s.isCharging || s.powerKw < -0.2f -> p.mint
+                s.powerKw > 35f -> p.warning
+                else -> p.onSurface
+            }
         )
         binding.tvHeroGearTemp.text =
             "${"%.1f".format(ptBr, s.battery12vVolts)} V · ${s.outsideTempC}°C"
@@ -444,15 +602,15 @@ class AutonomyActivity : AppCompatActivity() {
         binding.tvKpiNowSub.text =
             "${"%.1f".format(ptBr, s.consumptionKwhPer100)} kWh/100km · R$ ${"%.2f".format(ptBr, costKm)}/km"
         val (effLabel, effColor) = when {
-            nowKmL <= 0.1f -> "100% EV" to "#38BDF8"
-            s.evHevMode.equals("EV", ignoreCase = true) -> "EV ativo" to "#38BDF8"
-            nowKmL >= 20f -> "Excelente" to "#4EDEA3"
-            nowKmL >= 15.5f -> "Eficiente" to "#38BDF8"
-            nowKmL >= 12f -> "Moderado" to "#F59E0B"
-            else -> "Elevado" to "#FFB4AB"
+            nowKmL <= 0.1f -> "100% EV" to p.cyan
+            s.evHevMode.equals("EV", ignoreCase = true) -> "EV ativo" to p.cyan
+            nowKmL >= 20f -> "Excelente" to p.mint
+            nowKmL >= 15.5f -> "Eficiente" to p.cyan
+            nowKmL >= 12f -> "Moderado" to p.warning
+            else -> "Elevado" to p.error
         }
         binding.tvKpiEfficiencyBadge.text = effLabel
-        binding.tvKpiEfficiencyBadge.setTextColor(Color.parseColor(effColor))
+        binding.tvKpiEfficiencyBadge.setTextColor(effColor)
 
         // --- KPI 2: Média BYD 50 km ---
         val bydKmL = s.avg50KmPerL
@@ -462,7 +620,7 @@ class AutonomyActivity : AppCompatActivity() {
         val deltaVsGas = bydKmL - prefs.gasBaselineKmPerL
         val deltaSign = if (deltaVsGas >= 0f) "+" else ""
         binding.tvKpiBydDelta.text = "${deltaSign}${"%.1f".format(ptBr, deltaVsGas)} vs gas."
-        binding.tvKpiBydDelta.setTextColor(Color.parseColor(if (deltaVsGas >= 0f) "#4EDEA3" else "#F59E0B"))
+        binding.tvKpiBydDelta.setTextColor(if (deltaVsGas >= 0f) p.mint else p.warning)
 
         // --- KPI 3: Sua Média Real ---
         val userAvgKmL = totals.overallKmPerL
@@ -479,7 +637,7 @@ class AutonomyActivity : AppCompatActivity() {
         }
         val savSign = if (totals.totalSavingsBrl >= 0f) "+" else ""
         binding.tvKpiSavingsBadge.text = "${savSign}R$ ${"%.2f".format(ptBr, totals.totalSavingsBrl)}"
-        binding.tvKpiSavingsBadge.setTextColor(Color.parseColor(if (totals.totalSavingsBrl >= 0f) "#4EDEA3" else "#F59E0B"))
+        binding.tvKpiSavingsBadge.setTextColor(if (totals.totalSavingsBrl >= 0f) p.mint else p.warning)
 
         // --- KPI 4: Viagem Atual ---
         val tripKmL = s.tripKmPerL
@@ -494,23 +652,27 @@ class AutonomyActivity : AppCompatActivity() {
             "${"%.1f".format(ptBr, s.tripDistanceKm)} km · ${"%.1f".format(ptBr, s.tripElectricKwh)} kWh · ${"%.2f".format(ptBr, s.tripFuelLiters)} L"
 
         // --- DM-i Segmented Control Highlights ---
+        val coolActiveRes = if (p.isOcean) R.drawable.bg_ocean_btn_cyan_sm else R.drawable.bg_seg_cool_active
+        val mintActiveRes = p.segActiveDrawableRes
+        val warmActiveRes = R.drawable.bg_seg_warm_active
+
         val isEv = s.evHevMode.equals("EV", ignoreCase = true)
-        setSeg(binding.btnAutoEv, isEv, R.drawable.bg_seg_cool_active, ObsidianTokens.ON_EV_CYAN_HEX)
-        setSeg(binding.btnAutoHev, !isEv, R.drawable.bg_seg_warm_active, ObsidianTokens.ON_SECONDARY_HEX)
+        setSeg(binding.btnAutoEv, isEv, coolActiveRes, p.onCyan, p.onSurfaceVariant)
+        setSeg(binding.btnAutoHev, !isEv, warmActiveRes, p.onSecondary, p.onSurfaceVariant)
 
         val dm = s.driveMode.lowercase(ptBr)
-        setSeg(binding.btnAutoEco, dm.contains("eco"), R.drawable.bg_seg_active, ObsidianTokens.ON_PRIMARY_HEX)
-        setSeg(binding.btnAutoNormal, dm.contains("norm"), R.drawable.bg_seg_active, ObsidianTokens.ON_PRIMARY_HEX)
-        setSeg(binding.btnAutoSport, dm.contains("sport"), R.drawable.bg_seg_warm_active, ObsidianTokens.ON_SECONDARY_HEX)
-        setSeg(binding.btnAutoSnow, dm.contains("neve") || dm.contains("snow"), R.drawable.bg_seg_cool_active, ObsidianTokens.ON_EV_CYAN_HEX)
+        setSeg(binding.btnAutoEco, dm.contains("eco"), mintActiveRes, p.onPrimary, p.onSurfaceVariant)
+        setSeg(binding.btnAutoNormal, dm.contains("norm"), mintActiveRes, p.onPrimary, p.onSurfaceVariant)
+        setSeg(binding.btnAutoSport, dm.contains("sport"), warmActiveRes, p.onSecondary, p.onSurfaceVariant)
+        setSeg(binding.btnAutoSnow, dm.contains("neve") || dm.contains("snow"), coolActiveRes, p.onCyan, p.onSurfaceVariant)
 
-        setSeg(binding.btnAutoSocOff, s.socTargetPercent == 0, R.drawable.bg_seg_active, ObsidianTokens.ON_PRIMARY_HEX)
-        setSeg(binding.btnAutoSoc30, s.socTargetPercent == 30, R.drawable.bg_seg_active, ObsidianTokens.ON_PRIMARY_HEX)
-        setSeg(binding.btnAutoSoc50, s.socTargetPercent == 50, R.drawable.bg_seg_active, ObsidianTokens.ON_PRIMARY_HEX)
-        setSeg(binding.btnAutoSoc70, s.socTargetPercent == 70, R.drawable.bg_seg_active, ObsidianTokens.ON_PRIMARY_HEX)
+        setSeg(binding.btnAutoSocOff, s.socTargetPercent == 0, mintActiveRes, p.onPrimary, p.onSurfaceVariant)
+        setSeg(binding.btnAutoSoc30, s.socTargetPercent == 30, mintActiveRes, p.onPrimary, p.onSurfaceVariant)
+        setSeg(binding.btnAutoSoc50, s.socTargetPercent == 50, mintActiveRes, p.onPrimary, p.onSurfaceVariant)
+        setSeg(binding.btnAutoSoc70, s.socTargetPercent == 70, mintActiveRes, p.onPrimary, p.onSurfaceVariant)
 
-        setSeg(binding.btnAutoRegenStd, !s.highRegen, R.drawable.bg_seg_active, ObsidianTokens.ON_PRIMARY_HEX)
-        setSeg(binding.btnAutoRegenHigh, s.highRegen, R.drawable.bg_seg_cool_active, ObsidianTokens.ON_EV_CYAN_HEX)
+        setSeg(binding.btnAutoRegenStd, !s.highRegen, mintActiveRes, p.onPrimary, p.onSurfaceVariant)
+        setSeg(binding.btnAutoRegenHigh, s.highRegen, coolActiveRes, p.onCyan, p.onSurfaceVariant)
 
         // --- Chart, Activity Feed & Projection Panel ---
         renderChart(s)
@@ -519,6 +681,7 @@ class AutonomyActivity : AppCompatActivity() {
     }
 
     private fun renderChart(s: VehicleSnapshot) {
+        val p = palette()
         val showKmL = prefs.showKmPerLiter
         binding.chipMetricEconomy.text = AutonomyChartMetric.ECONOMY.chipLabel(showKmL)
 
@@ -532,8 +695,16 @@ class AutonomyActivity : AppCompatActivity() {
             binding.chipMetric12v to AutonomyChartMetric.BATTERY_12V
         ).forEach { (view, metric) ->
             val active = metric == activeMetric
-            view.setBackgroundResource(if (active) R.drawable.bg_autonomy_chip_active else R.drawable.bg_autonomy_chip_inactive)
-            view.setTextColor(Color.parseColor(if (active) "#E1E2E9" else "#A9ABB2"))
+            if (p.isOcean) {
+                view.setBackgroundResource(
+                    if (active) R.drawable.bg_ocean_pill_active_outline else R.drawable.bg_ocean_pill_ghost
+                )
+            } else {
+                view.setBackgroundResource(
+                    if (active) R.drawable.bg_autonomy_chip_active else R.drawable.bg_autonomy_chip_inactive
+                )
+            }
+            view.setTextColor(if (active) p.onSurface else p.onSurfaceVariant)
         }
 
         // Highlight timeframe pills
@@ -544,8 +715,8 @@ class AutonomyActivity : AppCompatActivity() {
             binding.chipRangeAll to TimeRange.ALL
         ).forEach { (view, range) ->
             val active = range == activeRange
-            view.setBackgroundResource(if (active) R.drawable.bg_seg_active else 0)
-            view.setTextColor(Color.parseColor(if (active) "#003824" else "#A9ABB2"))
+            view.setBackgroundResource(if (active) p.segActiveDrawableRes else 0)
+            view.setTextColor(if (active) p.onPrimary else p.onSurfaceVariant)
         }
 
         val sinceMs = activeRange.durationMs?.let { System.currentTimeMillis() - it }
@@ -623,6 +794,7 @@ class AutonomyActivity : AppCompatActivity() {
     }
 
     private fun renderActivityList() {
+        val p = palette()
         val container = binding.listActivityContainer
         container.removeAllViews()
 
@@ -637,19 +809,19 @@ class AutonomyActivity : AppCompatActivity() {
             val emptyBox = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                background = miniCardBg("#191C21", "#2E3036")
+                background = miniCardBg(p)
                 setPadding(24, 34, 24, 34)
                 addView(TextView(this@AutonomyActivity).apply {
                     text = "Sem registros ainda"
                     textSize = 13.5f
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(Color.parseColor("#E1E2E9"))
+                    typeface = HmiFonts.SANS_BOLD
+                    setTextColor(p.onSurface)
                     gravity = Gravity.CENTER
                 })
                 addView(TextView(this@AutonomyActivity).apply {
                     text = "As viagens são gravadas automaticamente no ciclo D → P.\nOu use os botões acima para lançar um abastecimento ou recarga AC."
                     textSize = 11f
-                    setTextColor(Color.parseColor("#75777D"))
+                    setTextColor(p.outline)
                     gravity = Gravity.CENTER
                     setPadding(0, 8, 0, 0)
                 })
@@ -662,7 +834,7 @@ class AutonomyActivity : AppCompatActivity() {
         combined.take(12).forEach { (_, item) ->
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = miniCardBg("#191C21", "#2E3036")
+                background = miniCardBg(p)
                 setPadding(16, 11, 16, 11)
             }
             val lp = LinearLayout.LayoutParams(
@@ -679,8 +851,9 @@ class AutonomyActivity : AppCompatActivity() {
                 top.addView(TextView(this).apply {
                     text = "${dtFmt.format(Date(item.endedAtMs))} · $badge"
                     textSize = 10f
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(Color.parseColor(if (item.isAutoGear) "#38BDF8" else "#FFB95F"))
+                    typeface = HmiFonts.SANS_BOLD
+                    fontFeatureSettings = "tnum"
+                    setTextColor(if (item.isAutoGear) p.cyan else p.secondary)
                 }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
                 val kmL = item.effectiveAvgKmPerL
@@ -693,8 +866,9 @@ class AutonomyActivity : AppCompatActivity() {
                 top.addView(TextView(this).apply {
                     text = consStr
                     textSize = 12f
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(Color.parseColor("#E1E2E9"))
+                    typeface = HmiFonts.SANS_BOLD
+                    fontFeatureSettings = "tnum"
+                    setTextColor(p.onSurface)
                 })
                 card.addView(top)
 
@@ -706,13 +880,15 @@ class AutonomyActivity : AppCompatActivity() {
                 bottom.addView(TextView(this).apply {
                     text = "${"%.1f".format(ptBr, item.distanceKm)} km · ${"%.2f".format(ptBr, item.fuelLiters)} L · ${"%.1f".format(ptBr, item.electricKwh)} kWh"
                     textSize = 10.5f
-                    setTextColor(Color.parseColor("#A9ABB2"))
+                    fontFeatureSettings = "tnum"
+                    setTextColor(p.onSurfaceVariant)
                 }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 bottom.addView(TextView(this).apply {
                     text = "${sign}R$ ${"%.2f".format(ptBr, item.savingsVsGasBrl)}"
                     textSize = 10.5f
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(Color.parseColor(if (item.savingsVsGasBrl >= 0f) "#4EDEA3" else "#F59E0B"))
+                    typeface = HmiFonts.SANS_BOLD
+                    fontFeatureSettings = "tnum"
+                    setTextColor(if (item.savingsVsGasBrl >= 0f) p.mint else p.warning)
                 })
                 card.addView(bottom)
 
@@ -735,20 +911,23 @@ class AutonomyActivity : AppCompatActivity() {
                 top.addView(TextView(this).apply {
                     text = "${dtFmt.format(Date(item.timestampMs))} · RECARGA AC"
                     textSize = 10f
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(Color.parseColor("#4EDEA3"))
+                    typeface = HmiFonts.SANS_BOLD
+                    fontFeatureSettings = "tnum"
+                    setTextColor(p.mint)
                 }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 top.addView(TextView(this).apply {
                     text = "+${"%.1f".format(ptBr, item.kwhAdded)} kWh"
                     textSize = 12f
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(Color.parseColor("#E1E2E9"))
+                    typeface = HmiFonts.SANS_BOLD
+                    fontFeatureSettings = "tnum"
+                    setTextColor(p.onSurface)
                 })
                 card.addView(top)
                 card.addView(TextView(this).apply {
                     text = "SoC ${item.startSoc}% → ${item.endSoc}% · Custo R$ ${"%.2f".format(ptBr, item.costBrl)}"
                     textSize = 10.5f
-                    setTextColor(Color.parseColor("#A9ABB2"))
+                    fontFeatureSettings = "tnum"
+                    setTextColor(p.onSurfaceVariant)
                     setPadding(0, 3, 0, 0)
                 })
                 card.setOnLongClickListener {
@@ -800,16 +979,15 @@ class AutonomyActivity : AppCompatActivity() {
         binding.tvProjFullEv.text = "~${intFmt.format(fullEvKm)} km"
         binding.tvProjCombinedMax.text = "~${intFmt.format(combinedMax)} km"
 
+        val p = palette()
         val sohStr = lastSoh?.let { "${"%.1f".format(ptBr, it)}%" } ?: "N/D"
         binding.tvProjSoh12v.text = "$sohStr · ${"%.1f".format(ptBr, s.battery12vVolts)} V"
         binding.tvProjSoh12v.setTextColor(
-            Color.parseColor(
-                when {
-                    s.battery12vVolts in 0.1f..12.0f -> "#F59E0B"
-                    lastSoh != null && lastSoh < 85f -> "#F59E0B"
-                    else -> "#4EDEA3"
-                }
-            )
+            when {
+                s.battery12vVolts in 0.1f..12.0f -> p.warning
+                lastSoh != null && lastSoh < 85f -> p.warning
+                else -> p.mint
+            }
         )
 
         binding.tvSmartTip.text = buildSmartEfficiencyTip(s)
@@ -1022,13 +1200,13 @@ class AutonomyActivity : AppCompatActivity() {
             if (lPer100 > 0.1f) "${"%.1f".format(ptBr, lPer100)} L/100" else "-- L/100"
         }
 
-    private fun setSeg(view: TextView, active: Boolean, activeBgRes: Int, activeTextHex: String) {
+    private fun setSeg(view: TextView, active: Boolean, activeBgRes: Int, activeTextColor: Int, inactiveTextColor: Int) {
         if (active) {
             view.setBackgroundResource(activeBgRes)
-            view.setTextColor(Color.parseColor(activeTextHex))
+            view.setTextColor(activeTextColor)
         } else {
             view.background = null
-            view.setTextColor(Color.parseColor("#A9ABB2"))
+            view.setTextColor(inactiveTextColor)
         }
     }
 
@@ -1040,9 +1218,10 @@ class AutonomyActivity : AppCompatActivity() {
         }
     }
 
-    private fun miniCardBg(fillHex: String, strokeHex: String): GradientDrawable = GradientDrawable().apply {
-        setColor(Color.parseColor(fillHex))
-        cornerRadius = 14f * resources.displayMetrics.density
-        setStroke((1f * resources.displayMetrics.density).toInt().coerceAtLeast(1), Color.parseColor(strokeHex))
-    }
+    private fun miniCardBg(p: HmiPalette): GradientDrawable = ObsidianTokens.surfaceDrawable(
+        fillColor = p.surfaceLow,
+        strokeColor = p.outlineVariant,
+        radiusPx = HmiUiUtils.dpF(this, p.rowRadiusDp),
+        strokeWidthPx = HmiUiUtils.dp(this, 1)
+    )
 }

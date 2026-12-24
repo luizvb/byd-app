@@ -457,7 +457,8 @@ class BydAutoserviceBridge(
         fun decodeLaneAssistMode(raw: Int?): String? = when (raw) {
             0 -> "Off"
             1 -> "Avisos"
-            2, 3, 4 -> "Manutencao"
+            2 -> "Manutencao"
+            3, 4 -> "Ambos"
             else -> null
         }
 
@@ -1044,7 +1045,7 @@ class BydAutoserviceBridge(
                 }
             }
 
-            // --- ADAS: Lane Assist Mode (dev 1038, ADAS_LKS_MODE_SET = 944767016: 0=Off, 1=LDW, 2=LKA) ---
+            // --- ADAS: Lane Assist Mode (dev 1038, ADAS_LKS_MODE_SET = 944767016: 0=Off, 1=LDW, 2=LKA, 3=Ambos LDW+LKA) ---
             VehicleAction.LKA_OFF -> single(
                 adasDev,
                 fid(listOf("ADAS_LKS_MODE_SET", "ADAS_LKS_SWITCH_SET", "ADAS_LKA_SWITCH_SET"), "ADAS_", listOf("LKS", "MODE")),
@@ -1078,7 +1079,20 @@ class BydAutoserviceBridge(
                 FID_LKS_MODE_SET,
                 "ADAS_LKS_MODE_SET",
                 verifyReadFid = FID_LKS_MODE_READ,
-                verifyExpectedValues = setOf(2, 3, 4)
+                verifyExpectedValues = setOf(2)
+            )
+            VehicleAction.LANE_ASSIST_BOTH -> single(
+                adasDev,
+                fid(
+                    listOf("ADAS_LKS_MODE_SET", "ADAS_LKA_MODE_SET", "ADAS_LDW_MODE_SET", "ADAS_LKS_WORK_MODE_SET"),
+                    "ADAS_",
+                    listOf("LKS", "MODE")
+                ),
+                3,
+                FID_LKS_MODE_SET,
+                "ADAS_LKS_MODE_SET",
+                verifyReadFid = FID_LKS_MODE_READ,
+                verifyExpectedValues = setOf(3, 4)
             )
 
             // --- ADAS: Lane Assist Sensitivity (dev 1038, ADAS_LKS_SENSITIVITY_SET = 944767012: 0=Normal, 1=Sport!) ---
@@ -1767,6 +1781,7 @@ class BydAutoserviceBridge(
             VehicleAction.LKA_OFF,
             VehicleAction.LANE_ASSIST_WARNING,
             VehicleAction.LANE_ASSIST_KEEP,
+            VehicleAction.LANE_ASSIST_BOTH,
             VehicleAction.LANE_ASSIST_NORMAL,
             VehicleAction.LANE_ASSIST_SPORT
         )

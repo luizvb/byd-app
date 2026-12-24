@@ -2,11 +2,8 @@ package br.com.songplus.companion.ui
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -19,7 +16,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
-import br.com.songplus.companion.R
+import android.content.res.ColorStateList
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.SplitPreset
 import br.com.songplus.companion.data.SplitPresetRepository
@@ -31,6 +28,7 @@ import br.com.songplus.companion.split.WindowRect
 /**
  * Lightweight proportional screen preview showing how App 1 and App 2 will be placed
  * inside the BYD DiLink 3.0 display (e.g. 1920x1080 with top/bottom safe bars).
+ * Automatically adapts colors to Oceano Translúcido or Obsidian Graphite.
  */
 class SplitPreviewView @JvmOverloads constructor(
     context: Context,
@@ -56,35 +54,43 @@ class SplitPreviewView @JvmOverloads constructor(
             invalidate()
         }
 
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#191C21") }
+    private val palette = ObsidianTokens.palette(context)
+
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette.surfaceLow }
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#2E3036")
+        color = palette.outlineVariant
         style = Paint.Style.STROKE
         strokeWidth = 2f
     }
-    private val safePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#191C21") }
-    private val app1Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E3A5F") }
+    private val safePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette.surfaceLow }
+    private val app1Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ObsidianTokens.withAlpha(palette.cyan, 46)
+    }
     private val app1Stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#38BDF8")
+        color = palette.cyan
         style = Paint.Style.STROKE
         strokeWidth = 2.5f
     }
-    private val app2Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1D3B31") }
+    private val app2Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ObsidianTokens.withAlpha(palette.mint, 46)
+    }
     private val app2Stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#4EDEA3")
+        color = palette.mint
         style = Paint.Style.STROKE
         strokeWidth = 2.5f
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E1E2E9")
+        color = palette.onSurface
         textAlign = Paint.Align.CENTER
         textSize = 24f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        typeface = HmiFonts.SANS_BOLD
     }
     private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#A9ABB2")
+        color = palette.onSurfaceVariant
         textAlign = Paint.Align.CENTER
         textSize = 18f
+        typeface = HmiFonts.MONO_REGULAR
+        fontFeatureSettings = "tnum"
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -95,13 +101,13 @@ class SplitPreviewView @JvmOverloads constructor(
         if (w <= 0f || h <= 0f || l.screenW <= 0 || l.screenH <= 0) return
 
         val screenRect = RectF(2f, 2f, w - 2f, h - 2f)
-        canvas.drawRoundRect(screenRect, 14f, 14f, bgPaint)
-        canvas.drawRoundRect(screenRect, 14f, 14f, borderPaint)
+        val outerR = if (palette.isOcean) 20f else 14f
+        canvas.drawRoundRect(screenRect, outerR, outerR, bgPaint)
+        canvas.drawRoundRect(screenRect, outerR, outerR, borderPaint)
 
         val sx = w / l.screenW.toFloat()
         val sy = h / l.screenH.toFloat()
 
-        // BYD top & bottom safe area indicators
         if (l.topBound > 0) {
             canvas.drawRect(2f, 2f, w - 2f, l.topBound * sy, safePaint)
         }
@@ -123,8 +129,9 @@ class SplitPreviewView @JvmOverloads constructor(
         label: String
     ) {
         val rf = RectF(r.left * sx + 2f, r.top * sy + 2f, r.right * sx - 2f, r.bottom * sy - 2f)
-        canvas.drawRoundRect(rf, 10f, 10f, fill)
-        canvas.drawRoundRect(rf, 10f, 10f, stroke)
+        val innerR = if (palette.isOcean) 14f else 10f
+        canvas.drawRoundRect(rf, innerR, innerR, fill)
+        canvas.drawRoundRect(rf, innerR, innerR, stroke)
         if (rf.width() > 60f && rf.height() > 36f) {
             val cx = rf.centerX()
             val cy = rf.centerY()
@@ -139,10 +146,6 @@ class SplitPreviewView @JvmOverloads constructor(
 
 object SplitDialogs {
 
-    /**
-     * Full custom dimensions dialog: independent X, Y, Width, Height for App 1 and App 2,
-     * plus BYD safe-area top/bottom margins and gap between apps, with live visual preview.
-     */
     fun showCustomDimensionsDialog(
         context: Context,
         prefs: AppPrefs,
@@ -152,8 +155,8 @@ object SplitDialogs {
         app2Pkg: String = prefs.app2Package,
         onSaved: (SplitLayout) -> Unit
     ) {
-        val density = context.resources.displayMetrics.density
-        val dp: (Int) -> Int = { (it * density).toInt() }
+        val p = ObsidianTokens.palette(context)
+        val dp: (Int) -> Int = { HmiUiUtils.dp(context, it) }
 
         val initialLayout = FreeformSplitManager.computeSplitLayout(
             screenW = screenW,
@@ -184,7 +187,9 @@ object SplitDialogs {
         val cbManual = CheckBox(context).apply {
             text = "Modo livre (posição X/Y e tamanho independentes para cada app)"
             isChecked = prefs.splitFreeformManualEnabled
-            setTextColor(ObsidianTokens.ON_SURFACE)
+            setTextColor(p.onSurface)
+            buttonTintList = ColorStateList.valueOf(p.primary)
+            typeface = HmiFonts.SANS_REGULAR
             textSize = 12.5f
             minimumHeight = dp(48)
         }
@@ -193,17 +198,18 @@ object SplitDialogs {
         fun numField(value: Int): EditText = EditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
             setText(value.toString())
-            setTextColor(ObsidianTokens.ON_SURFACE)
-            setHintTextColor(ObsidianTokens.OUTLINE)
+            setTextColor(p.onSurface)
+            setHintTextColor(p.outline)
             textSize = 13f
+            typeface = HmiFonts.MONO_MEDIUM
             fontFeatureSettings = "tnum"
             gravity = Gravity.CENTER
             minimumHeight = dp(46)
             setPadding(dp(8), dp(8), dp(8), dp(8))
-            setBackgroundResource(R.drawable.bg_input_obsidian)
+            setBackgroundResource(p.inputDrawableRes)
         }
 
-        fun makeBoundsRow(title: String, colorHex: String, rect: WindowRect): Triple<LinearLayout, List<EditText>, View> {
+        fun makeBoundsRow(title: String, titleColor: Int, rect: WindowRect): Triple<LinearLayout, List<EditText>, View> {
             val etX = numField(rect.left)
             val etY = numField(rect.top)
             val etW = numField(rect.width)
@@ -213,9 +219,9 @@ object SplitDialogs {
                 setPadding(0, dp(8), 0, 0)
                 addView(TextView(context).apply {
                     text = title
-                    setTextColor(Color.parseColor(colorHex))
+                    setTextColor(titleColor)
                     textSize = 12f
-                    setTypeface(typeface, Typeface.BOLD)
+                    typeface = HmiFonts.SANS_BOLD
                 })
                 val grid = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -228,8 +234,9 @@ object SplitDialogs {
                             }
                             addView(TextView(context).apply {
                                 text = lbl
-                                setTextColor(Color.parseColor("#A9ABB2"))
+                                setTextColor(p.onSurfaceVariant)
                                 textSize = 10.5f
+                                typeface = HmiFonts.SANS_MEDIUM
                             })
                             addView(et)
                         })
@@ -240,19 +247,19 @@ object SplitDialogs {
             return Triple(row, listOf(etX, etY, etW, etH), row)
         }
 
-        val (row1, f1, _) = makeBoundsRow("App 1 · ${preview.app1Label}", "#38BDF8", initialLayout.app1Rect)
-        val (row2, f2, _) = makeBoundsRow("App 2 · ${preview.app2Label}", "#4EDEA3", initialLayout.app2Rect)
+        val (row1, f1, _) = makeBoundsRow("App 1 · ${preview.app1Label}", p.cyan, initialLayout.app1Rect)
+        val (row2, f2, _) = makeBoundsRow("App 2 · ${preview.app2Label}", p.mint, initialLayout.app2Rect)
         root.addView(row1)
         root.addView(row2)
 
-        // Margins & divider gap
         val etTop = numField(prefs.splitTopMarginPx)
         val etBottom = numField(prefs.splitBottomMarginPx)
         val etGap = numField(prefs.splitDividerGapPx)
         root.addView(TextView(context).apply {
             text = "Margens da tela & divisória (-1 = padrão seguro BYD 80/90px)"
-            setTextColor(Color.parseColor("#A9ABB2"))
+            setTextColor(p.onSurfaceVariant)
             textSize = 11.5f
+            typeface = HmiFonts.SANS_REGULAR
             setPadding(0, dp(12), 0, dp(4))
         })
         root.addView(LinearLayout(context).apply {
@@ -265,8 +272,9 @@ object SplitDialogs {
                     }
                     addView(TextView(context).apply {
                         text = lbl
-                        setTextColor(Color.parseColor("#A9ABB2"))
+                        setTextColor(p.onSurfaceVariant)
                         textSize = 10.5f
+                        typeface = HmiFonts.SANS_MEDIUM
                     })
                     addView(et)
                 })
@@ -274,22 +282,17 @@ object SplitDialogs {
         })
 
         fun currentRects(): Pair<WindowRect, WindowRect> {
-            val r1 = WindowRect(
-                f1[0].text.toString().toIntOrNull() ?: initialLayout.app1Rect.left,
-                f1[1].text.toString().toIntOrNull() ?: initialLayout.app1Rect.top,
-                (f1[0].text.toString().toIntOrNull() ?: initialLayout.app1Rect.left) +
-                    (f1[2].text.toString().toIntOrNull() ?: initialLayout.app1Rect.width),
-                (f1[1].text.toString().toIntOrNull() ?: initialLayout.app1Rect.top) +
-                    (f1[3].text.toString().toIntOrNull() ?: initialLayout.app1Rect.height)
-            ).clamped(screenW, screenH)
-            val r2 = WindowRect(
-                f2[0].text.toString().toIntOrNull() ?: initialLayout.app2Rect.left,
-                f2[1].text.toString().toIntOrNull() ?: initialLayout.app2Rect.top,
-                (f2[0].text.toString().toIntOrNull() ?: initialLayout.app2Rect.left) +
-                    (f2[2].text.toString().toIntOrNull() ?: initialLayout.app2Rect.width),
-                (f2[1].text.toString().toIntOrNull() ?: initialLayout.app2Rect.top) +
-                    (f2[3].text.toString().toIntOrNull() ?: initialLayout.app2Rect.height)
-            ).clamped(screenW, screenH)
+            val x1 = f1[0].text.toString().toIntOrNull() ?: initialLayout.app1Rect.left
+            val y1 = f1[1].text.toString().toIntOrNull() ?: initialLayout.app1Rect.top
+            val w1 = f1[2].text.toString().toIntOrNull() ?: initialLayout.app1Rect.width
+            val h1 = f1[3].text.toString().toIntOrNull() ?: initialLayout.app1Rect.height
+            val r1 = WindowRect(x1, y1, x1 + w1, y1 + h1).clamped(screenW, screenH)
+
+            val x2 = f2[0].text.toString().toIntOrNull() ?: initialLayout.app2Rect.left
+            val y2 = f2[1].text.toString().toIntOrNull() ?: initialLayout.app2Rect.top
+            val w2 = f2[2].text.toString().toIntOrNull() ?: initialLayout.app2Rect.width
+            val h2 = f2[3].text.toString().toIntOrNull() ?: initialLayout.app2Rect.height
+            val r2 = WindowRect(x2, y2, x2 + w2, y2 + h2).clamped(screenW, screenH)
             return r1 to r2
         }
 
@@ -378,19 +381,14 @@ object SplitDialogs {
         )
     }
 
-    /**
-     * Interactive split composer accessible directly from the Launcher: pick ANY 2 installed apps,
-     * choose orientation (Horizontal / Vertical), adjust ratio (15..85%), preview live, save preset,
-     * and launch immediately.
-     */
     fun showSplitComposerDialog(
         context: Context,
         prefs: AppPrefs,
         splitPresetRepo: SplitPresetRepository,
         onLaunch: (pkg1: String, pkg2: String, ratio: Int, orientation: String) -> Unit
     ) {
-        val density = context.resources.displayMetrics.density
-        val dp: (Int) -> Int = { (it * density).toInt() }
+        val p = ObsidianTokens.palette(context)
+        val dp: (Int) -> Int = { HmiUiUtils.dp(context, it) }
 
         var pkg1 = prefs.app1Package
         var pkg2 = prefs.app2Package
@@ -409,22 +407,24 @@ object SplitDialogs {
             ViewGroup.LayoutParams.MATCH_PARENT, dp(124)
         ).apply { bottomMargin = dp(10) })
 
+        val ctrlRadiusPx = HmiUiUtils.dpF(context, p.rowRadiusDp)
         fun makeBtn(label: String): TextView = TextView(context).apply {
             text = label
-            setTextColor(ObsidianTokens.ON_SURFACE)
+            setTextColor(p.onSurface)
             textSize = 12.5f
-            setTypeface(typeface, Typeface.BOLD)
+            typeface = HmiFonts.SANS_BOLD
+            fontFeatureSettings = "tnum"
             gravity = Gravity.CENTER
             minimumHeight = dp(44)
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = GradientDrawable().apply {
-                setColor(ObsidianTokens.SURFACE_LOW)
-                cornerRadius = dp(8).toFloat()
-                setStroke(dp(1), ObsidianTokens.OUTLINE_VARIANT)
-            }
+            background = ObsidianTokens.surfaceDrawable(
+                fillColor = p.surfaceLow,
+                strokeColor = p.outlineVariant,
+                radiusPx = ctrlRadiusPx,
+                strokeWidthPx = dp(1).coerceAtLeast(1)
+            )
         }
 
-        // Split engine mode selector (3 modes: Native / Overlay / Freeform)
         val btnModeNative = makeBtn("Split Nativo").apply { textSize = 11.5f; setPadding(dp(8), dp(8), dp(8), dp(8)) }
         val btnModeOverlay = makeBtn("Sobrepor Apps").apply { textSize = 11.5f; setPadding(dp(8), dp(8), dp(8), dp(8)) }
         val btnModeFreeform = makeBtn("Freeform (ADB)").apply { textSize = 11.5f; setPadding(dp(8), dp(8), dp(8), dp(8)) }
@@ -453,10 +453,10 @@ object SplitDialogs {
         root.addView(appsRow)
 
         val tvRatio = TextView(context).apply {
-            setTextColor(ObsidianTokens.ON_SURFACE)
+            setTextColor(p.onSurface)
             textSize = 13f
             fontFeatureSettings = "tnum"
-            setTypeface(typeface, Typeface.BOLD)
+            typeface = HmiFonts.SANS_BOLD
             setPadding(0, dp(12), 0, dp(4))
         }
         root.addView(tvRatio)
@@ -464,6 +464,8 @@ object SplitDialogs {
         val seek = SeekBar(context).apply {
             max = FreeformSplitManager.MAX_RATIO - FreeformSplitManager.MIN_RATIO
             progress = ratio - FreeformSplitManager.MIN_RATIO
+            progressTintList = ColorStateList.valueOf(p.primary)
+            thumbTintList = ColorStateList.valueOf(p.onSurface)
         }
         root.addView(seek)
 
@@ -499,20 +501,36 @@ object SplitDialogs {
         val cbHandle = CheckBox(context).apply {
             text = "Mostrar alça arrastável ao vivo sobre o split"
             isChecked = prefs.splitResizeHandleEnabled
-            setTextColor(Color.parseColor("#A9ABB2"))
+            setTextColor(p.onSurfaceVariant)
+            buttonTintList = ColorStateList.valueOf(p.primary)
+            typeface = HmiFonts.SANS_REGULAR
             textSize = 12f
         }
         root.addView(cbHandle, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(8) })
 
+        val cbHideStatusBar = CheckBox(context).apply {
+            text = "Ocultar barra de status superior durante o split (ADB)"
+            isChecked = prefs.splitHideStatusBar
+            setTextColor(p.onSurfaceVariant)
+            buttonTintList = ColorStateList.valueOf(p.primary)
+            typeface = HmiFonts.SANS_REGULAR
+            textSize = 12f
+        }
+        root.addView(cbHideStatusBar, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(2) })
+
         fun styleSeg(btn: TextView, active: Boolean) {
-            btn.background = GradientDrawable().apply {
-                setColor(if (active) ObsidianTokens.PRIMARY else ObsidianTokens.SURFACE_LOW)
-                cornerRadius = dp(8).toFloat()
-                if (!active) setStroke(dp(1), ObsidianTokens.OUTLINE_VARIANT)
-            }
-            btn.setTextColor(if (active) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT)
+            btn.background = ObsidianTokens.surfaceDrawable(
+                fillColor = if (active) p.primary else p.surfaceLow,
+                strokeColor = if (active) null else p.outlineVariant,
+                radiusPx = ctrlRadiusPx,
+                strokeWidthPx = if (active) 0 else dp(1).coerceAtLeast(1)
+            )
+            btn.setTextColor(if (active) p.onPrimary else p.onSurfaceVariant)
+            btn.typeface = if (active) HmiFonts.SANS_BOLD else HmiFonts.SANS_MEDIUM
         }
 
         fun refresh() {
@@ -625,6 +643,9 @@ object SplitDialogs {
         cbHandle.setOnCheckedChangeListener { _, checked ->
             prefs.splitResizeHandleEnabled = checked
         }
+        cbHideStatusBar.setOnCheckedChangeListener { _, checked ->
+            prefs.splitHideStatusBar = checked
+        }
 
         refresh()
 
@@ -637,6 +658,7 @@ object SplitDialogs {
             onNeutral = {
                 prefs.splitMode = selectedMode
                 prefs.splitResizeHandleEnabled = cbHandle.isChecked
+                prefs.splitHideStatusBar = cbHideStatusBar.isChecked
                 prefs.splitFreeformManualEnabled = useManualBounds
                 val l1 = InstalledAppsCatalog.getAppLabel(context, pkg1).take(12)
                 val l2 = InstalledAppsCatalog.getAppLabel(context, pkg2).take(12)
@@ -658,6 +680,7 @@ object SplitDialogs {
             onPositive = {
                 prefs.splitMode = selectedMode
                 prefs.splitResizeHandleEnabled = cbHandle.isChecked
+                prefs.splitHideStatusBar = cbHideStatusBar.isChecked
                 prefs.splitFreeformManualEnabled = useManualBounds
                 onLaunch(pkg1, pkg2, ratio, selectedOrientation)
             },

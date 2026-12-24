@@ -165,6 +165,19 @@ class AutonomyTrendChartView @JvmOverloads constructor(
     private val tooltipRect = RectF()
     private val avgRect = RectF()
 
+    fun applyPalette(p: HmiPalette) {
+        axisTextPaint.color = p.outline
+        emptyPaint.color = p.outline
+        dotOuterPaint.color = p.onSurface
+        avgBadgeBgPaint.color = ObsidianTokens.withAlpha(p.modalBg, 0xDF)
+        avgBadgeTextPaint.color = p.onSurfaceVariant
+        tooltipBgPaint.color = ObsidianTokens.withAlpha(p.modalBg, 0xF2)
+        tooltipValuePaint.color = p.onSurface
+        tooltipSubPaint.color = p.onSurfaceVariant
+        gridPaint.color = if (p.isOcean) ObsidianTokens.OCEAN_BORDER_SUBTLE else Color.parseColor("#18FFFFFF")
+        invalidate()
+    }
+
     fun setData(
         newPoints: List<AutonomyChartPoint>,
         newMetric: AutonomyChartMetric,

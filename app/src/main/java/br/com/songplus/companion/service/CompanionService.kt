@@ -260,6 +260,11 @@ class CompanionService : Service() {
                     isSplitActive = splitManager.activeSession != null
                 )
             }
+            if (splitManager.activeSession != null) {
+                serviceScope.launch(Dispatchers.IO) {
+                    splitManager.onForegroundPackageChanged(pkg)
+                }
+            }
         }
         proximityManager = ProximityManager(prefs)
         lanBackupManager = LanBackupManager(prefs)

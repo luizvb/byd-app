@@ -2,9 +2,6 @@ package br.com.songplus.companion.ui
 
 import android.app.Activity
 import android.content.Context
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -19,8 +16,8 @@ import br.com.songplus.companion.overlay.SystemNavBarController
 import br.com.songplus.companion.split.InstalledAppsCatalog
 
 /**
- * Dark Obsidian dialog to customize the replacement Android bottom navigation bar:
- * presets, button order/add/remove (including any installed app), height, labels, and hide mode.
+ * Dual-template (Oceano Translúcido & Obsidian Graphite) dialog to customize the replacement
+ * Android bottom navigation bar: presets, button order/add/remove, height, labels, and hide mode.
  */
 object NavBarConfigDialog {
 
@@ -30,8 +27,8 @@ object NavBarConfigDialog {
         navBarRepo: NavBarRepository,
         onChanged: () -> Unit
     ) {
-        val density = context.resources.displayMetrics.density
-        fun dp(v: Int): Int = (v * density).toInt()
+        val p = ObsidianTokens.palette(context)
+        fun dp(v: Int): Int = HmiUiUtils.dp(context, v)
 
         val buttons = navBarRepo.loadAll()
 
@@ -40,8 +37,7 @@ object NavBarConfigDialog {
             setPadding(0, 0, 0, dp(4))
         }
 
-        // Section: Presets
-        root.addView(sectionTitle(context, "Predefinições rápidas"))
+        root.addView(sectionTitle(context, p, "Predefinições rápidas"))
         val presetRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(4), 0, dp(10))
@@ -62,11 +58,7 @@ object NavBarConfigDialog {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(10), dp(6), dp(6), dp(6))
-                    background = GradientDrawable().apply {
-                        setColor(ObsidianTokens.SURFACE_LOW)
-                        cornerRadius = dp(8).toFloat()
-                        setStroke(dp(1), ObsidianTokens.OUTLINE_VARIANT)
-                    }
+                    background = ObsidianDialogs.cardSurface(context, elevated = false)
                     val subtitle = if (btn.type == NavBarButtonType.LAUNCH_APP && btn.targetPackage.isNotBlank()) {
                         "${btn.label} (${btn.targetPackage})"
                     } else {
@@ -75,13 +67,15 @@ object NavBarConfigDialog {
                     addView(
                         TextView(context).apply {
                             text = "${idx + 1}. $subtitle"
-                            setTextColor(Color.parseColor("#E1E2E9"))
+                            setTextColor(p.onSurface)
+                            typeface = HmiFonts.SANS_MEDIUM
+                            fontFeatureSettings = "tnum"
                             textSize = 12f
                             maxLines = 1
                         },
                         LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     )
-                    addView(miniBtn(context, "↑") {
+                    addView(miniBtn(context, "↑", p.onSurfaceVariant) {
                         if (idx > 0) {
                             val item = buttons.removeAt(idx)
                             buttons.add(idx - 1, item)
@@ -89,7 +83,7 @@ object NavBarConfigDialog {
                             rebuildButtonList()
                         }
                     })
-                    addView(miniBtn(context, "↓") {
+                    addView(miniBtn(context, "↓", p.onSurfaceVariant) {
                         if (idx < buttons.lastIndex) {
                             val item = buttons.removeAt(idx)
                             buttons.add(idx + 1, item)
@@ -97,7 +91,7 @@ object NavBarConfigDialog {
                             rebuildButtonList()
                         }
                     })
-                    addView(miniBtn(context, "✕", ObsidianTokens.ERROR_HEX) {
+                    addView(miniBtn(context, "✕", p.error) {
                         if (buttons.size > 1) {
                             buttons.removeAt(idx)
                             saveAndRefresh()
@@ -124,7 +118,7 @@ object NavBarConfigDialog {
                 NavBarPreset.DRIVER_MINIMAL -> "Minimalista"
             }
             presetRow.addView(
-                pillButton(context, shortName, active = false) {
+                pillButton(context, p, shortName, active = false) {
                     val next = navBarRepo.applyPreset(preset)
                     buttons.clear()
                     buttons.addAll(next)
@@ -136,8 +130,7 @@ object NavBarConfigDialog {
         }
         root.addView(presetRow)
 
-        // Section: Height & Labels
-        root.addView(sectionTitle(context, "Altura e legendas"))
+        root.addView(sectionTitle(context, p, "Altura e legendas"))
         val heightRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(4), 0, dp(10))
@@ -146,11 +139,11 @@ object NavBarConfigDialog {
         val heightViews = mutableListOf<Pair<Int, TextView>>()
         fun styleHeightPills() {
             heightViews.forEach { (h, tv) ->
-                stylePill(tv, prefs.customNavBarHeightDp == h)
+                stylePill(context, p, tv, prefs.customNavBarHeightDp == h)
             }
         }
         heightOptions.forEach { (h, title) ->
-            val tv = pillButton(context, title, prefs.customNavBarHeightDp == h) {
+            val tv = pillButton(context, p, title, prefs.customNavBarHeightDp == h) {
                 prefs.customNavBarHeightDp = h
                 styleHeightPills()
                 onChanged()
@@ -165,6 +158,7 @@ object NavBarConfigDialog {
 
         val toggleLabelsBtn = pillButton(
             context,
+            p,
             if (prefs.customNavBarShowLabels) "Legendas abaixo dos ícones: SIM" else "Legendas abaixo dos ícones: NÃO",
             prefs.customNavBarShowLabels
         ) {}
@@ -172,7 +166,7 @@ object NavBarConfigDialog {
             prefs.customNavBarShowLabels = !prefs.customNavBarShowLabels
             toggleLabelsBtn.text =
                 if (prefs.customNavBarShowLabels) "Legendas abaixo dos ícones: SIM" else "Legendas abaixo dos ícones: NÃO"
-            stylePill(toggleLabelsBtn, prefs.customNavBarShowLabels)
+            stylePill(context, p, toggleLabelsBtn, prefs.customNavBarShowLabels)
             onChanged()
         }
         root.addView(
@@ -182,8 +176,7 @@ object NavBarConfigDialog {
             }
         )
 
-        // Section: Hide Mode
-        root.addView(sectionTitle(context, "Modo de ocultar barra original do Android"))
+        root.addView(sectionTitle(context, p, "Modo de ocultar barra original do Android"))
         val modeRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(4), 0, dp(10))
@@ -196,11 +189,11 @@ object NavBarConfigDialog {
         val modeViews = mutableListOf<Pair<String, TextView>>()
         fun styleModePills() {
             modeViews.forEach { (m, tv) ->
-                stylePill(tv, prefs.systemNavBarHideMode.equals(m, ignoreCase = true))
+                stylePill(context, p, tv, prefs.systemNavBarHideMode.equals(m, ignoreCase = true))
             }
         }
         modeOptions.forEach { (mode, title) ->
-            val tv = pillButton(context, title, prefs.systemNavBarHideMode == mode) {
+            val tv = pillButton(context, p, title, prefs.systemNavBarHideMode == mode) {
                 prefs.systemNavBarHideMode = mode
                 styleModePills()
                 onChanged()
@@ -213,17 +206,16 @@ object NavBarConfigDialog {
         }
         root.addView(modeRow)
 
-        // Section: Active Buttons
         val btnHeader = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(2), 0, dp(6))
             addView(
-                sectionTitle(context, "Botões da barra inferior"),
+                sectionTitle(context, p, "Botões da barra inferior"),
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             )
             addView(
-                pillButton(context, "+ Adicionar botão", active = true) {
+                pillButton(context, p, "+ Adicionar botão", active = true) {
                     showAddButtonDialog(context) { newBtn ->
                         buttons.add(newBtn)
                         saveAndRefresh()
@@ -250,6 +242,7 @@ object NavBarConfigDialog {
     }
 
     private fun showAddButtonDialog(context: Context, onAdded: (NavBarButton) -> Unit) {
+        val p = ObsidianTokens.palette(context)
         val types = NavBarButtonType.entries
         val options = types.map { type ->
             if (type == NavBarButtonType.LAUNCH_APP) {
@@ -257,14 +250,14 @@ object NavBarConfigDialog {
                     title = "Atalho de App instalado...",
                     subtitle = "Escolha qualquer app disponível no DiLink",
                     badge = "APP",
-                    badgeColor = ObsidianTokens.EV_CYAN
+                    badgeColor = p.cyan
                 )
             } else {
                 ObsidianDialogs.Option(
                     title = type.defaultLabel,
                     subtitle = type.name,
                     badge = "AÇÃO",
-                    badgeColor = ObsidianTokens.PRIMARY
+                    badgeColor = p.mint
                 )
             }
         }
@@ -278,7 +271,12 @@ object NavBarConfigDialog {
         ) { which ->
             val chosen = types[which]
             if (chosen == NavBarButtonType.LAUNCH_APP) {
-                showPickAppDialog(context) { label, pkg ->
+                InstalledAppsCatalog.showPickerDialog(
+                    context = context,
+                    title = "Escolher aplicativo",
+                    allowManualPackage = false
+                ) { pkg ->
+                    val label = InstalledAppsCatalog.getAppLabel(context, pkg).take(10)
                     onAdded(NavBarButton(type = NavBarButtonType.LAUNCH_APP, label = label, targetPackage = pkg))
                 }
             } else {
@@ -287,42 +285,17 @@ object NavBarConfigDialog {
         }
     }
 
-    private fun showPickAppDialog(context: Context, onPicked: (label: String, pkg: String) -> Unit) {
-        val apps = runCatching { InstalledAppsCatalog.loadApps(context) }.getOrDefault(emptyList())
-        if (apps.isEmpty()) {
-            notify(context, "Nenhum aplicativo encontrado.")
-            return
-        }
-        val options = apps.map { app ->
-            ObsidianDialogs.Option(
-                title = app.label,
-                subtitle = app.packageName,
-                badge = if (app.isSystemApp) "Sistema" else null,
-                badgeColor = ObsidianTokens.ON_SURFACE_VARIANT
-            )
-        }
-        ObsidianDialogs.showOptionList(
-            context = context,
-            title = "Escolher aplicativo",
-            subtitle = "${apps.size} aplicativo(s) encontrado(s)",
-            options = options,
-            cancelText = "Cancelar"
-        ) { which ->
-            val app = apps[which]
-            onPicked(app.label.take(10), app.packageName)
-        }
-    }
-
-    private fun sectionTitle(context: Context, text: String): TextView = TextView(context).apply {
+    private fun sectionTitle(context: Context, p: HmiPalette, text: String): TextView = TextView(context).apply {
         this.text = text.uppercase()
-        setTextColor(Color.parseColor("#A9ABB2"))
+        setTextColor(if (p.isOcean) p.cyan else p.onSurfaceVariant)
         textSize = 10.5f
         letterSpacing = 0.06f
-        setTypeface(typeface, Typeface.BOLD)
+        typeface = HmiFonts.SANS_BOLD
     }
 
     private fun pillButton(
         context: Context,
+        p: HmiPalette,
         text: String,
         active: Boolean,
         onClick: () -> Unit
@@ -330,36 +303,34 @@ object NavBarConfigDialog {
         this.text = text
         gravity = Gravity.CENTER
         textSize = 11f
-        setTypeface(typeface, Typeface.BOLD)
         setPadding(16, 6, 16, 6)
-        stylePill(this, active)
+        stylePill(context, p, this, active)
         setOnClickListener { onClick() }
     }
 
-    private fun stylePill(tv: TextView, active: Boolean) {
-        tv.background = GradientDrawable().apply {
-            setColor(if (active) ObsidianTokens.PRIMARY else ObsidianTokens.SURFACE_HIGH)
-            cornerRadius = 18f
-            if (!active) setStroke(1, ObsidianTokens.OUTLINE_VARIANT)
-        }
-        tv.setTextColor(if (active) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT)
+    private fun stylePill(context: Context, p: HmiPalette, tv: TextView, active: Boolean) {
+        tv.background = ObsidianDialogs.pillSurface(context, active = active)
+        tv.setTextColor(if (active) p.onPrimary else p.onSurfaceVariant)
+        tv.typeface = if (active) HmiFonts.SANS_BOLD else HmiFonts.SANS_MEDIUM
     }
 
     private fun miniBtn(
         context: Context,
         symbol: String,
-        colorHex: String = ObsidianTokens.ON_SURFACE_VARIANT_HEX,
+        color: Int,
         onClick: () -> Unit
     ): TextView = TextView(context).apply {
-        val density = context.resources.displayMetrics.density
+        val d36 = HmiUiUtils.dp(context, 36)
+        val p10 = HmiUiUtils.dp(context, 10)
+        val p6 = HmiUiUtils.dp(context, 6)
         text = symbol
         gravity = Gravity.CENTER
         textSize = 13f
-        minimumWidth = (36 * density).toInt()
-        minimumHeight = (36 * density).toInt()
-        setTypeface(typeface, Typeface.BOLD)
-        setTextColor(Color.parseColor(colorHex))
-        setPadding((10 * density).toInt(), (6 * density).toInt(), (10 * density).toInt(), (6 * density).toInt())
+        minimumWidth = d36
+        minimumHeight = d36
+        typeface = HmiFonts.SANS_BOLD
+        setTextColor(color)
+        setPadding(p10, p6, p10, p6)
         setOnClickListener { onClick() }
     }
 

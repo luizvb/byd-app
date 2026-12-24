@@ -1,15 +1,13 @@
 package br.com.songplus.companion.ui
 
 import android.content.Intent
-import android.graphics.drawable.GradientDrawable
+import android.content.res.ColorStateList
 import android.net.Uri
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import br.com.songplus.companion.BuildConfig
@@ -22,11 +20,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * In-app OTA update flow:
- * 1. Checks GitHub Releases (`/releases/latest`) for the configured repo.
- * 2. Shows a dark Obsidian dialog with version diff, size, and release notes.
- * 3. Downloads a single APK (`cacheDir/ota_updates/update.apk`), wiping any prior file first.
- * 4. Launches the Android package installer (or opens Unknown Sources permission settings).
+ * Dual-template (Oceano Translúcido & Obsidian Graphite) in-app OTA update flow.
  */
 object OtaUpdateDialog {
 
@@ -42,11 +36,10 @@ object OtaUpdateDialog {
             result.fold(
                 onSuccess = { release ->
                     if (!release.hasUpdate) {
-                        // Clean up any leftover APK if we're already up to date.
                         OtaUpdateChecker.cleanupOldDownloads(activity)
                         val msg = "Já está na versão mais recente (v${release.currentVersion})."
                         onStatusChanged(msg)
-                        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                        AppToast.show(activity, msg)
                     } else {
                         val msg = "Nova versão v${release.latestVersion} disponível!"
                         onStatusChanged(msg)
@@ -56,7 +49,7 @@ object OtaUpdateDialog {
                 onFailure = { err ->
                     val msg = "Erro ao buscar atualização: ${err.message ?: "sem conexão"}"
                     onStatusChanged(msg)
-                    Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                    AppToast.show(activity, msg, longDuration = true)
                 }
             )
         }
@@ -67,8 +60,8 @@ object OtaUpdateDialog {
         release: OtaReleaseInfo,
         onStatusChanged: (String) -> Unit
     ) {
-        val density = activity.resources.displayMetrics.density
-        val dp: (Int) -> Int = { (it * density).toInt() }
+        val p = ObsidianTokens.palette(activity)
+        val dp: (Int) -> Int = { HmiUiUtils.dp(activity, it) }
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -89,16 +82,13 @@ object OtaUpdateDialog {
             ).apply {
                 bottomMargin = dp(10)
             }
-            background = GradientDrawable().apply {
-                setColor(ObsidianTokens.SURFACE_LOW)
-                cornerRadius = dp(8).toFloat()
-                setStroke(dp(1), ObsidianTokens.OUTLINE_VARIANT)
-            }
+            background = ObsidianDialogs.cardSurface(activity, elevated = false)
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
         val notesView = TextView(activity).apply {
             text = release.releaseNotes.ifBlank { "Melhorias gerais e correções de estabilidade." }
-            setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
+            setTextColor(p.onSurfaceVariant)
+            typeface = HmiFonts.SANS_REGULAR
             textSize = 12.5f
         }
         notesBox.addView(notesView)
@@ -106,7 +96,8 @@ object OtaUpdateDialog {
 
         val storageNote = TextView(activity).apply {
             text = "Espaço otimizado: o download anterior é apagado antes de baixar e após a instalação."
-            setTextColor(ObsidianTokens.OUTLINE)
+            setTextColor(p.outline)
+            typeface = HmiFonts.SANS_REGULAR
             textSize = 11.5f
             setPadding(0, 0, 0, dp(10))
         }
@@ -114,7 +105,8 @@ object OtaUpdateDialog {
 
         val statusView = TextView(activity).apply {
             text = ""
-            setTextColor(ObsidianTokens.ON_SURFACE)
+            setTextColor(p.onSurface)
+            typeface = HmiFonts.MONO_REGULAR
             textSize = 12.5f
             fontFeatureSettings = "tnum"
             visibility = View.GONE
@@ -126,8 +118,8 @@ object OtaUpdateDialog {
             max = 100
             progress = 0
             visibility = View.GONE
-            progressTintList = android.content.res.ColorStateList.valueOf(ObsidianTokens.PRIMARY)
-            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(ObsidianTokens.SURFACE_HIGH)
+            progressTintList = ColorStateList.valueOf(p.primary)
+            progressBackgroundTintList = ColorStateList.valueOf(p.surfaceHigh)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(10)
@@ -138,9 +130,9 @@ object OtaUpdateDialog {
         root.addView(progressBar)
 
         root.addView(View(activity).apply {
-            setBackgroundColor(ObsidianTokens.OUTLINE_VARIANT)
+            setBackgroundColor(p.outlineVariant)
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(1).coerceAtLeast(1)
             ).apply {
                 topMargin = dp(4)
@@ -176,7 +168,7 @@ object OtaUpdateDialog {
         ) {}.apply {
             minimumHeight = dp(48)
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
                 dp(48)
             ).apply {
                 marginStart = dp(10)
@@ -248,7 +240,6 @@ object OtaUpdateDialog {
         }
 
         btnPrimary.setOnClickListener {
-            // Case 1: Release has no direct APK asset -> open browser as fallback
             if (release.apkDownloadUrl.isBlank()) {
                 if (release.downloadUrl.isNotBlank()) {
                     runCatching {
@@ -259,7 +250,6 @@ object OtaUpdateDialog {
                 return@setOnClickListener
             }
 
-            // Case 2: Already downloaded, waiting for "Unknown sources" permission
             val readyApk = downloadedApk
             if (readyApk != null && readyApk.exists()) {
                 if (waitingPermission) {
@@ -276,7 +266,6 @@ object OtaUpdateDialog {
                 return@setOnClickListener
             }
 
-            // Case 3: Start download (single-file overwrite with automatic cleanup)
             btnPrimary.isEnabled = false
             btnPrimary.alpha = 0.65f
             btnPrimary.text = "Baixando..."

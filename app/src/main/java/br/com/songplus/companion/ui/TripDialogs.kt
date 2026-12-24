@@ -7,8 +7,6 @@ import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -42,7 +40,7 @@ data class ConsumptionExportResult(
 )
 
 /**
- * Shared Obsidian-themed dialogs for:
+ * Shared Dual-Template (Oceano Translúcido & Obsidian Graphite) dialogs for:
  *   1. Automatic trip summary when shifting into P (Park) — showing consumption, energy & autonomy deltas.
  *   2. Full exportable consumption history (trips + charges) with CSV/JSON file export, share & clipboard.
  */
@@ -50,18 +48,13 @@ object TripDialogs {
 
     private val PT_BR = Locale("pt", "BR")
 
-    private fun cardBg(fillHex: String = "#1D2025", strokeHex: String = "#2E3036", radiusPx: Float = 20f): GradientDrawable =
-        GradientDrawable().apply {
-            setColor(Color.parseColor(fillHex))
-            cornerRadius = radiusPx
-            setStroke(2, Color.parseColor(strokeHex))
-        }
-
-    private fun pillBg(active: Boolean): GradientDrawable = GradientDrawable().apply {
-        setColor(if (active) ObsidianTokens.PRIMARY else ObsidianTokens.SURFACE_LOW)
-        cornerRadius = 999f
-        if (!active) setStroke(1, ObsidianTokens.OUTLINE_VARIANT)
-    }
+    private fun cardBg(context: Context, p: HmiPalette, elevated: Boolean = false): GradientDrawable =
+        ObsidianTokens.surfaceDrawable(
+            fillColor = if (elevated) p.surfaceCard else p.surfaceLow,
+            strokeColor = p.outlineVariant,
+            radiusPx = HmiUiUtils.dpF(context, p.rowRadiusDp),
+            strokeWidthPx = HmiUiUtils.dp(context, 1).coerceAtLeast(1)
+        )
 
     private fun formatDelta(delta: Int?, unit: String): String {
         if (delta == null) return ""
@@ -124,6 +117,7 @@ object TripDialogs {
     ) {
         if (activity.isFinishing || activity.isDestroyed) return
 
+        val p = ObsidianTokens.palette(activity)
         val dtFmt = SimpleDateFormat("dd/MM/yyyy · HH:mm", PT_BR)
         val timeFmt = SimpleDateFormat("HH:mm", PT_BR)
 
@@ -132,40 +126,42 @@ object TripDialogs {
             setPadding(0, 0, 0, 4)
         }
 
-        // Subtitle metadata row
         val modeBadge = listOfNotNull(record.driveMode, record.evHevMode).joinToString(" · ")
         val originLabel = if (record.isAutoGear) "AUTO D → P" else "MANUAL"
         val metaLine = "${dtFmt.format(Date(record.startedAtMs))} → ${timeFmt.format(Date(record.endedAtMs))} · ${record.formattedDuration()}"
         val subtitleLine = if (modeBadge.isNotBlank()) "$metaLine  |  $modeBadge  |  $originLabel" else "$metaLine  |  $originLabel"
 
-        // Primary 3 KPI Cards
         val kpiRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 0, 0, 16)
         }
 
-        fun addKpiBox(label: String, value: String, sub: String, accentHex: String, addEndMargin: Boolean) {
+        fun addKpiBox(label: String, value: String, sub: String, accentColor: Int, addEndMargin: Boolean) {
             val box = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                background = cardBg("#1D2025", "#2E3036", 18f)
+                background = cardBg(activity, p, elevated = true)
                 setPadding(20, 16, 20, 16)
                 addView(TextView(activity).apply {
                     text = label
                     textSize = 10.5f
-                    setTextColor(Color.parseColor("#A9ABB2"))
+                    typeface = HmiFonts.SANS_BOLD
+                    letterSpacing = 0.05f
+                    setTextColor(p.onSurfaceVariant)
                 })
                 addView(TextView(activity).apply {
                     text = value
                     textSize = 19f
                     fontFeatureSettings = "tnum"
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(Color.parseColor(accentHex))
+                    typeface = HmiFonts.MONO_BOLD
+                    setTextColor(accentColor)
                     setPadding(0, 4, 0, 2)
                 })
                 addView(TextView(activity).apply {
                     text = sub
                     textSize = 10.5f
-                    setTextColor(Color.parseColor("#A9ABB2"))
+                    typeface = HmiFonts.SANS_REGULAR
+                    fontFeatureSettings = "tnum"
+                    setTextColor(p.onSurfaceVariant)
                 })
             }
             kpiRow.addView(
@@ -187,7 +183,7 @@ object TripDialogs {
             label = "DISTÂNCIA",
             value = "${"%.1f".format(PT_BR, record.distanceKm)} km",
             sub = speedSub,
-            accentHex = "#E1E2E9",
+            accentColor = p.onSurface,
             addEndMargin = true
         )
         addKpiBox(
@@ -195,28 +191,28 @@ object TripDialogs {
             value = formatTripConsumption(record, prefs.showKmPerLiter),
             sub = record.effectiveCombinedKmPerLEquiv?.let { "${"%.1f".format(PT_BR, it)} km/L eq." }
                 ?: "${"%.2f".format(PT_BR, record.electricKwh)} kWh",
-            accentHex = "#38BDF8",
+            accentColor = p.cyan,
             addEndMargin = true
         )
         addKpiBox(
             label = "AUTONOMIA TOTAL",
             value = record.endTotalRangeKm?.let { "$it km" } ?: "--",
             sub = rangeDeltaTxt,
-            accentHex = "#4EDEA3",
+            accentColor = p.mint,
             addEndMargin = false
         )
         root.addView(kpiRow)
 
-        // Detailed Consumption & Energy Card
         val detailCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg("#191C21", "#2E3036", 18f)
+            background = cardBg(activity, p, elevated = false)
             setPadding(22, 16, 22, 16)
         }
-        detailCard.addView(sectionHeader(activity, "CONSUMO E ENERGIA"))
+        detailCard.addView(sectionHeader(activity, p, "CONSUMO E ENERGIA"))
         detailCard.addView(
             metricRow(
                 activity,
+                p,
                 "Combustível usado",
                 "${"%.2f".format(PT_BR, record.fuelLiters)} L · R$ ${"%.2f".format(PT_BR, record.fuelCostBrl)}"
             )
@@ -224,16 +220,18 @@ object TripDialogs {
         detailCard.addView(
             metricRow(
                 activity,
+                p,
                 "Energia elétrica usada",
                 "${"%.2f".format(PT_BR, record.electricKwh)} kWh · R$ ${"%.2f".format(PT_BR, record.electricCostBrl)}"
             )
         )
         record.effectiveAvgElecKwhPer100Km?.let {
-            detailCard.addView(metricRow(activity, "Taxa elétrica", "${"%.1f".format(PT_BR, it)} kWh/100km"))
+            detailCard.addView(metricRow(activity, p, "Taxa elétrica", "${"%.1f".format(PT_BR, it)} kWh/100km"))
         }
         detailCard.addView(
             metricRow(
                 activity,
+                p,
                 "Bateria (SoC)",
                 formatRangeTransition(record.startSocPercent, record.endSocPercent, "%")
             )
@@ -241,16 +239,18 @@ object TripDialogs {
         detailCard.addView(
             metricRow(
                 activity,
+                p,
                 "Tanque",
                 formatRangeTransition(record.startFuelPercent, record.endFuelPercent, "%")
             )
         )
 
-        detailCard.addView(divider(activity))
-        detailCard.addView(sectionHeader(activity, "AUTONOMIA (INÍCIO → FIM)"))
+        detailCard.addView(divider(activity, p))
+        detailCard.addView(sectionHeader(activity, p, "AUTONOMIA (INÍCIO → FIM)"))
         detailCard.addView(
             metricRow(
                 activity,
+                p,
                 "Autonomia Elétrica (EV)",
                 formatRangeTransition(record.startEvRangeKm, record.endEvRangeKm)
             )
@@ -258,6 +258,7 @@ object TripDialogs {
         detailCard.addView(
             metricRow(
                 activity,
+                p,
                 "Autonomia Combustível",
                 formatRangeTransition(record.startFuelRangeKm, record.endFuelRangeKm)
             )
@@ -265,17 +266,19 @@ object TripDialogs {
         detailCard.addView(
             metricRow(
                 activity,
+                p,
                 "Autonomia Total",
                 formatRangeTransition(record.startTotalRangeKm, record.endTotalRangeKm)
             )
         )
 
-        detailCard.addView(divider(activity))
-        detailCard.addView(sectionHeader(activity, "CUSTO E ECONOMIA"))
+        detailCard.addView(divider(activity, p))
+        detailCard.addView(sectionHeader(activity, p, "CUSTO E ECONOMIA"))
         val costPerKm = if (record.distanceKm >= 0.2f) record.totalCostBrl / record.distanceKm else 0f
         detailCard.addView(
             metricRow(
                 activity,
+                p,
                 "Custo da viagem",
                 "R$ ${"%.2f".format(PT_BR, record.totalCostBrl)} (R$ ${"%.2f".format(PT_BR, costPerKm)}/km)"
             )
@@ -284,24 +287,24 @@ object TripDialogs {
         detailCard.addView(
             metricRow(
                 activity,
+                p,
                 "Economia vs. gasolina comum",
                 "${savingsSign}R$ ${"%.2f".format(PT_BR, record.savingsVsGasBrl)}",
-                valueColor = if (record.savingsVsGasBrl >= 0f) "#4EDEA3" else "#F59E0B"
+                valueColor = if (record.savingsVsGasBrl >= 0f) p.mint else p.warning
             )
         )
         root.addView(detailCard)
 
         var dialogRef: Dialog? = null
 
-        // Add compact "Descartar" action right inside card bottom when opened from auto-park
         if (onOpenHistory != null) {
-            val density = activity.resources.displayMetrics.density
             val discardLink = TextView(activity).apply {
                 text = "Descartar esta viagem do histórico"
                 textSize = 12f
-                setTextColor(ObsidianTokens.ERROR)
+                typeface = HmiFonts.SANS_MEDIUM
+                setTextColor(p.error)
                 gravity = Gravity.CENTER
-                minimumHeight = (48 * density).toInt()
+                minimumHeight = HmiUiUtils.dp(activity, 48)
                 isClickable = true
                 isFocusable = true
                 setPadding(0, 12, 0, 4)
@@ -342,10 +345,6 @@ object TripDialogs {
         )
     }
 
-    /**
-     * Shows the complete exportable history of trips and charge sessions with filter pills
-     * (Tudo / Viagens / Recargas) and instant CSV/JSON export & share controls.
-     */
     fun showConsumptionHistoryDialog(
         activity: Activity,
         prefs: AppPrefs,
@@ -354,7 +353,8 @@ object TripDialogs {
     ) {
         if (activity.isFinishing || activity.isDestroyed) return
 
-        var filter = "ALL" // "ALL", "TRIPS", "CHARGES"
+        val p = ObsidianTokens.palette(activity)
+        var filter = "ALL"
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -363,19 +363,18 @@ object TripDialogs {
 
         val summaryBox = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg("#1D2025", "#2E3036", 18f)
+            background = cardBg(activity, p, elevated = true)
             setPadding(22, 16, 22, 16)
         }
         root.addView(summaryBox)
 
-        // Filter pills row
         val filterRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 14, 0, 10)
         }
-        val tabAll = filterPill(activity, "Tudo")
-        val tabTrips = filterPill(activity, "Viagens")
-        val tabCharges = filterPill(activity, "Recargas")
+        val tabAll = filterPill(activity, p, "Tudo")
+        val tabTrips = filterPill(activity, p, "Viagens")
+        val tabCharges = filterPill(activity, p, "Recargas")
         listOf(tabAll, tabTrips, tabCharges).forEachIndexed { idx, tv ->
             filterRow.addView(tv, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -386,19 +385,18 @@ object TripDialogs {
         }
         root.addView(filterRow)
 
-        // Export action strip
         val exportRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 0, 0, 12)
         }
-        val btnCsv = actionChip(activity, "Exportar CSV", primary = true)
-        val btnJson = actionChip(activity, "Exportar JSON", primary = false)
-        val btnShare = actionChip(activity, "Compartilhar", primary = false)
-        val btnCopy = actionChip(activity, "Copiar CSV", primary = false)
+        val btnCsv = ObsidianDialogs.styledButton(activity, "Exportar CSV", primary = true) {}
+        val btnJson = ObsidianDialogs.styledButton(activity, "Exportar JSON", primary = false) {}
+        val btnShare = ObsidianDialogs.styledButton(activity, "Compartilhar", primary = false) {}
+        val btnCopy = ObsidianDialogs.styledButton(activity, "Copiar CSV", primary = false) {}
         listOf(btnCsv, btnJson, btnShare, btnCopy).forEachIndexed { idx, v ->
             exportRow.addView(v, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                HmiUiUtils.dp(activity, 36)
             ).apply {
                 if (idx > 0) marginStart = 8
             })
@@ -415,14 +413,13 @@ object TripDialogs {
             val trips = tripRepo.loadTrips()
             val charges = tripRepo.loadCharges()
 
-            // Refresh filter pill highlights
             listOf(tabAll to "ALL", tabTrips to "TRIPS", tabCharges to "CHARGES").forEach { (tv, key) ->
                 val active = filter == key
-                tv.background = pillBg(active)
-                tv.setTextColor(Color.parseColor(if (active) "#003824" else "#A9ABB2"))
+                tv.background = ObsidianDialogs.pillSurface(activity, active = active)
+                tv.setTextColor(if (active) p.onPrimary else p.onSurfaceVariant)
+                tv.typeface = if (active) HmiFonts.SANS_BOLD else HmiFonts.SANS_MEDIUM
             }
 
-            // Refresh summary box
             summaryBox.removeAllViews()
             val overallKmL = totals.overallKmPerL?.let { "${"%.1f".format(PT_BR, it)} km/L" } ?: "--"
             val overallKwh = totals.overallKwhPer100Km?.let { "${"%.1f".format(PT_BR, it)} kWh/100km" } ?: "--"
@@ -430,23 +427,27 @@ object TripDialogs {
             summaryBox.addView(TextView(activity).apply {
                 text = "${totals.tripCount} viagens (${totals.autoTripCount} auto D→P) · ${"%.1f".format(PT_BR, totals.totalDistanceKm)} km · ${totals.chargeCount} recargas"
                 textSize = 13f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.parseColor("#E1E2E9"))
+                typeface = HmiFonts.SANS_BOLD
+                fontFeatureSettings = "tnum"
+                setTextColor(p.onSurface)
             })
             summaryBox.addView(TextView(activity).apply {
                 text = "Média real: $overallKmL · $overallKwh · Comb: ${"%.1f".format(PT_BR, totals.totalFuelLiters)} L · Eléc: ${"%.1f".format(PT_BR, totals.totalElectricKwh)} kWh"
                 textSize = 11.5f
-                setTextColor(Color.parseColor("#38BDF8"))
+                typeface = HmiFonts.MONO_REGULAR
+                fontFeatureSettings = "tnum"
+                setTextColor(p.cyan)
                 setPadding(0, 4, 0, 2)
             })
             val savingsSign = if (totals.totalSavingsBrl >= 0f) "+" else ""
             summaryBox.addView(TextView(activity).apply {
                 text = "Custo viagens: R$ ${"%.2f".format(PT_BR, totals.totalTripCostBrl)} · Economia vs gas.: ${savingsSign}R$ ${"%.2f".format(PT_BR, totals.totalSavingsBrl)} · SOH: $soh"
                 textSize = 11.5f
-                setTextColor(Color.parseColor("#4EDEA3"))
+                typeface = HmiFonts.MONO_REGULAR
+                fontFeatureSettings = "tnum"
+                setTextColor(p.mint)
             })
 
-            // Populate list sorted newest first
             listContainer.removeAllViews()
             val dtFmt = SimpleDateFormat("dd/MM/yyyy HH:mm", PT_BR)
             val entries = mutableListOf<Pair<Long, Any>>()
@@ -462,7 +463,8 @@ object TripDialogs {
                 listContainer.addView(TextView(activity).apply {
                     text = "Nenhum registro ainda.\nAo colocar o câmbio em D e depois em P, suas viagens aparecerão aqui automaticamente."
                     textSize = 12.5f
-                    setTextColor(Color.parseColor("#A9ABB2"))
+                    typeface = HmiFonts.SANS_REGULAR
+                    setTextColor(p.onSurfaceVariant)
                     gravity = Gravity.CENTER
                     setPadding(20, 48, 20, 48)
                 })
@@ -472,7 +474,7 @@ object TripDialogs {
             entries.forEach { (_, item) ->
                 val rowCard = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
-                    background = cardBg("#191C21", "#2E3036", 16f)
+                    background = cardBg(activity, p, elevated = false)
                     setPadding(20, 14, 20, 14)
                 }
                 val lp = LinearLayout.LayoutParams(
@@ -486,14 +488,16 @@ object TripDialogs {
                     top.addView(TextView(activity).apply {
                         text = "${dtFmt.format(Date(item.endedAtMs))}  ·  $badge"
                         textSize = 11.5f
-                        setTextColor(Color.parseColor(if (item.isAutoGear) "#38BDF8" else "#A9ABB2"))
-                        setTypeface(typeface, Typeface.BOLD)
+                        fontFeatureSettings = "tnum"
+                        setTextColor(if (item.isAutoGear) p.cyan else p.onSurfaceVariant)
+                        typeface = HmiFonts.SANS_BOLD
                     }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                     top.addView(TextView(activity).apply {
                         text = formatTripConsumption(item, prefs.showKmPerLiter)
                         textSize = 12.5f
-                        setTypeface(typeface, Typeface.BOLD)
-                        setTextColor(Color.parseColor("#E1E2E9"))
+                        typeface = HmiFonts.MONO_BOLD
+                        fontFeatureSettings = "tnum"
+                        setTextColor(p.onSurface)
                     })
                     rowCard.addView(top)
 
@@ -501,7 +505,9 @@ object TripDialogs {
                     rowCard.addView(TextView(activity).apply {
                         text = "${"%.1f".format(PT_BR, item.distanceKm)} km · ${item.formattedDuration()} · ${"%.2f".format(PT_BR, item.fuelLiters)} L · ${"%.2f".format(PT_BR, item.electricKwh)} kWh$rangePart"
                         textSize = 11.5f
-                        setTextColor(Color.parseColor("#A9ABB2"))
+                        typeface = HmiFonts.SANS_REGULAR
+                        fontFeatureSettings = "tnum"
+                        setTextColor(p.onSurfaceVariant)
                         setPadding(0, 4, 0, 2)
                     })
 
@@ -509,7 +515,9 @@ object TripDialogs {
                     rowCard.addView(TextView(activity).apply {
                         text = "Custo R$ ${"%.2f".format(PT_BR, item.totalCostBrl)} · Economia ${sign}R$ ${"%.2f".format(PT_BR, item.savingsVsGasBrl)}  (toque p/ detalhes)"
                         textSize = 10.5f
-                        setTextColor(Color.parseColor(if (item.savingsVsGasBrl >= 0f) "#4EDEA3" else "#F59E0B"))
+                        typeface = HmiFonts.SANS_MEDIUM
+                        fontFeatureSettings = "tnum"
+                        setTextColor(if (item.savingsVsGasBrl >= 0f) p.mint else p.warning)
                     })
 
                     rowCard.setOnClickListener {
@@ -531,20 +539,24 @@ object TripDialogs {
                     top.addView(TextView(activity).apply {
                         text = "${dtFmt.format(Date(item.timestampMs))}  ·  RECARGA ${item.type}"
                         textSize = 11.5f
-                        setTextColor(Color.parseColor("#4EDEA3"))
-                        setTypeface(typeface, Typeface.BOLD)
+                        fontFeatureSettings = "tnum"
+                        setTextColor(p.mint)
+                        typeface = HmiFonts.SANS_BOLD
                     }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                     top.addView(TextView(activity).apply {
                         text = "+${"%.1f".format(PT_BR, item.kwhAdded)} kWh"
                         textSize = 12.5f
-                        setTypeface(typeface, Typeface.BOLD)
-                        setTextColor(Color.parseColor("#E1E2E9"))
+                        typeface = HmiFonts.MONO_BOLD
+                        fontFeatureSettings = "tnum"
+                        setTextColor(p.onSurface)
                     })
                     rowCard.addView(top)
                     rowCard.addView(TextView(activity).apply {
                         text = "Bateria ${item.startSoc}% → ${item.endSoc}% · Custo R$ ${"%.2f".format(PT_BR, item.costBrl)}"
                         textSize = 11.5f
-                        setTextColor(Color.parseColor("#A9ABB2"))
+                        typeface = HmiFonts.SANS_REGULAR
+                        fontFeatureSettings = "tnum"
+                        setTextColor(p.onSurfaceVariant)
                         setPadding(0, 4, 0, 0)
                     })
                     rowCard.setOnLongClickListener {
@@ -574,15 +586,13 @@ object TripDialogs {
         tabCharges.setOnClickListener { filter = "CHARGES"; render() }
 
         btnCsv.setOnClickListener {
-            val res = exportConsumptionFile(activity, tripRepo, ConsumptionExportFormat.CSV)
-            res.fold(
+            exportConsumptionFile(activity, tripRepo, ConsumptionExportFormat.CSV).fold(
                 onSuccess = { AppToast.show(activity, "CSV exportado: ${it.displayLocation}") },
                 onFailure = { AppToast.show(activity, "Erro ao exportar CSV: ${it.message}") }
             )
         }
         btnJson.setOnClickListener {
-            val res = exportConsumptionFile(activity, tripRepo, ConsumptionExportFormat.JSON)
-            res.fold(
+            exportConsumptionFile(activity, tripRepo, ConsumptionExportFormat.JSON).fold(
                 onSuccess = { AppToast.show(activity, "JSON exportado: ${it.displayLocation}") },
                 onFailure = { AppToast.show(activity, "Erro ao exportar JSON: ${it.message}") }
             )
@@ -617,36 +627,37 @@ object TripDialogs {
         prefs: AppPrefs,
         shareImmediately: Boolean = false
     ) {
+        val p = ObsidianTokens.palette(activity)
         val options = listOf(
             ObsidianDialogs.Option(
                 title = "Exportar CSV",
                 subtitle = "Compatível com Excel e Google Sheets",
                 badge = "CSV",
-                badgeColor = ObsidianTokens.PRIMARY
+                badgeColor = p.mint
             ),
             ObsidianDialogs.Option(
                 title = "Exportar JSON completo",
                 subtitle = "Backup completo para análise técnica",
                 badge = "JSON",
-                badgeColor = ObsidianTokens.EV_CYAN
+                badgeColor = p.cyan
             ),
             ObsidianDialogs.Option(
                 title = "Compartilhar CSV",
                 subtitle = "Enviar arquivo CSV via Android Share",
                 badge = "SHARE",
-                badgeColor = ObsidianTokens.PRIMARY
+                badgeColor = p.mint
             ),
             ObsidianDialogs.Option(
                 title = "Compartilhar JSON",
                 subtitle = "Enviar arquivo JSON completo",
                 badge = "SHARE",
-                badgeColor = ObsidianTokens.EV_CYAN
+                badgeColor = p.cyan
             ),
             ObsidianDialogs.Option(
                 title = "Copiar CSV",
                 subtitle = "Copia o conteúdo CSV para a área de transferência",
                 badge = "CLIP",
-                badgeColor = ObsidianTokens.SECONDARY
+                badgeColor = p.secondary
             )
         )
         ObsidianDialogs.showOptionList(
@@ -705,12 +716,6 @@ object TripDialogs {
         )
     }
 
-    /**
-     * Saves the full consumption history (trips + charges) as CSV or JSON:
-     *   1. Always writes to app-private `filesDir/exports/` (with FileProvider URI for sharing).
-     *   2. Also publishes a copy to `Downloads/SongPlus/` via MediaStore on Android 10+ (API 29)
-     *      so the user can easily copy it from the head unit's File Manager or USB drive without extra permissions.
-     */
     fun exportConsumptionFile(
         context: Context,
         tripRepo: TripAndBatteryRepository,
@@ -770,60 +775,50 @@ object TripDialogs {
         }.getOrNull()
     }
 
-    private fun filterPill(context: Context, label: String): TextView = TextView(context).apply {
+    private fun filterPill(context: Context, p: HmiPalette, label: String): TextView = TextView(context).apply {
         text = label
         textSize = 11.5f
-        setTypeface(typeface, Typeface.BOLD)
+        typeface = HmiFonts.SANS_MEDIUM
         setPadding(24, 10, 24, 10)
-        background = pillBg(false)
-        setTextColor(Color.parseColor("#A9ABB2"))
+        background = ObsidianDialogs.pillSurface(context, active = false)
+        setTextColor(p.onSurfaceVariant)
     }
 
-    private fun actionChip(context: Context, label: String, primary: Boolean): TextView = TextView(context).apply {
-        text = label
-        textSize = 11.5f
-        setTypeface(typeface, Typeface.BOLD)
-        setPadding(20, 10, 20, 10)
-        background = GradientDrawable().apply {
-            setColor(Color.parseColor(if (primary) "#4EDEA3" else "#272A30"))
-            cornerRadius = 14f
-            if (!primary) setStroke(1, Color.parseColor("#2E3036"))
-        }
-        setTextColor(Color.parseColor(if (primary) "#003824" else "#E1E2E9"))
-    }
-
-    private fun sectionHeader(context: Context, title: String): TextView = TextView(context).apply {
+    private fun sectionHeader(context: Context, p: HmiPalette, title: String): TextView = TextView(context).apply {
         text = title
         textSize = 10.5f
-        setTypeface(typeface, Typeface.BOLD)
-        setTextColor(Color.parseColor("#75777D"))
+        letterSpacing = 0.06f
+        typeface = HmiFonts.SANS_BOLD
+        setTextColor(if (p.isOcean) p.cyan else p.outline)
         setPadding(0, 4, 0, 6)
     }
 
     private fun metricRow(
         context: Context,
+        p: HmiPalette,
         label: String,
         value: String,
-        valueColor: String = "#E1E2E9"
+        valueColor: Int = p.onSurface
     ): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         setPadding(0, 4, 0, 4)
         addView(TextView(context).apply {
             text = label
             textSize = 12.5f
-            setTextColor(Color.parseColor("#A9ABB2"))
+            typeface = HmiFonts.SANS_REGULAR
+            setTextColor(p.onSurfaceVariant)
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         addView(TextView(context).apply {
             text = value
             textSize = 12.5f
             fontFeatureSettings = "tnum"
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor(valueColor))
+            typeface = HmiFonts.MONO_BOLD
+            setTextColor(valueColor)
         })
     }
 
-    private fun divider(context: Context): View = View(context).apply {
-        setBackgroundColor(Color.parseColor("#2E3036"))
+    private fun divider(context: Context, p: HmiPalette): View = View(context).apply {
+        setBackgroundColor(p.outlineVariant)
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             1

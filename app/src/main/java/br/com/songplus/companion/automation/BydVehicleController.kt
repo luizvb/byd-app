@@ -285,6 +285,11 @@ class BydVehicleController(
                 if (!r.success) allOk = false
                 logs.add(r.summary)
             }
+            "ambos" -> {
+                val r = executeAction(VehicleAction.LANE_ASSIST_BOTH)
+                if (!r.success) allOk = false
+                logs.add(r.summary)
+            }
         }
 
         if (prefs.laneAssistFeel.equals("Sport", ignoreCase = true)) {
@@ -537,6 +542,7 @@ class BydVehicleController(
             VehicleAction.LKA_OFF -> prefs.laneAssistMode = "Off"
             VehicleAction.LANE_ASSIST_WARNING -> prefs.laneAssistMode = "Avisos"
             VehicleAction.LANE_ASSIST_KEEP -> prefs.laneAssistMode = "Manutencao"
+            VehicleAction.LANE_ASSIST_BOTH -> prefs.laneAssistMode = "Ambos"
             VehicleAction.LANE_ASSIST_NORMAL -> prefs.laneAssistFeel = "Normal"
             VehicleAction.LANE_ASSIST_SPORT -> prefs.laneAssistFeel = "Sport"
             VehicleAction.EV_MODE -> prefs.evHevMode = "EV"
@@ -621,7 +627,8 @@ class BydVehicleController(
                 VehicleAction.BRAKE_SPORT -> s.copy(brakeFeel = prev.brakeFeel)
                 VehicleAction.LKA_OFF,
                 VehicleAction.LANE_ASSIST_WARNING,
-                VehicleAction.LANE_ASSIST_KEEP -> s.copy(laneAssistMode = prev.laneAssistMode)
+                VehicleAction.LANE_ASSIST_KEEP,
+                VehicleAction.LANE_ASSIST_BOTH -> s.copy(laneAssistMode = prev.laneAssistMode)
                 VehicleAction.LANE_ASSIST_NORMAL,
                 VehicleAction.LANE_ASSIST_SPORT -> s.copy(laneAssistFeel = prev.laneAssistFeel)
                 VehicleAction.EV_MODE,
@@ -807,6 +814,7 @@ class BydVehicleController(
                 VehicleAction.LKA_OFF -> s.copy(laneAssistMode = "Off")
                 VehicleAction.LANE_ASSIST_WARNING -> s.copy(laneAssistMode = "Avisos")
                 VehicleAction.LANE_ASSIST_KEEP -> s.copy(laneAssistMode = "Manutencao")
+                VehicleAction.LANE_ASSIST_BOTH -> s.copy(laneAssistMode = "Ambos")
                 VehicleAction.LANE_ASSIST_NORMAL -> s.copy(laneAssistFeel = "Normal")
                 VehicleAction.LANE_ASSIST_SPORT -> s.copy(laneAssistFeel = "Sport")
                 VehicleAction.EV_MODE -> s.copy(evHevMode = "EV")
@@ -860,6 +868,7 @@ class BydVehicleController(
                 profile.laneKeepOff -> VehicleAction.LKA_OFF
                 profile.laneAssistMode.equals("Avisos", true) -> VehicleAction.LANE_ASSIST_WARNING
                 profile.laneAssistMode.equals("Manutencao", true) -> VehicleAction.LANE_ASSIST_KEEP
+                profile.laneAssistMode.equals("Ambos", true) -> VehicleAction.LANE_ASSIST_BOTH
                 else -> VehicleAction.LKA_OFF
             }
         )

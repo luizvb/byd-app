@@ -1,0 +1,276 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="@dimen/obsidian_header_height"
+    android:background="@color/obsidian_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingHorizontal="16dp">
+
+    <!-- Left: Context Icon Box + Primary Title + Live Status Subtitle -->
+    <LinearLayout
+        android:id="@+id/btnGreetingArea"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:defaultFocusHighlightEnabled="false"
+        android:gravity="center_vertical"
+        android:minWidth="0dp"
+        android:orientation="horizontal">
+
+        <FrameLayout
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="@drawable/bg_btn_secondary_obsidian">
+
+            <ImageView
+                android:id="@+id/ivObsidianHeaderIcon"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_gravity="center"
+                android:contentDescription="Veículo"
+                android:src="@drawable/ic_car_front"
+                android:tint="@color/obsidian_primary" />
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvGreeting"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Boa noite, Motorista"
+                android:textColor="@color/obsidian_on_surface"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvLiveMotionStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:letterSpacing="0.04"
+                android:maxLines="1"
+                android:text="P · ESTACIONADO · SONG PLUS DM-i 2024"
+                android:textColor="@color/obsidian_on_surface_variant"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Center: Canonical 5-Tab Primary Shell Navigation Rail -->
+    <LinearLayout
+        android:id="@+id/obsidianNavRail"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="10dp"
+        android:background="@drawable/bg_seg_container"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="3dp">
+
+        <TextView
+            android:id="@+id/btnNavCockpit"
+            style="@style/Widget.SongPlus.Obsidian.NavTab"
+            android:background="@drawable/bg_seg_active"
+            android:drawableStart="@drawable/ic_speed"
+            android:drawableTint="@color/obsidian_on_primary"
+            android:text="Cockpit"
+            android:textColor="@color/obsidian_on_primary" />
+
+        <TextView
+            android:id="@+id/btnToggleBoard"
+            style="@style/Widget.SongPlus.Obsidian.NavTab"
+            android:layout_marginStart="2dp"
+            android:drawableStart="@drawable/ic_widgets"
+            android:drawableTint="@color/obsidian_on_surface_variant"
+            android:text="Widgets" />
+
+        <TextView
+            android:id="@+id/btnNavClimate"
+            style="@style/Widget.SongPlus.Obsidian.NavTab"
+            android:layout_marginStart="2dp"
+            android:drawableStart="@drawable/ic_climate"
+            android:drawableTint="@color/obsidian_on_surface_variant"
+            android:text="Clima" />
+
+        <TextView
+            android:id="@+id/btnOpenRouteMap"
+            style="@style/Widget.SongPlus.Obsidian.NavTab"
+            android:layout_marginStart="2dp"
+            android:drawableStart="@drawable/ic_map"
+            android:drawableTint="@color/obsidian_on_surface_variant"
+            android:text="Mapa" />
+
+        <TextView
+            android:id="@+id/btnOpenSettings"
+            style="@style/Widget.SongPlus.Obsidian.NavTab"
+            android:layout_marginStart="2dp"
+            android:drawableStart="@drawable/ic_tune"
+            android:drawableTint="@color/obsidian_on_surface_variant"
+            android:text="Config" />
+    </LinearLayout>
+
+    <!-- Right: Live Telemetry & System Actions OR Contextual Route Actions -->
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:gravity="end|center_vertical"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/obsidianTelemetryRightGroup"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="end|center_vertical"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_seg_container"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="10dp">
+
+                <TextView
+                    android:id="@+id/tvTopTemp"
+                    style="@style/TextAppearance.SongPlus.MonoTelemetry"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="31°C"
+                    android:textColor="@color/obsidian_on_surface"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="7dp"
+                    android:text="|"
+                    android:textColor="@color/obsidian_outline_variant"
+                    android:textSize="12sp" />
+
+                <TextClock
+                    style="@style/TextAppearance.SongPlus.MonoTelemetry"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:format12Hour="HH:mm"
+                    android:format24Hour="HH:mm"
+                    android:textColor="@color/obsidian_on_surface"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/btnProfilePill"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_luxury_card"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFeatureSettings="tnum"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="P1 ▾"
+                android:textColor="@color/obsidian_on_surface"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <ImageView
+                android:id="@+id/btnVoice"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_luxury_card"
+                android:clickable="true"
+                android:contentDescription="Comando de voz PT-BR"
+                android:focusable="true"
+                android:padding="8dp"
+                android:src="@drawable/ic_mic"
+                android:tint="@color/obsidian_primary" />
+
+            <TextView
+                android:id="@+id/btnBydHome"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_luxury_card"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="BYD"
+                android:textColor="@color/obsidian_on_surface_variant"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/obsidianRouteActionsGroup"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="end|center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/btnSelectRoute"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_btn_secondary_obsidian"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingHorizontal="11dp"
+                android:text="Rotas ▾"
+                android:textColor="@color/obsidian_on_surface"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnExportRoute"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_btn_secondary_obsidian"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingHorizontal="11dp"
+                android:text="Exportar GPX"
+                android:textColor="@color/obsidian_ev_cyan"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnToggleTracking"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_btn_primary_obsidian"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingHorizontal="13dp"
+                android:text="● Rastrear"
+                android:textColor="@color/obsidian_on_primary"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <!-- Left Capsule: Status Dot + Song Plus DM-i + Gear · Temp · Clock -->
+    <LinearLayout
+        android:id="@+id/oceanHeaderLeftPill"
+        android:layout_width="wrap_content"
+        android:layout_height="@dimen/ocean_header_height"
+        android:background="@drawable/bg_ocean_glass_pill"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp">
+
+        <View
+            android:id="@+id/vOceanStatusDot"
+            android:layout_width="10dp"
+            android:layout_height="10dp"
+            android:background="@drawable/bg_ocean_dot_mint" />
+
+        <TextView
+            android:id="@+id/tvOceanVehicleTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:maxLines="1"
+            android:text="Song Plus DM-i"
+            android:textColor="@color/ocean_ink"
+            android:textSize="13.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvOceanStatusTelemetry"
+            style="@style/TextAppearance.SongPlus.MonoTelemetry"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:text="P · 31°C · "
+            android:textColor="@color/ocean_muted"
+            android:textSize="12sp" />
+
+        <TextClock
+            android:id="@+id/tcOceanClock"
+            style="@style/TextAppearance.SongPlus.MonoTelemetry"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:format12Hour="HH:mm"
+            android:format24Hour="HH:mm"
+            android:textColor="@color/ocean_muted"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="0dp"
+        android:layout_height="1dp"
+        android:layout_weight="1" />
+
+    <!-- Center Capsule: Canonical 5-Tab Spatial Pill Nav -->
+    <include
+        android:id="@+id/oceanNavPill"
+        layout="@layout/view_ocean_nav_pill" />
+
+    <View
+        android:layout_width="0dp"
+        android:layout_height="1dp"
+        android:layout_weight="1" />
+
+    <!-- Right Capsule: 12V Voltage + Driver Profile + Voice Mic -->
+    <LinearLayout
+        android:id="@+id/oceanHeaderRightPill"
+        android:layout_width="wrap_content"
+        android:layout_height="@dimen/ocean_header_height"
+        android:background="@drawable/bg_ocean_glass_pill"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="14dp"
+        android:paddingEnd="6dp">
+
+        <TextView
+            android:id="@+id/tvOcean12v"
+            style="@style/TextAppearance.SongPlus.MonoTelemetry"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:clickable="true"
+            android:focusable="true"
+            android:text="12V 13,7V"
+            android:textColor="@color/ocean_mint"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnOceanProfilePill"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:layout_marginStart="9dp"
+            android:background="@drawable/bg_ocean_pill_ghost"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFeatureSettings="tnum"
+            android:gravity="center"
+            android:maxLines="1"
+            android:paddingHorizontal="10dp"
+            android:text="P1"
+            android:textColor="@color/ocean_ink"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+
+        <ImageView
+            android:id="@+id/btnOceanVoice"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_ocean_pill_cyan"
+            android:clickable="true"
+            android:contentDescription="Comando de voz PT-BR"
+            android:focusable="true"
+            android:padding="9dp"
+            android:src="@drawable/ic_mic"
+            android:tint="@color/ocean_deep" />
+    </LinearLayout>
+</LinearLayout>

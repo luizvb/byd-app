@@ -5,7 +5,6 @@ import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -27,14 +26,14 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Unified Obsidian Graphite HMI modal/dropdown builder for BYD Song Plus DM-i headunit.
- * Replaces raw framework AlertDialog popups with Precision Chamfer automotive surfaces,
- * 48dp+ touch targets, clear visual hierarchy, and high-contrast tonal states.
+ * Unified Dual-Template (Oceano Translúcido & Obsidian Graphite) modal and dropdown builder
+ * for BYD Song Plus DM-i headunit.
+ *
+ * Automatically resolves [HmiPalette] from [ObsidianTokens.palette] so every option list,
+ * confirmation modal, custom dialog, form input, and button harmonizes with the active
+ * CockpitTheme without duplicate dialog implementations.
  */
 object ObsidianDialogs {
-
-    private val TONAL_PRIMARY_BG = Color.parseColor("#162922")
-    private val TONAL_DANGER_BG = Color.parseColor("#2C1618")
 
     data class Option(
         val title: String,
@@ -45,11 +44,8 @@ object ObsidianDialogs {
         val destructive: Boolean = false
     )
 
-    private fun Int.dp(ctx: Context): Int =
-        (this * ctx.resources.displayMetrics.density).roundToInt()
-
-    private fun Float.dpF(ctx: Context): Float =
-        this * ctx.resources.displayMetrics.density
+    private fun Int.dp(ctx: Context): Int = HmiUiUtils.dp(ctx, this)
+    private fun Float.dpF(ctx: Context): Float = HmiUiUtils.dpF(ctx, this)
 
     private fun isContextUsable(context: Context): Boolean {
         if (context is Activity) {
@@ -58,29 +54,59 @@ object ObsidianDialogs {
         return true
     }
 
-    private fun rippleSurface(
+    fun rippleSurface(
         ctx: Context,
         fillColor: Int,
-        strokeColor: Int? = ObsidianTokens.OUTLINE_VARIANT,
-        radiusDp: Float = ObsidianTokens.RADIUS_CONTROL_DP,
+        strokeColor: Int? = ObsidianTokens.palette(ctx).outlineVariant,
+        radiusDp: Float = ObsidianTokens.palette(ctx).controlRadiusDp,
         strokeWidthDp: Float = 1f,
-        rippleColor: Int = ObsidianTokens.withAlpha(ObsidianTokens.PRIMARY, 42)
-    ): RippleDrawable {
-        val strokePx = (strokeWidthDp * ctx.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
-        val content = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = radiusDp.dpF(ctx)
-            setColor(fillColor)
-            if (strokeColor != null) {
-                setStroke(strokePx, strokeColor)
-            }
+        rippleColor: Int = ObsidianTokens.withAlpha(ObsidianTokens.palette(ctx).primary, 42)
+    ): RippleDrawable = ObsidianTokens.rippleSurface(
+        context = ctx,
+        fillColor = fillColor,
+        strokeColor = strokeColor,
+        radiusDp = radiusDp,
+        strokeWidthDp = strokeWidthDp,
+        rippleColor = rippleColor
+    )
+
+    fun cardSurface(
+        context: Context,
+        elevated: Boolean = false
+    ): GradientDrawable {
+        val p = ObsidianTokens.palette(context)
+        val fill = if (elevated) p.surfaceCard else p.surfaceLow
+        return ObsidianTokens.surfaceDrawable(
+            fillColor = fill,
+            strokeColor = p.outlineVariant,
+            radiusPx = p.rowRadiusDp.dpF(context),
+            strokeWidthPx = 1.dp(context).coerceAtLeast(1)
+        )
+    }
+
+    fun pillSurface(
+        context: Context,
+        active: Boolean,
+        accentMint: Boolean = false
+    ): GradientDrawable {
+        val p = ObsidianTokens.palette(context)
+        val activeFill = if (accentMint) p.mint else p.primary
+        return ObsidianTokens.surfaceDrawable(
+            fillColor = if (active) activeFill else p.surfaceLow,
+            strokeColor = if (active) null else p.outlineVariant,
+            radiusPx = ObsidianTokens.RADIUS_FULL_DP.dpF(context),
+            strokeWidthPx = if (active) 0 else 1.dp(context).coerceAtLeast(1)
+        )
+    }
+
+    private fun resolveOptionBadgeColor(palette: HmiPalette, rawColor: Int): Int {
+        if (!palette.isOcean) return rawColor
+        return when (rawColor) {
+            ObsidianTokens.PRIMARY -> palette.mint
+            ObsidianTokens.EV_CYAN -> palette.cyan
+            ObsidianTokens.ON_SURFACE_VARIANT, ObsidianTokens.OUTLINE -> palette.onSurfaceVariant
+            else -> rawColor
         }
-        val mask = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = radiusDp.dpF(ctx)
-            setColor(Color.WHITE)
-        }
-        return RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
     }
 
     private fun createShellDialog(
@@ -89,7 +115,8 @@ object ObsidianDialogs {
         subtitle: String? = null,
         widthFraction: Float = 0.62f,
         maxWidthDp: Int = 680
-    ): Pair<Dialog, LinearLayout> {
+    ): Triple<Dialog, LinearLayout, HmiPalette> {
+        val palette = ObsidianTokens.palette(context)
         val dialog = Dialog(context)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setCanceledOnTouchOutside(true)
@@ -97,12 +124,14 @@ object ObsidianDialogs {
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = ObsidianTokens.surfaceDrawable(
-                fillColor = ObsidianTokens.SURFACE_CARD,
-                strokeColor = ObsidianTokens.OUTLINE_VARIANT,
-                radiusPx = ObsidianTokens.RADIUS_CARD_DP.dpF(context),
+                fillColor = palette.modalBg,
+                strokeColor = palette.outlineVariant,
+                radiusPx = palette.cardRadiusDp.dpF(context),
                 strokeWidthPx = 1.dp(context).coerceAtLeast(1)
             )
-            setPadding(20.dp(context), 18.dp(context), 20.dp(context), 18.dp(context))
+            val padH = (if (palette.isOcean) 22 else 20).dp(context)
+            val padV = (if (palette.isOcean) 20 else 18).dp(context)
+            setPadding(padH, padV, padH, padV)
         }
 
         // Header row
@@ -126,9 +155,9 @@ object ObsidianDialogs {
 
         titleCol.addView(TextView(context).apply {
             text = title
-            setTextColor(ObsidianTokens.ON_SURFACE)
+            setTextColor(palette.onSurface)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            typeface = HmiFonts.SANS_BOLD
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         })
@@ -136,24 +165,26 @@ object ObsidianDialogs {
         if (!subtitle.isNullOrBlank()) {
             titleCol.addView(TextView(context).apply {
                 text = subtitle
-                setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
+                setTextColor(palette.onSurfaceVariant)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+                typeface = HmiFonts.SANS_REGULAR
+                fontFeatureSettings = "tnum"
                 setPadding(0, 3.dp(context), 0, 0)
             })
         }
 
+        val closeRadius = if (palette.isOcean) ObsidianTokens.RADIUS_FULL_DP else ObsidianTokens.RADIUS_CONTROL_DP
         val btnClose = ImageView(context).apply {
             setImageResource(R.drawable.ic_close)
-            imageTintList = ColorStateList.valueOf(ObsidianTokens.ON_SURFACE_VARIANT)
+            imageTintList = ColorStateList.valueOf(palette.onSurfaceVariant)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(9.dp(context), 9.dp(context), 9.dp(context), 9.dp(context))
             background = rippleSurface(
                 context,
-                fillColor = ObsidianTokens.SURFACE_LOW,
-                strokeColor = ObsidianTokens.OUTLINE_VARIANT,
-                radiusDp = ObsidianTokens.RADIUS_CONTROL_DP,
-                rippleColor = ObsidianTokens.withAlpha(ObsidianTokens.ON_SURFACE, 32)
+                fillColor = palette.surfaceLow,
+                strokeColor = palette.outlineVariant,
+                radiusDp = closeRadius,
+                rippleColor = ObsidianTokens.withAlpha(palette.onSurface, 32)
             )
             layoutParams = LinearLayout.LayoutParams(36.dp(context), 36.dp(context))
             contentDescription = "Fechar"
@@ -166,7 +197,7 @@ object ObsidianDialogs {
 
         // Subtle divider
         root.addView(View(context).apply {
-            setBackgroundColor(ObsidianTokens.OUTLINE_VARIANT)
+            setBackgroundColor(palette.outlineVariant)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 1.dp(context).coerceAtLeast(1)
@@ -180,7 +211,7 @@ object ObsidianDialogs {
             win.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             val attrs = win.attributes
-            attrs.dimAmount = 0.68f
+            attrs.dimAmount = if (palette.isOcean) 0.74f else 0.68f
             val dm = context.resources.displayMetrics
             val targetPx = min(
                 (dm.widthPixels * widthFraction).roundToInt(),
@@ -191,13 +222,14 @@ object ObsidianDialogs {
             win.attributes = attrs
         }
 
-        return dialog to root
+        return Triple(dialog, root, palette)
     }
 
     private fun addFooter(
         context: Context,
         dialog: Dialog,
         root: LinearLayout,
+        palette: HmiPalette,
         neutralText: String? = null,
         onNeutral: (() -> Unit)? = null,
         negativeText: String? = "Fechar",
@@ -210,7 +242,7 @@ object ObsidianDialogs {
         if (neutralText == null && negativeText == null && positiveText == null) return
 
         root.addView(View(context).apply {
-            setBackgroundColor(ObsidianTokens.OUTLINE_VARIANT)
+            setBackgroundColor(palette.outlineVariant)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 1.dp(context).coerceAtLeast(1)
@@ -230,34 +262,35 @@ object ObsidianDialogs {
         }
 
         if (!neutralText.isNullOrBlank()) {
-            val btnNeutral = styledButton(
-                context = context,
-                text = neutralText,
-                primary = false,
-                danger = false
-            ) {
-                dialog.dismiss()
-                onNeutral?.invoke()
-            }
-            footer.addView(btnNeutral)
+            footer.addView(
+                styledButton(
+                    context = context,
+                    text = neutralText,
+                    primary = false,
+                    danger = false
+                ) {
+                    dialog.dismiss()
+                    onNeutral?.invoke()
+                }
+            )
         }
 
-        // Spacer
         footer.addView(View(context).apply {
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
         })
 
         if (!negativeText.isNullOrBlank()) {
-            val btnNeg = styledButton(
-                context = context,
-                text = negativeText,
-                primary = false,
-                danger = false
-            ) {
-                dialog.dismiss()
-                onNegative?.invoke()
-            }
-            footer.addView(btnNeg)
+            footer.addView(
+                styledButton(
+                    context = context,
+                    text = negativeText,
+                    primary = false,
+                    danger = false
+                ) {
+                    dialog.dismiss()
+                    onNegative?.invoke()
+                }
+            )
         }
 
         if (!positiveText.isNullOrBlank()) {
@@ -284,8 +317,9 @@ object ObsidianDialogs {
     }
 
     /**
-     * Scrollable option list modal (dropdown replacement) with 48dp+ touch rows,
-     * active tonal highlight, optional status badge, and right chevron.
+     * Scrollable option list modal (dropdown replacement) with 52dp+ touch rows,
+     * active tonal highlight, optional status badge, and right chevron — styled
+     * automatically for either Oceano Translúcido or Obsidian Graphite.
      */
     fun showOptionList(
         context: Context,
@@ -300,7 +334,7 @@ object ObsidianDialogs {
         onSelect: (index: Int) -> Unit
     ): Dialog? {
         if (!isContextUsable(context)) return null
-        val (dialog, root) = createShellDialog(
+        val (dialog, root, palette) = createShellDialog(
             context = context,
             title = title,
             subtitle = subtitle,
@@ -328,35 +362,43 @@ object ObsidianDialogs {
         if (options.isEmpty()) {
             listContainer.addView(TextView(context).apply {
                 text = "Nenhuma opção disponível."
-                setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
+                setTextColor(palette.onSurfaceVariant)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                typeface = HmiFonts.SANS_REGULAR
                 gravity = Gravity.CENTER
                 setPadding(12.dp(context), 20.dp(context), 12.dp(context), 20.dp(context))
             })
         } else {
             options.forEachIndexed { index, option ->
                 val fillColor = when {
-                    option.destructive -> TONAL_DANGER_BG
-                    option.selected -> TONAL_PRIMARY_BG
-                    else -> ObsidianTokens.SURFACE_LOW
+                    option.destructive -> palette.tonalDangerBg
+                    option.selected -> palette.tonalActiveBg
+                    else -> palette.surfaceLow
                 }
                 val strokeColor = when {
-                    option.destructive -> ObsidianTokens.withAlpha(ObsidianTokens.ERROR, 140)
-                    option.selected -> ObsidianTokens.PRIMARY
-                    else -> ObsidianTokens.OUTLINE_VARIANT
+                    option.destructive -> ObsidianTokens.withAlpha(palette.error, 140)
+                    option.selected -> palette.primary
+                    else -> palette.outlineVariant
                 }
                 val strokeW = if (option.selected) 1.5f else 1f
                 val ripple = when {
-                    option.destructive -> ObsidianTokens.withAlpha(ObsidianTokens.ERROR, 45)
-                    else -> ObsidianTokens.withAlpha(ObsidianTokens.PRIMARY, 42)
+                    option.destructive -> ObsidianTokens.withAlpha(palette.error, 45)
+                    else -> ObsidianTokens.withAlpha(palette.primary, 42)
                 }
 
                 val row = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     minimumHeight = 52.dp(context)
-                    setPadding(14.dp(context), 10.dp(context), 12.dp(context), 10.dp(context))
-                    background = rippleSurface(context, fillColor, strokeColor, 8f, strokeW, ripple)
+                    setPadding(15.dp(context), 10.dp(context), 13.dp(context), 10.dp(context))
+                    background = rippleSurface(
+                        context,
+                        fillColor,
+                        strokeColor,
+                        palette.rowRadiusDp,
+                        strokeW,
+                        ripple
+                    )
                     isClickable = true
                     isFocusable = true
                     layoutParams = LinearLayout.LayoutParams(
@@ -382,20 +424,22 @@ object ObsidianDialogs {
                     text = option.title
                     setTextColor(
                         when {
-                            option.destructive -> ObsidianTokens.ERROR
-                            option.selected -> ObsidianTokens.PRIMARY
-                            else -> ObsidianTokens.ON_SURFACE
+                            option.destructive -> palette.error
+                            option.selected -> palette.primary
+                            else -> palette.onSurface
                         }
                     )
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                    typeface = HmiFonts.SANS_BOLD
                 })
 
                 if (!option.subtitle.isNullOrBlank()) {
                     textCol.addView(TextView(context).apply {
                         text = option.subtitle
-                        setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
+                        setTextColor(palette.onSurfaceVariant)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                        typeface = HmiFonts.SANS_REGULAR
+                        fontFeatureSettings = "tnum"
                         setPadding(0, 2.dp(context), 0, 0)
                     })
                 }
@@ -403,15 +447,17 @@ object ObsidianDialogs {
                 row.addView(textCol)
 
                 if (!option.badge.isNullOrBlank()) {
+                    val badgeTone = resolveOptionBadgeColor(palette, option.badgeColor)
                     row.addView(TextView(context).apply {
                         text = option.badge
-                        setTextColor(option.badgeColor)
+                        setTextColor(badgeTone)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                        typeface = Typeface.create("sans-serif", Typeface.BOLD)
-                        setPadding(8.dp(context), 4.dp(context), 8.dp(context), 4.dp(context))
+                        typeface = HmiFonts.MONO_BOLD
+                        fontFeatureSettings = "tnum"
+                        setPadding(9.dp(context), 4.dp(context), 9.dp(context), 4.dp(context))
                         background = ObsidianTokens.surfaceDrawable(
-                            fillColor = ObsidianTokens.withAlpha(option.badgeColor, 28),
-                            strokeColor = ObsidianTokens.withAlpha(option.badgeColor, 95),
+                            fillColor = ObsidianTokens.withAlpha(badgeTone, 30),
+                            strokeColor = ObsidianTokens.withAlpha(badgeTone, 100),
                             radiusPx = ObsidianTokens.RADIUS_FULL_DP.dpF(context),
                             strokeWidthPx = 1.dp(context).coerceAtLeast(1)
                         )
@@ -428,9 +474,9 @@ object ObsidianDialogs {
                     setImageResource(R.drawable.ic_chevron_right)
                     imageTintList = ColorStateList.valueOf(
                         when {
-                            option.destructive -> ObsidianTokens.ERROR
-                            option.selected -> ObsidianTokens.PRIMARY
-                            else -> ObsidianTokens.OUTLINE
+                            option.destructive -> palette.error
+                            option.selected -> palette.primary
+                            else -> palette.outline
                         }
                     )
                     layoutParams = LinearLayout.LayoutParams(18.dp(context), 18.dp(context))
@@ -443,7 +489,6 @@ object ObsidianDialogs {
         scroll.addView(listContainer)
         root.addView(scroll)
 
-        // Cap scroll height so dialog never overflows short landscape headunit screens
         scroll.post {
             if (listContainer.height > maxListHeightPx && maxListHeightPx > 0) {
                 scroll.layoutParams = scroll.layoutParams.apply { height = maxListHeightPx }
@@ -455,6 +500,7 @@ object ObsidianDialogs {
             context = context,
             dialog = dialog,
             root = root,
+            palette = palette,
             neutralText = neutralText,
             onNeutral = onNeutral,
             negativeText = cancelText,
@@ -466,7 +512,7 @@ object ObsidianDialogs {
     }
 
     /**
-     * Clean confirmation / informational modal.
+     * Clean confirmation / informational modal matching active Oceano or Obsidian template.
      */
     fun showConfirm(
         context: Context,
@@ -482,7 +528,7 @@ object ObsidianDialogs {
         onPositive: (() -> Unit)? = null
     ): Dialog? {
         if (!isContextUsable(context)) return null
-        val (dialog, root) = createShellDialog(
+        val (dialog, root, palette) = createShellDialog(
             context = context,
             title = title,
             subtitle = subtitle,
@@ -494,10 +540,10 @@ object ObsidianDialogs {
         val scroll = ScrollView(context)
         val body = TextView(context).apply {
             text = message
-            setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
+            setTextColor(palette.onSurfaceVariant)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             setLineSpacing(3f.dpF(context), 1.05f)
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            typeface = HmiFonts.SANS_REGULAR
         }
         scroll.addView(body)
         root.addView(scroll)
@@ -513,6 +559,7 @@ object ObsidianDialogs {
             context = context,
             dialog = dialog,
             root = root,
+            palette = palette,
             negativeText = negativeText,
             onNegative = onNegative,
             positiveText = positiveText,
@@ -525,7 +572,7 @@ object ObsidianDialogs {
     }
 
     /**
-     * Custom-content modal wrapped in the unified Obsidian Graphite HMI chrome.
+     * Custom-content modal wrapped in unified Oceano Translúcido or Obsidian Graphite chrome.
      */
     fun showCustom(
         context: Context,
@@ -544,7 +591,7 @@ object ObsidianDialogs {
         onPositive: (() -> Unit)? = null
     ): Dialog? {
         if (!isContextUsable(context)) return null
-        val (dialog, root) = createShellDialog(
+        val (dialog, root, palette) = createShellDialog(
             context = context,
             title = title,
             subtitle = subtitle,
@@ -574,6 +621,7 @@ object ObsidianDialogs {
             context = context,
             dialog = dialog,
             root = root,
+            palette = palette,
             neutralText = neutralText,
             onNeutral = onNeutral,
             negativeText = negativeText,
@@ -589,43 +637,53 @@ object ObsidianDialogs {
     }
 
     /**
-     * Styled Obsidian EditText with 46dp minHeight and Precision Chamfer border.
+     * Styled form input matching active Oceano (`16dp` translucent input) or Obsidian (`8dp` chamfer).
      */
     fun styledInput(
         context: Context,
         hint: String,
         initialText: String = "",
         inputType: Int = InputType.TYPE_CLASS_TEXT
-    ): EditText = EditText(context).apply {
-        this.hint = hint
-        setText(initialText)
-        this.inputType = inputType
-        minimumHeight = 46.dp(context)
-        setBackgroundResource(R.drawable.bg_input_obsidian)
-        setTextColor(ObsidianTokens.ON_SURFACE)
-        setHintTextColor(ObsidianTokens.OUTLINE)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        setPadding(14.dp(context), 10.dp(context), 14.dp(context), 10.dp(context))
-        isSingleLine = (inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) == 0
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        )
+    ): EditText {
+        val palette = ObsidianTokens.palette(context)
+        return EditText(context).apply {
+            this.hint = hint
+            setText(initialText)
+            this.inputType = inputType
+            minimumHeight = 46.dp(context)
+            setBackgroundResource(palette.inputDrawableRes)
+            setTextColor(palette.onSurface)
+            setHintTextColor(palette.outline)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = HmiFonts.SANS_REGULAR
+            fontFeatureSettings = "tnum"
+            setPadding(14.dp(context), 10.dp(context), 14.dp(context), 10.dp(context))
+            isSingleLine = (inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) == 0
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
     }
 
     /**
-     * Styled uppercase/muted form label.
+     * Styled uppercase/muted form label matching active Oceano or Obsidian template.
      */
-    fun styledLabel(context: Context, text: String): TextView = TextView(context).apply {
-        this.text = text
-        setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        setPadding(0, 6.dp(context), 0, 5.dp(context))
+    fun styledLabel(context: Context, text: String): TextView {
+        val palette = ObsidianTokens.palette(context)
+        return TextView(context).apply {
+            this.text = text
+            setTextColor(if (palette.isOcean) palette.cyan else palette.onSurfaceVariant)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            letterSpacing = 0.05f
+            typeface = HmiFonts.SANS_BOLD
+            setPadding(0, 6.dp(context), 0, 5.dp(context))
+        }
     }
 
     /**
-     * Styled 42dp Obsidian action button (secondary / primary / danger).
+     * Styled 42dp action button (secondary / primary / danger) matching active template:
+     * pill capsule (`999dp`) in Oceano Translúcido, `8dp` Precision Chamfer in Obsidian Graphite.
      */
     fun styledButton(
         context: Context,
@@ -633,50 +691,55 @@ object ObsidianDialogs {
         primary: Boolean = false,
         danger: Boolean = false,
         onClick: () -> Unit
-    ): TextView = TextView(context).apply {
-        this.text = text
-        gravity = Gravity.CENTER
-        isClickable = true
-        isFocusable = true
-        maxLines = 1
-        ellipsize = TextUtils.TruncateAt.END
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        setPadding(16.dp(context), 0, 16.dp(context), 0)
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            42.dp(context)
-        )
+    ): TextView {
+        val palette = ObsidianTokens.palette(context)
+        val btnRadiusDp = if (palette.isOcean) ObsidianTokens.RADIUS_FULL_DP else ObsidianTokens.RADIUS_CONTROL_DP
+        return TextView(context).apply {
+            this.text = text
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = if (primary || danger || !palette.isOcean) HmiFonts.SANS_BOLD else HmiFonts.SANS_MEDIUM
+            val padH = (if (palette.isOcean) 18 else 16).dp(context)
+            setPadding(padH, 0, padH, 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                42.dp(context)
+            )
 
-        val (bgFill, stroke, fg, ripple) = when {
-            danger -> arrayOf(
-                ObsidianTokens.ERROR_CONTAINER,
-                ObsidianTokens.withAlpha(ObsidianTokens.ERROR, 160),
-                ObsidianTokens.ERROR,
-                ObsidianTokens.withAlpha(ObsidianTokens.ERROR, 60)
+            val (bgFill, stroke, fg, ripple) = when {
+                danger -> arrayOf(
+                    palette.errorContainer,
+                    ObsidianTokens.withAlpha(palette.error, 160),
+                    palette.error,
+                    ObsidianTokens.withAlpha(palette.error, 60)
+                )
+                primary -> arrayOf(
+                    palette.primary,
+                    palette.primary,
+                    palette.onPrimary,
+                    ObsidianTokens.withAlpha(palette.onPrimary, 45)
+                )
+                else -> arrayOf(
+                    if (palette.isOcean) ObsidianTokens.OCEAN_PILL_FILL else palette.surfaceHigh,
+                    palette.outlineVariant,
+                    palette.onSurface,
+                    ObsidianTokens.withAlpha(palette.primary, 36)
+                )
+            }
+            setTextColor(fg)
+            background = rippleSurface(
+                ctx = context,
+                fillColor = bgFill,
+                strokeColor = stroke,
+                radiusDp = btnRadiusDp,
+                strokeWidthDp = 1f,
+                rippleColor = ripple
             )
-            primary -> arrayOf(
-                ObsidianTokens.PRIMARY,
-                ObsidianTokens.PRIMARY,
-                ObsidianTokens.ON_PRIMARY,
-                ObsidianTokens.withAlpha(ObsidianTokens.ON_PRIMARY, 45)
-            )
-            else -> arrayOf(
-                ObsidianTokens.SURFACE_HIGH,
-                ObsidianTokens.OUTLINE_VARIANT,
-                ObsidianTokens.ON_SURFACE,
-                ObsidianTokens.withAlpha(ObsidianTokens.PRIMARY, 36)
-            )
+            setOnClickListener { onClick() }
         }
-        setTextColor(fg)
-        background = rippleSurface(
-            ctx = context,
-            fillColor = bgFill,
-            strokeColor = stroke,
-            radiusDp = ObsidianTokens.RADIUS_CONTROL_DP,
-            strokeWidthDp = 1f,
-            rippleColor = ripple
-        )
-        setOnClickListener { onClick() }
     }
 }

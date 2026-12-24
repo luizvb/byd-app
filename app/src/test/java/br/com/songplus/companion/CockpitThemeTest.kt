@@ -107,12 +107,22 @@ class CockpitThemeTest {
         assertEquals(View.VISIBLE, mainActivity.findViewById<View>(R.id.tabPanelGeneral).visibility)
 
         assertEquals(CockpitTheme.OCEAN_SPATIAL, prefs.activeCockpitTheme)
+        assertEquals(View.VISIBLE, mainActivity.findViewById<View>(R.id.oceanTopBar).visibility)
+        assertEquals(View.VISIBLE, mainActivity.findViewById<View>(R.id.oceanBottomDockContainer).visibility)
+        assertEquals(View.GONE, mainActivity.findViewById<View>(R.id.obsidianTopBar).visibility)
+        assertEquals(View.GONE, mainActivity.findViewById<View>(R.id.obsidianFooterBar).visibility)
 
         cardObsidian.performClick()
         assertEquals(CockpitTheme.OBSIDIAN_DETAILED, prefs.activeCockpitTheme)
+        assertEquals(View.GONE, mainActivity.findViewById<View>(R.id.oceanTopBar).visibility)
+        assertEquals(View.GONE, mainActivity.findViewById<View>(R.id.oceanBottomDockContainer).visibility)
+        assertEquals(View.VISIBLE, mainActivity.findViewById<View>(R.id.obsidianTopBar).visibility)
+        assertEquals(View.VISIBLE, mainActivity.findViewById<View>(R.id.obsidianFooterBar).visibility)
 
         cardOcean.performClick()
         assertEquals(CockpitTheme.OCEAN_SPATIAL, prefs.activeCockpitTheme)
+        assertEquals(View.VISIBLE, mainActivity.findViewById<View>(R.id.oceanTopBar).visibility)
+        assertEquals(View.GONE, mainActivity.findViewById<View>(R.id.obsidianTopBar).visibility)
     }
 
     @Test
@@ -179,8 +189,8 @@ class CockpitThemeTest {
         assertEquals("Vent. V2", activity.findViewById<TextView>(R.id.tvOcDriverSeatBadge).text.toString())
         assertEquals("Aquec. A1", activity.findViewById<TextView>(R.id.tvOcPassSeatBadge).text.toString())
 
-        // Navigating back to Cockpit restores Ocean Spatial Cockpit
-        activity.findViewById<View>(R.id.btnOcClimNavCockpit).performClick()
+        // Navigating back to Cockpit via the shared Ocean Top Bar restores Ocean Spatial Cockpit
+        oceanClimate.findViewById<View>(R.id.btnOceanNavCockpit).performClick()
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.oceanSpatialCockpitContainer).visibility)
         assertEquals(View.GONE, oceanClimate.visibility)
     }

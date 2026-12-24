@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="@dimen/ocean_header_height"
+    android:background="@drawable/bg_ocean_glass_pill"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingHorizontal="6dp">
+
+    <TextView
+        android:id="@+id/btnOceanNavCockpit"
+        style="@style/Widget.SongPlus.Ocean.NavTab"
+        android:text="Cockpit" />
+
+    <TextView
+        android:id="@+id/btnOceanNavWidgets"
+        style="@style/Widget.SongPlus.Ocean.NavTab"
+        android:layout_marginStart="2dp"
+        android:text="Widgets" />
+
+    <TextView
+        android:id="@+id/btnOceanNavClimate"
+        style="@style/Widget.SongPlus.Ocean.NavTab"
+        android:layout_marginStart="2dp"
+        android:text="Clima 22°C" />
+
+    <TextView
+        android:id="@+id/btnOceanNavMap"
+        style="@style/Widget.SongPlus.Ocean.NavTab"
+        android:layout_marginStart="2dp"
+        android:text="Mapa" />
+
+    <TextView
+        android:id="@+id/btnOceanNavSettings"
+        style="@style/Widget.SongPlus.Ocean.NavTab"
+        android:layout_marginStart="2dp"
+        android:text="Config" />
+</LinearLayout>

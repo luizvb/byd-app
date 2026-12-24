@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/geminiLiveRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_climate_panel"
@@ -25,7 +26,7 @@
             android:layout_marginStart="10dp"
             android:layout_weight="1"
             android:text="Gemini Live · Song Plus MCP"
-            android:textColor="@color/text_primary"
+            android:textColor="@color/obsidian_on_surface"
             android:textSize="17sp"
             android:textStyle="bold" />
 
@@ -34,10 +35,11 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_badge_glass"
+            android:fontFamily="monospace"
             android:paddingHorizontal="10dp"
             android:paddingVertical="4dp"
             android:text="Contínuo"
-            android:textColor="@color/accent_cyan"
+            android:textColor="@color/obsidian_ev_cyan"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -48,7 +50,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
         android:text="Conectando ao Gemini Live…"
-        android:textColor="@color/accent_cyan"
+        android:textColor="@color/obsidian_ev_cyan"
         android:textSize="14sp"
         android:textStyle="bold" />
 
@@ -60,8 +62,8 @@
         android:layout_marginTop="8dp"
         android:max="100"
         android:progress="0"
-        android:progressTint="#4EDEA3"
-        android:progressBackgroundTint="#272A30" />
+        android:progressBackgroundTint="@color/obsidian_surface_high"
+        android:progressTint="@color/obsidian_primary" />
 
     <ScrollView
         android:id="@+id/scrollLiveTranscript"
@@ -77,7 +79,7 @@
             android:layout_height="wrap_content"
             android:lineSpacingExtra="4dp"
             android:text="Fale normalmente — você pode pedir várias ações seguidas sem tocar novamente."
-            android:textColor="@color/text_secondary"
+            android:textColor="@color/obsidian_on_surface_variant"
             android:textSize="13sp" />
     </ScrollView>
 

@@ -65,6 +65,7 @@ enum class VehicleAction(
     LKA_OFF("LKA_OFF", "Desligar Assist. de Faixa (LKA)", requiresPark = true),
     LANE_ASSIST_WARNING("LANE_ASSIST_WARNING", "Faixa: Avisos (LDW)", requiresPark = false),
     LANE_ASSIST_KEEP("LANE_ASSIST_KEEP", "Faixa: Manutenção (LKA)", requiresPark = false),
+    LANE_ASSIST_BOTH("LANE_ASSIST_BOTH", "Faixa: Ambos (LDW+LKA)", requiresPark = false),
     LANE_ASSIST_NORMAL("LANE_ASSIST_NORMAL", "Faixa: Normal", requiresPark = false),
     LANE_ASSIST_SPORT("LANE_ASSIST_SPORT", "Faixa: Sport", requiresPark = false),
     SPEED_LIMIT_OFF("SPEED_LIMIT_OFF", "Desligar Alerta de Velocidade", requiresPark = true);

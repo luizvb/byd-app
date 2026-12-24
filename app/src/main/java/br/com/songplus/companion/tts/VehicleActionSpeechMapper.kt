@@ -121,6 +121,7 @@ object VehicleActionSpeechMapper {
         VehicleAction.LKA_OFF -> "Assistente de faixa desligado"
         VehicleAction.LANE_ASSIST_WARNING -> "Assistente de faixa em avisos"
         VehicleAction.LANE_ASSIST_KEEP -> "Assistente de faixa em manutenção"
+        VehicleAction.LANE_ASSIST_BOTH -> "Assistente de faixa em aviso e manutenção"
         VehicleAction.LANE_ASSIST_NORMAL -> "Assistente de faixa em modo normal"
         VehicleAction.LANE_ASSIST_SPORT -> "Assistente de faixa em modo esportivo"
         VehicleAction.SPEED_LIMIT_OFF -> "Alerta de velocidade desligado"

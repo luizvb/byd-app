@@ -13,13 +13,10 @@ import android.widget.Toast
 import com.google.android.material.snackbar.Snackbar
 
 /**
- * In-app obsidian-themed notification pill so feedback messages stay legible
- * regardless of whether Android / DiLink 3.0 is running in Light or Dark mode.
+ * Dual-template (Oceano Translúcido & Obsidian Graphite) notification capsule
+ * so feedback messages stay legible and cohesive with the active CockpitTheme.
  */
 object AppToast {
-    private val BG_COLOR = ObsidianTokens.SURFACE_CARD
-    private val STROKE_COLOR = ObsidianTokens.withAlpha(ObsidianTokens.PRIMARY, 0x99)
-    private val TEXT_COLOR = ObsidianTokens.ON_SURFACE
 
     fun show(activity: Activity, message: String, longDuration: Boolean = false) {
         val root = activity.findViewById<View>(android.R.id.content)
@@ -32,22 +29,23 @@ object AppToast {
             return
         }
 
+        val palette = ObsidianTokens.palette(activity)
         val duration = if (longDuration) Snackbar.LENGTH_LONG else Snackbar.LENGTH_SHORT
         val snackbar = Snackbar.make(root, message, duration)
         val view = snackbar.view
 
         val density = activity.resources.displayMetrics.density
         val strokePx = (1.2f * density).toInt().coerceAtLeast(1)
-        val radiusPx = ObsidianTokens.RADIUS_CONTROL_DP * density
+        val radiusPx = (if (palette.isOcean) ObsidianTokens.RADIUS_FULL_DP else ObsidianTokens.RADIUS_CONTROL_DP) * density
         val padH = (20f * density).toInt()
-        val padV = (8f * density).toInt()
+        val padV = (9f * density).toInt()
         val bottomMargin = (20f * density).toInt()
 
         view.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radiusPx
-            setColor(BG_COLOR)
-            setStroke(strokePx, STROKE_COLOR)
+            setColor(palette.modalBg)
+            setStroke(strokePx, ObsidianTokens.withAlpha(palette.primary, 0x99))
         }
         view.setPadding(padH, padV, padH, padV)
         view.minimumHeight = 0
@@ -65,8 +63,10 @@ object AppToast {
 
         val textView = view.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)
         if (textView != null) {
-            textView.setTextColor(TEXT_COLOR)
-            textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            textView.setTextColor(palette.onSurface)
+            textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            textView.typeface = HmiFonts.SANS_MEDIUM
+            textView.fontFeatureSettings = "tnum"
             textView.setPadding(0, 0, 0, 0)
             textView.gravity = Gravity.CENTER
             textView.textAlignment = View.TEXT_ALIGNMENT_CENTER
@@ -74,7 +74,6 @@ object AppToast {
             textView.setBackgroundColor(Color.TRANSPARENT)
         }
 
-        // Remove default inner vertical padding from SnackbarContentLayout
         if (view is ViewGroup && view.childCount > 0) {
             val content = view.getChildAt(0)
             content.setPadding(0, 0, 0, 0)
