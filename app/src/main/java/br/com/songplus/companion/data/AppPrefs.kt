@@ -1,6 +1,7 @@
 package br.com.songplus.companion.data
 
 import android.content.Context
+import br.com.songplus.companion.BuildConfig
 import org.json.JSONObject
 
 class AppPrefs(context: Context) {
@@ -611,7 +612,10 @@ class AppPrefs(context: Context) {
         set(value) = prefs.edit().putBoolean("tts_enabled", value).apply()
 
     var geminiApiKey: String
-        get() = prefs.getString("gemini_api_key", "") ?: ""
+        get() {
+            val saved = prefs.getString("gemini_api_key", "")?.trim().orEmpty()
+            return saved.ifEmpty { BuildConfig.GEMINI_API_KEY.trim() }
+        }
         set(value) = prefs.edit().putString("gemini_api_key", value.trim()).apply()
 
     var geminiTtsModel: String

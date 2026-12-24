@@ -3,6 +3,36 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+fun loadDotEnv(file: java.io.File): Map<String, String> {
+    if (!file.isFile) return emptyMap()
+    return file.readLines()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains("=") }
+        .associate { line ->
+            val idx = line.indexOf('=')
+            val key = line.substring(0, idx).trim()
+            val rawVal = line.substring(idx + 1).trim()
+            val value = if (rawVal.length >= 2 &&
+                ((rawVal.startsWith("\"") && rawVal.endsWith("\"")) ||
+                    (rawVal.startsWith("'") && rawVal.endsWith("'")))
+            ) {
+                rawVal.substring(1, rawVal.length - 1)
+            } else {
+                rawVal
+            }
+            key to value
+        }
+}
+
+val dotEnv = loadDotEnv(rootProject.file(".env"))
+val geminiApiKey = (System.getenv("GEMINI_API_KEY")?.takeIf { it.isNotBlank() }
+    ?: (project.findProperty("GEMINI_API_KEY") as? String)?.takeIf { it.isNotBlank() }
+    ?: dotEnv["GEMINI_API_KEY"]?.takeIf { it.isNotBlank() }
+    ?: "").trim()
+val escapedGeminiApiKey = geminiApiKey
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+
 android {
     namespace = "br.com.songplus.companion"
     compileSdk = 34
@@ -14,6 +44,7 @@ android {
         targetSdk = 29
         versionCode = 12
         versionName = "3.2.0"
+        buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiApiKey\"")
     }
 
     buildTypes {

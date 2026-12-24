@@ -9,6 +9,9 @@ captures/
 
 # Local environment / IDE files
 local.properties
+.env
+.env.*
+!.env.example
 .idea/
 *.iml
 *.ipr
