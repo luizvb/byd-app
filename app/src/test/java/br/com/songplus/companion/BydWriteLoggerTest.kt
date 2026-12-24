@@ -163,6 +163,8 @@ class BydWriteLoggerTest {
 
     @Test
     fun appPrefs_backupExcludesAndPreservesDebugSheetToken() {
+        assertTrue(prefs.debugWriteLogEnabled)
+        assertEquals(AppPrefs.DEFAULT_DEBUG_SHEET_URL, prefs.debugSheetUrl)
         prefs.debugSheetUrl = "https://script.google.com/macros/s/abc/exec"
         prefs.debugSheetToken = "super-secret"
         val exported = prefs.exportRawMap()

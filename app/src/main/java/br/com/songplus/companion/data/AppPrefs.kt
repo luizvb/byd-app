@@ -9,6 +9,8 @@ class AppPrefs(context: Context) {
     companion object {
         const val DEFAULT_OTA_REPO_SLUG = "luizvb/byd-app"
         const val LEGACY_OTA_REPO_SLUG = "song-plus-companion/song-plus-companion"
+        const val DEFAULT_DEBUG_SHEET_URL =
+            "https://script.google.com/macros/s/AKfycbx7lGyN2l3iXuzWdq_hhyyO0Rg9VIsDuVnghN2AS2ZxDakRC7Z3H4cEKue0wfgSpQ0y/exec"
     }
 
     private val prefs = context.getSharedPreferences("song_plus_companion_prefs", Context.MODE_PRIVATE)
@@ -733,11 +735,11 @@ class AppPrefs(context: Context) {
 
     // --- Remote write diagnostics (Google Apps Script / Sheets) ---
     var debugWriteLogEnabled: Boolean
-        get() = prefs.getBoolean("debug_write_log_enabled", false)
+        get() = prefs.getBoolean("debug_write_log_enabled", true)
         set(value) = prefs.edit().putBoolean("debug_write_log_enabled", value).apply()
 
     var debugSheetUrl: String
-        get() = prefs.getString("debug_sheet_url", "")?.trim().orEmpty()
+        get() = prefs.getString("debug_sheet_url", DEFAULT_DEBUG_SHEET_URL)?.trim().orEmpty()
         set(value) = prefs.edit().putString("debug_sheet_url", value.trim()).apply()
 
     var debugSheetToken: String

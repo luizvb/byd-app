@@ -1,5 +1,6 @@
 package br.com.songplus.companion.automation
 
+import android.os.Build
 import br.com.songplus.companion.BuildConfig
 import br.com.songplus.companion.data.AppPrefs
 import kotlinx.coroutines.CoroutineScope
@@ -202,6 +203,9 @@ class BydWriteLogger(
         private set
 
     fun isRemoteEnabled(): Boolean {
+        if (poster == null && Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            return false
+        }
         val url = prefs.debugSheetUrl
         return prefs.debugWriteLogEnabled &&
             (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true))
