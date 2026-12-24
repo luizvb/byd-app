@@ -21,7 +21,7 @@
             <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="220dp"
-                android:background="#05080D">
+                android:background="@color/obsidian_bg">
 
                 <ImageView
                     android:id="@+id/ivCameraPreview"
@@ -48,7 +48,7 @@
                     android:layout_height="wrap_content"
                     android:layout_gravity="bottom|start"
                     android:layout_margin="8dp"
-                    android:background="#B3070B12"
+                    android:background="@color/obsidian_bg"
                     android:paddingHorizontal="8dp"
                     android:paddingVertical="4dp"
                     android:text="Câm 0 · Pronto"

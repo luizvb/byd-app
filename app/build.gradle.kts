@@ -74,6 +74,9 @@ dependencies {
     // Pure-Kotlin ADB client to connect to localhost:5555 on DiLink 3.0 without root
     implementation("dev.mobile:dadb:1.2.9")
 
+    // Reliable RFC 6455 WebSocket + TLS for Gemini Live BidiGenerateContent API
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
     // Offline-capable OpenStreetMap viewer for internal route & consumption mapping (no Play Services)
     implementation("org.osmdroid:osmdroid-android:6.1.20")
 

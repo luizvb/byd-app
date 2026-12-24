@@ -316,6 +316,8 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
+                    android:maxLines="1"
+                    android:textSize="11.5sp"
                     android:text="Mot. Vent" />
 
                 <com.google.android.material.button.MaterialButton
@@ -325,6 +327,8 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
+                    android:maxLines="1"
+                    android:textSize="11.5sp"
                     android:text="Mot. Aquec" />
 
                 <com.google.android.material.button.MaterialButton
@@ -334,6 +338,8 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
+                    android:maxLines="1"
+                    android:textSize="11.5sp"
                     android:text="Pas. Vent" />
 
                 <com.google.android.material.button.MaterialButton
@@ -342,6 +348,8 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:maxLines="1"
+                    android:textSize="11.5sp"
                     android:text="Pas. Aquec" />
             </LinearLayout>
 

@@ -10,7 +10,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#B3070B12"
+        android:background="@color/obsidian_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="16dp"
@@ -48,7 +48,7 @@
                     android:paddingHorizontal="8dp"
                     android:paddingVertical="2dp"
                     android:text="● Modo Demo"
-                    android:textColor="#FBBF24"
+                    android:textColor="@color/obsidian_secondary"
                     android:textSize="11sp"
                     android:textStyle="bold" />
 
@@ -78,19 +78,19 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="#1E2D45" />
+        android:background="@color/obsidian_outline_variant" />
 
     <!-- Optional Demo / Offline Banner -->
     <TextView
         android:id="@+id/tvTopBanner"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#261F10"
+        android:background="#26FFB95F"
         android:gravity="center"
         android:paddingHorizontal="12dp"
         android:paddingVertical="6dp"
         android:text="Modo Demo · Toque em Opções para conectar ao carro"
-        android:textColor="#FCD34D"
+        android:textColor="@color/obsidian_secondary"
         android:textSize="11.5sp"
         android:visibility="visible" />
 
@@ -130,13 +130,13 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="#1E2D45" />
+        android:background="@color/obsidian_outline_variant" />
 
     <com.google.android.material.bottomnavigation.BottomNavigationView
         android:id="@+id/bottomNav"
         android:layout_width="match_parent"
         android:layout_height="64dp"
-        android:background="#090E17"
+        android:background="@color/obsidian_bg"
         app:itemIconSize="22dp"
         app:itemIconTint="@color/nav_item_color"
         app:itemTextColor="@color/nav_item_color"

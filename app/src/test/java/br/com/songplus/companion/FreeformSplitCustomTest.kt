@@ -357,19 +357,90 @@ class FreeformSplitCustomTest {
         assertEquals(1, launchedIntents.size)
         assertEquals("https://m.youtube.com", br.com.songplus.companion.overlay.SplitAppOverlay.resolveOverlayWebUrl("app.revanced.android.youtube"))
         assertEquals("https://open.spotify.com", br.com.songplus.companion.overlay.SplitAppOverlay.resolveOverlayWebUrl("com.spotify.music"))
+        assertEquals(null, br.com.songplus.companion.overlay.SplitAppOverlay.resolveOverlayWebUrl("com.waze"))
+        assertEquals(null, br.com.songplus.companion.overlay.SplitAppOverlay.resolveOverlayWebUrl("com.google.android.apps.maps"))
+        assertTrue(br.com.songplus.companion.overlay.SplitAppOverlay.isNativePreferredPackage("com.waze"))
+        assertTrue(br.com.songplus.companion.overlay.SplitAppOverlay.isTrustedGeolocationOrigin("https://www.waze.com"))
+        assertTrue(br.com.songplus.companion.overlay.SplitAppOverlay.isTrustedGeolocationOrigin("https://maps.google.com"))
+        assertFalse(br.com.songplus.companion.overlay.SplitAppOverlay.isTrustedGeolocationOrigin("https://evil.example.com"))
 
         // Live resize in OVERLAY mode updates session bounds immediately without touching ADB
         val resizeRes = manager.resizeActiveSplit(ratioPercent = 50)
         assertTrue(resizeRes.success)
         assertEquals(50, manager.activeSession?.layout?.ratioPercent)
 
-        // Swap in OVERLAY mode launches new App 1 locally and updates overlay App 2
+        // Swap in OVERLAY mode with native Waze + YouTube flips the overlay side instead of replacing Waze with a WebView
         val swapRes = manager.swapActiveSplit()
         assertTrue(swapRes.success)
-        assertEquals("com.google.android.youtube", manager.activeSession?.app1Pkg)
-        assertEquals("com.waze", manager.activeSession?.app2Pkg)
-        assertEquals(2, launchedIntents.size)
+        assertEquals("com.waze", manager.activeSession?.app1Pkg)
+        assertEquals("com.google.android.youtube", manager.activeSession?.app2Pkg)
+        assertTrue(manager.activeSession?.overlayOnStart == true)
+        assertEquals(manager.activeSession?.layout?.app1Rect, manager.activeSession?.overlayRect)
+        assertEquals(1, launchedIntents.size)
         assertTrue(sessions.size >= 3)
+
+        // Swap back returns overlay to right side while keeping Waze native
+        val swapBackRes = manager.swapActiveSplit()
+        assertTrue(swapBackRes.success)
+        assertFalse(manager.activeSession?.overlayOnStart == true)
+        assertEquals(manager.activeSession?.layout?.app2Rect, manager.activeSession?.overlayRect)
+    }
+
+    @Test
+    fun overlaySplitMode_promotesWazeToNativeBaseWhenSelectedAsApp2() = runTest {
+        registerLauncherApp("com.waze", "com.waze.FreeMapAppActivity")
+        registerLauncherApp("com.google.android.youtube", "com.google.android.youtube.HomeActivity")
+        prefs.splitMode = FreeformSplitManager.MODE_OVERLAY
+
+        val fakeAdb = FakeAdb(context) { ShellResult(-1, "", "ADB desativado") }
+        val launchedIntents = mutableListOf<Intent>()
+
+        val manager = FreeformSplitManager(context, fakeAdb, prefs).apply {
+            canDrawOverlaysProvider = { true }
+            localActivityLauncher = { intent ->
+                launchedIntents.add(intent)
+                true
+            }
+        }
+
+        val res = manager.launchCustomSplit("com.google.android.youtube", "com.waze", ratioPercent = 65)
+        assertTrue(res.success)
+        assertEquals("com.waze", manager.activeSession?.app1Pkg)
+        assertEquals("com.google.android.youtube", manager.activeSession?.app2Pkg)
+        assertTrue(manager.activeSession?.overlayOnStart == true)
+        assertEquals(35, manager.activeSession?.layout?.ratioPercent)
+        assertEquals(1, launchedIntents.size)
+        assertEquals("com.waze", launchedIntents.first().component?.packageName)
+        assertTrue(res.message.contains("nativo"))
+    }
+
+    @Test
+    fun overlaySplitMode_stillSwapsTwoWebCapableAppsNormally() = runTest {
+        registerLauncherApp("com.google.android.youtube", "com.google.android.youtube.HomeActivity")
+        registerLauncherApp("com.spotify.music", "com.spotify.music.MainActivity")
+        prefs.splitMode = FreeformSplitManager.MODE_OVERLAY
+
+        val fakeAdb = FakeAdb(context) { ShellResult(-1, "", "ADB desativado") }
+        val launchedIntents = mutableListOf<Intent>()
+
+        val manager = FreeformSplitManager(context, fakeAdb, prefs).apply {
+            canDrawOverlaysProvider = { true }
+            localActivityLauncher = { intent ->
+                launchedIntents.add(intent)
+                true
+            }
+        }
+
+        val res = manager.launchCustomSplit("com.google.android.youtube", "com.spotify.music", ratioPercent = 60)
+        assertTrue(res.success)
+        assertEquals("com.google.android.youtube", manager.activeSession?.app1Pkg)
+        assertEquals("com.spotify.music", manager.activeSession?.app2Pkg)
+
+        val swapRes = manager.swapActiveSplit()
+        assertTrue(swapRes.success)
+        assertEquals("com.spotify.music", manager.activeSession?.app1Pkg)
+        assertEquals("com.google.android.youtube", manager.activeSession?.app2Pkg)
+        assertEquals(2, launchedIntents.size)
     }
 
     @Test

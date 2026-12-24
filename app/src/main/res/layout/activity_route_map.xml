@@ -22,7 +22,7 @@
             android:gravity="center"
             android:paddingHorizontal="14dp"
             android:text="← Voltar"
-            android:textColor="#F8FAFC"
+            android:textColor="@color/obsidian_on_surface"
             android:textSize="12.5sp"
             android:textStyle="bold" />
 
@@ -40,7 +40,7 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="Mapa de Rotas · Consumo &amp; Inclinação"
-                android:textColor="#F8FAFC"
+                android:textColor="@color/obsidian_on_surface"
                 android:textSize="15.5sp"
                 android:textStyle="bold" />
 
@@ -51,7 +51,7 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="GPS desligado"
-                android:textColor="#94A3B8"
+                android:textColor="@color/obsidian_on_surface_variant"
                 android:textSize="11sp" />
         </LinearLayout>
 
@@ -64,7 +64,7 @@
             android:gravity="center"
             android:paddingHorizontal="12dp"
             android:text="Rotas ▾"
-            android:textColor="#E2E8F0"
+            android:textColor="@color/obsidian_on_surface"
             android:textSize="11.5sp"
             android:textStyle="bold" />
 
@@ -77,7 +77,7 @@
             android:gravity="center"
             android:paddingHorizontal="12dp"
             android:text="Zerar nível"
-            android:textColor="#CBD5E1"
+            android:textColor="@color/obsidian_on_surface_variant"
             android:textSize="11.5sp"
             android:textStyle="bold" />
 
@@ -90,7 +90,7 @@
             android:gravity="center"
             android:paddingHorizontal="12dp"
             android:text="Exportar"
-            android:textColor="#38BDF8"
+            android:textColor="@color/obsidian_ev_cyan"
             android:textSize="11.5sp"
             android:textStyle="bold" />
 
@@ -103,7 +103,7 @@
             android:gravity="center"
             android:paddingHorizontal="11dp"
             android:text="Excluir"
-            android:textColor="#F43F5E"
+            android:textColor="@color/obsidian_error"
             android:textSize="11.5sp"
             android:textStyle="bold" />
 
@@ -115,7 +115,7 @@
             android:gravity="center"
             android:paddingHorizontal="16dp"
             android:text="● Rastrear"
-            android:textColor="#0B0F17"
+            android:textColor="@color/obsidian_on_primary"
             android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -165,7 +165,7 @@
                         android:paddingHorizontal="11dp"
                         android:paddingVertical="5dp"
                         android:text="Consumo"
-                        android:textColor="#0B0F17"
+                        android:textColor="@color/obsidian_on_primary"
                         android:textSize="11sp"
                         android:textStyle="bold" />
 
@@ -177,7 +177,7 @@
                         android:paddingHorizontal="11dp"
                         android:paddingVertical="5dp"
                         android:text="Inclinação"
-                        android:textColor="#CBD5E1"
+                        android:textColor="@color/obsidian_on_surface_variant"
                         android:textSize="11sp"
                         android:textStyle="bold" />
 
@@ -189,7 +189,7 @@
                         android:paddingHorizontal="11dp"
                         android:paddingVertical="5dp"
                         android:text="Potência kW"
-                        android:textColor="#CBD5E1"
+                        android:textColor="@color/obsidian_on_surface_variant"
                         android:textSize="11sp"
                         android:textStyle="bold" />
 
@@ -201,7 +201,7 @@
                         android:paddingHorizontal="11dp"
                         android:paddingVertical="5dp"
                         android:text="Velocidade"
-                        android:textColor="#CBD5E1"
+                        android:textColor="@color/obsidian_on_surface_variant"
                         android:textSize="11sp"
                         android:textStyle="bold" />
 
@@ -213,7 +213,7 @@
                         android:paddingHorizontal="11dp"
                         android:paddingVertical="5dp"
                         android:text="SoC %"
-                        android:textColor="#CBD5E1"
+                        android:textColor="@color/obsidian_on_surface_variant"
                         android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -236,7 +236,7 @@
                     android:paddingHorizontal="11dp"
                     android:paddingVertical="6dp"
                     android:text="Seguir carro"
-                    android:textColor="#0B0F17"
+                    android:textColor="@color/obsidian_on_primary"
                     android:textSize="11sp"
                     android:textStyle="bold" />
 
@@ -249,7 +249,7 @@
                     android:paddingHorizontal="11dp"
                     android:paddingVertical="6dp"
                     android:text="Enquadrar rota"
-                    android:textColor="#F8FAFC"
+                    android:textColor="@color/obsidian_on_surface"
                     android:textSize="11sp"
                     android:textStyle="bold" />
 
@@ -261,7 +261,7 @@
                     android:paddingHorizontal="11dp"
                     android:paddingVertical="6dp"
                     android:text="Mapa Escuro"
-                    android:textColor="#CBD5E1"
+                    android:textColor="@color/obsidian_on_surface_variant"
                     android:textSize="11sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -277,7 +277,7 @@
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="5dp"
                 android:text="● Ciano: Regen  ● Verde: Econômico  ● Âmbar: Médio  ● Vermelho: Alto"
-                android:textColor="#E2E8F0"
+                android:textColor="@color/obsidian_on_surface"
                 android:textSize="10.5sp" />
 
             <!-- Live inclinometer chip bottom-right over map -->
@@ -291,7 +291,7 @@
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="5dp"
                 android:text="Inclinação ao vivo: --"
-                android:textColor="#38BDF8"
+                android:textColor="@color/obsidian_ev_cyan"
                 android:textSize="11sp"
                 android:textStyle="bold" />
         </FrameLayout>
@@ -329,7 +329,7 @@
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
                             android:text="Ponto selecionado"
-                            android:textColor="#38BDF8"
+                            android:textColor="@color/obsidian_ev_cyan"
                             android:textSize="12.5sp"
                             android:textStyle="bold" />
 
@@ -341,7 +341,7 @@
                             android:paddingHorizontal="9dp"
                             android:paddingVertical="4dp"
                             android:text="◀"
-                            android:textColor="#F8FAFC"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="11sp"
                             android:textStyle="bold" />
 
@@ -354,7 +354,7 @@
                             android:paddingHorizontal="9dp"
                             android:paddingVertical="4dp"
                             android:text="▶"
-                            android:textColor="#F8FAFC"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="11sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -365,7 +365,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:text="--"
-                        android:textColor="#F8FAFC"
+                        android:textColor="@color/obsidian_on_surface"
                         android:textSize="23sp"
                         android:textStyle="bold" />
 
@@ -375,7 +375,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
                         android:text="Inclinação: --"
-                        android:textColor="#34D399"
+                        android:textColor="@color/obsidian_primary"
                         android:textSize="13sp"
                         android:textStyle="bold" />
 
@@ -386,7 +386,7 @@
                         android:layout_marginTop="8dp"
                         android:lineSpacingMultiplier="1.28"
                         android:text="Toque em um ponto da rota no mapa ou arraste o gráfico abaixo para inspecionar consumo, inclinação, altitude e potência."
-                        android:textColor="#CBD5E1"
+                        android:textColor="@color/obsidian_on_surface_variant"
                         android:textSize="11.5sp" />
                 </LinearLayout>
 
@@ -402,7 +402,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="Resumo da rota &amp; relevo"
-                        android:textColor="#F8FAFC"
+                        android:textColor="@color/obsidian_on_surface"
                         android:textSize="12.5sp"
                         android:textStyle="bold" />
 
@@ -413,7 +413,7 @@
                         android:layout_marginTop="6dp"
                         android:lineSpacingMultiplier="1.32"
                         android:text="Nenhuma rota selecionada."
-                        android:textColor="#CBD5E1"
+                        android:textColor="@color/obsidian_on_surface_variant"
                         android:textSize="11.5sp" />
                 </LinearLayout>
             </LinearLayout>

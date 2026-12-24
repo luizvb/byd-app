@@ -290,7 +290,7 @@ class MobileMainActivity : AppCompatActivity() {
                 setText(clipText)
             }
             setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#64748B"))
+            setHintTextColor(Color.parseColor("#75777D"))
         }
         AlertDialog.Builder(this)
             .setTitle("Parear com o Carro")
@@ -422,7 +422,7 @@ class MobileMainActivity : AppCompatActivity() {
             prefs.connectionMode == ConnectionMode.DEMO -> {
                 binding.tvConnectionBadge.text = "● Modo Demo"
                 binding.tvConnectionBadge.setBackgroundResource(R.drawable.bg_status_demo)
-                binding.tvConnectionBadge.setTextColor(Color.parseColor("#FBBF24"))
+                binding.tvConnectionBadge.setTextColor(Color.parseColor("#FFB95F"))
                 binding.tvTopBanner.visibility = View.VISIBLE
                 binding.tvTopBanner.text = "Modo Demo · Toque em Opções para conectar ao carro"
             }
@@ -436,13 +436,13 @@ class MobileMainActivity : AppCompatActivity() {
             prefs.connectionMode == ConnectionMode.CLOUD_RELAY -> {
                 binding.tvConnectionBadge.text = "● Online Nuvem"
                 binding.tvConnectionBadge.setBackgroundResource(R.drawable.bg_status_online)
-                binding.tvConnectionBadge.setTextColor(Color.parseColor("#34D399"))
+                binding.tvConnectionBadge.setTextColor(Color.parseColor("#4EDEA3"))
                 binding.tvTopBanner.visibility = View.GONE
             }
             else -> {
                 binding.tvConnectionBadge.text = "● Online Direto"
                 binding.tvConnectionBadge.setBackgroundResource(R.drawable.bg_status_online)
-                binding.tvConnectionBadge.setTextColor(Color.parseColor("#34D399"))
+                binding.tvConnectionBadge.setTextColor(Color.parseColor("#4EDEA3"))
                 binding.tvTopBanner.visibility = View.GONE
             }
         }

@@ -58,6 +58,8 @@ class MainActivity : AppCompatActivity() {
     private var tripSummaryJob: Job? = null
     private var cameraStatusJob: Job? = null
     private var cloudSyncStatusJob: Job? = null
+    private var ttsStatusJob: Job? = null
+    private var mcpAuditJob: Job? = null
 
     private val cameraPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -89,8 +91,12 @@ class MainActivity : AppCompatActivity() {
             observePendingTripSummary()
             observeCameraStatus()
             observeCloudSyncStatus()
+            observeTtsStatus()
+            observeMcpAuditLog()
             svc.requestAdbCheck()
             binding.tvAudioStatus.text = svc.audioManager.lastStatusMessage
+            refreshTtsStatusLine()
+            refreshGeminiLiveMcpStatus()
             rebuildEqBandSliders()
             refreshTripsSummary()
             maybeShowPendingTripSummary()
@@ -100,6 +106,8 @@ class MainActivity : AppCompatActivity() {
             adbStateJob?.cancel()
             cameraStatusJob?.cancel()
             cloudSyncStatusJob?.cancel()
+            ttsStatusJob?.cancel()
+            mcpAuditJob?.cancel()
             adbStateJob = null
             tripSummaryJob?.cancel()
             tripSummaryJob = null
@@ -142,6 +150,8 @@ class MainActivity : AppCompatActivity() {
         setupTripsAndCameraControls()
         setupConnectedAndExtrasControls()
         setupAudioControls()
+        setupTtsControls()
+        setupGeminiLiveAndMcpControls()
         setupDiagnosticsControls()
 
         syncUiFromPrefs()
@@ -184,6 +194,8 @@ class MainActivity : AppCompatActivity() {
         tripSummaryJob?.cancel()
         cameraStatusJob?.cancel()
         cloudSyncStatusJob?.cancel()
+        ttsStatusJob?.cancel()
+        mcpAuditJob?.cancel()
         if (serviceForegroundNotified) {
             companionService?.onActivityBackground()
             serviceForegroundNotified = false
@@ -246,26 +258,26 @@ class MainActivity : AppCompatActivity() {
         when (state) {
             is AdbConnectionState.Connected -> {
                 binding.tvAdbStatus.text = "● Conectado (${state.host}:${state.port})"
-                binding.tvAdbStatus.setTextColor(0xFF34D399.toInt())
+                binding.tvAdbStatus.setTextColor(ObsidianTokens.PRIMARY)
                 binding.btnConnectAdb.isEnabled = true
                 binding.btnConnectAdb.text = "Reconectar"
             }
             is AdbConnectionState.Connecting -> {
                 binding.tvAdbStatus.text = "◌ Conectando (${state.host}:${state.port})..."
-                binding.tvAdbStatus.setTextColor(0xFF38BDF8.toInt())
+                binding.tvAdbStatus.setTextColor(ObsidianTokens.EV_CYAN)
                 binding.btnConnectAdb.isEnabled = false
                 binding.btnConnectAdb.text = "Conectando..."
             }
             is AdbConnectionState.Error -> {
                 binding.tvAdbStatus.text = "● Erro (${state.host}:${state.port}): ${state.message}"
-                binding.tvAdbStatus.setTextColor(0xFFF59E0B.toInt())
+                binding.tvAdbStatus.setTextColor(ObsidianTokens.WARNING)
                 binding.btnConnectAdb.isEnabled = true
                 binding.btnConnectAdb.text = "Conectar agora"
             }
             is AdbConnectionState.Disconnected -> {
                 val suffix = state.reason?.let { " · $it" }.orEmpty()
                 binding.tvAdbStatus.text = "○ Desconectado (${state.host}:${state.port})$suffix"
-                binding.tvAdbStatus.setTextColor(0xFF94A3B8.toInt())
+                binding.tvAdbStatus.setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
                 binding.btnConnectAdb.isEnabled = true
                 binding.btnConnectAdb.text = "Conectar agora"
             }
@@ -323,6 +335,23 @@ class MainActivity : AppCompatActivity() {
             binding.tvBassLevel.text = "Bass Boost: ${prefs.bassBoostStrength / 10}%"
             binding.tvLoudnessLevel.text =
                 "Ganho de Volume (Loudness): ${"%.1f".format(prefs.loudnessGainMb / 100.0)} dB"
+
+            binding.switchTtsEnabled.isChecked = prefs.ttsEnabled
+            binding.switchTtsCache.isChecked = prefs.ttsCacheEnabled
+            binding.switchTtsFallbackAndroid.isChecked = prefs.ttsFallbackAndroid
+            binding.switchTtsOnlySuccess.isChecked = prefs.ttsSpeakOnlyOnSuccess
+            if (binding.etGeminiApiKey.text?.toString() != prefs.geminiApiKey && !binding.etGeminiApiKey.hasFocus()) {
+                binding.etGeminiApiKey.setText(prefs.geminiApiKey)
+            }
+            binding.btnTtsModel.text = "Modelo: ${prefs.geminiTtsModel}"
+            binding.btnTtsVoice.text = "Voz: ${prefs.geminiTtsVoice}"
+            refreshTtsStatusLine()
+
+            binding.switchGeminiLiveEnabled.isChecked = prefs.geminiLiveEnabled
+            binding.switchGeminiLiveFallbackOffline.isChecked = prefs.geminiLiveFallbackOffline
+            binding.switchMcpRequireConfirmation.isChecked = prefs.mcpRequireSensitiveConfirmation
+            binding.switchMcpHttpEnabled.isChecked = prefs.mcpHttpEnabled
+            refreshGeminiLiveMcpStatus()
 
             refreshProfileInfo()
             refreshTripsSummary()
@@ -1273,6 +1302,168 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupTtsControls() {
+        binding.switchTtsEnabled.setOnCheckedChangeListener { _, checked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            prefs.ttsEnabled = checked
+            if (checked && prefs.geminiApiKey.isBlank() && !prefs.ttsFallbackAndroid) {
+                toast("Cole sua chave da API Gemini ou ative o fallback Android pt-BR.")
+            } else if (checked) {
+                toast("Confirmação por voz ativada ✓")
+            } else {
+                companionService?.ttsManager?.stopPlayback()
+            }
+            refreshTtsStatusLine()
+        }
+
+        binding.switchTtsCache.setOnCheckedChangeListener { _, checked ->
+            if (!isSyncingUi) prefs.ttsCacheEnabled = checked
+        }
+
+        binding.switchTtsFallbackAndroid.setOnCheckedChangeListener { _, checked ->
+            if (!isSyncingUi) prefs.ttsFallbackAndroid = checked
+        }
+
+        binding.switchTtsOnlySuccess.setOnCheckedChangeListener { _, checked ->
+            if (!isSyncingUi) prefs.ttsSpeakOnlyOnSuccess = checked
+        }
+
+        binding.btnSaveGeminiKey.setOnClickListener {
+            val key = binding.etGeminiApiKey.text?.toString()?.trim().orEmpty()
+            prefs.geminiApiKey = key
+            refreshTtsStatusLine()
+            toast(if (key.isNotEmpty()) "Chave da API Gemini salva ✓" else "Chave da API Gemini removida.")
+        }
+
+        binding.btnTtsModel.setOnClickListener {
+            val models = br.com.songplus.companion.tts.GeminiTtsClient.AVAILABLE_MODELS
+            val labels = (models.map { it.second } + "Outro modelo (digitar)...").toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("Modelo Gemini TTS")
+                .setItems(labels) { _, which ->
+                    if (which < models.size) {
+                        prefs.geminiTtsModel = models[which].first
+                        binding.btnTtsModel.text = "Modelo: ${prefs.geminiTtsModel}"
+                        toast("Modelo selecionado: ${prefs.geminiTtsModel}")
+                    } else {
+                        val input = EditText(this).apply {
+                            setText(prefs.geminiTtsModel)
+                            hint = "ex.: gemini-3.8-flash-lite-tts"
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle("Informar ID do modelo Gemini TTS")
+                            .setView(input)
+                            .setPositiveButton("Salvar") { _, _ ->
+                                val chosen = input.text?.toString()?.trim().orEmpty()
+                                if (chosen.isNotEmpty()) {
+                                    prefs.geminiTtsModel = chosen
+                                    binding.btnTtsModel.text = "Modelo: ${prefs.geminiTtsModel}"
+                                }
+                            }
+                            .setNegativeButton("Cancelar", null)
+                            .show()
+                    }
+                }
+                .setNegativeButton("Fechar", null)
+                .show()
+        }
+
+        binding.btnTtsVoice.setOnClickListener {
+            val voices = br.com.songplus.companion.tts.GeminiTtsClient.AVAILABLE_VOICES.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("Voz Gemini (pt-BR)")
+                .setItems(voices) { _, which ->
+                    prefs.geminiTtsVoice = voices[which]
+                    binding.btnTtsVoice.text = "Voz: ${prefs.geminiTtsVoice}"
+                    toast("Voz selecionada: ${prefs.geminiTtsVoice}")
+                }
+                .setNegativeButton("Fechar", null)
+                .show()
+        }
+
+        binding.btnTtsTest.setOnClickListener {
+            val typedKey = binding.etGeminiApiKey.text?.toString()?.trim().orEmpty()
+            if (typedKey != prefs.geminiApiKey) {
+                prefs.geminiApiKey = typedKey
+            }
+            val svc = companionService
+            if (svc == null) {
+                toast("Serviço inicializando...")
+                return@setOnClickListener
+            }
+            svc.ttsManager.speakPreview("Abrindo vidros", forceRefresh = false)
+            toast("Testando voz: \"Abrindo vidros\"")
+        }
+
+        binding.btnTtsPrewarm.setOnClickListener {
+            val typedKey = binding.etGeminiApiKey.text?.toString()?.trim().orEmpty()
+            if (typedKey != prefs.geminiApiKey) {
+                prefs.geminiApiKey = typedKey
+            }
+            val svc = companionService ?: return@setOnClickListener
+            if (prefs.geminiApiKey.isBlank()) {
+                toast("Cole e salve sua chave da API Gemini antes de pré-gerar.")
+                return@setOnClickListener
+            }
+            binding.btnTtsPrewarm.isEnabled = false
+            binding.btnTtsPrewarm.text = "Gerando..."
+            svc.ttsManager.prewarmCommonPhrases(
+                onProgress = { done, total, phrase, fromCache ->
+                    val tag = if (fromCache) "cache" else "ok"
+                    binding.tvTtsStatus.text = "Pré-gerando $done/$total ($tag): \"$phrase\""
+                },
+                onComplete = { ok, failed, lastError ->
+                    binding.btnTtsPrewarm.isEnabled = true
+                    binding.btnTtsPrewarm.text = "Pré-gerar frases"
+                    refreshTtsStatusLine()
+                    val msg = if (failed == 0) {
+                        "Pré-geração concluída: $ok frases prontas para uso offline ✓"
+                    } else {
+                        "Concluído: $ok ok, $failed erro(s)${lastError?.let { " · $it" }.orEmpty()}"
+                    }
+                    toast(msg)
+                }
+            )
+        }
+
+        binding.btnTtsClearCache.setOnClickListener {
+            val svc = companionService ?: return@setOnClickListener
+            val removed = svc.ttsManager.clearCache()
+            refreshTtsStatusLine()
+            toast("Cache limpo ($removed arquivo(s)).")
+        }
+    }
+
+    private fun observeTtsStatus() {
+        ttsStatusJob?.cancel()
+        val svc = companionService ?: return
+        ttsStatusJob = lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                svc.ttsManager.status.collectLatest { status ->
+                    refreshTtsStatusLine(status)
+                }
+            }
+        }
+    }
+
+    private fun refreshTtsStatusLine(overrideStatus: String? = null) {
+        val svc = companionService
+        val base = overrideStatus ?: svc?.ttsManager?.lastStatusMessage ?: when {
+            !prefs.ttsEnabled -> "Voz Gemini: desativada"
+            prefs.geminiApiKey.isBlank() && prefs.ttsFallbackAndroid -> "Sem chave Gemini · usando voz Android pt-BR"
+            prefs.geminiApiKey.isBlank() -> "Cole sua chave da API Gemini"
+            else -> "Voz Gemini: pronta (${prefs.geminiTtsVoice})"
+        }
+        val stats = svc?.ttsManager?.getCacheStats()
+        val cacheInfo = if (stats != null) {
+            val kb = stats.totalBytes / 1024.0
+            " · Cache: ${stats.fileCount} frase(s) (${"%.0f".format(kb)} KB)"
+        } else {
+            ""
+        }
+        binding.tvTtsStatus.text = "$base$cacheInfo"
+    }
+
     private fun rebuildEqBandSliders() {
         val container = binding.eqBandsContainer
         container.removeAllViews()
@@ -1281,7 +1472,7 @@ class MainActivity : AppCompatActivity() {
             container.addView(TextView(this).apply {
                 text = "Equalizador aguardando serviço de áudio..."
                 textSize = 12f
-                setTextColor(0xFF94A3B8.toInt())
+                setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
             })
             return
         }
@@ -1291,14 +1482,14 @@ class MainActivity : AppCompatActivity() {
             val freqLabel = if (band.centerFreqHz >= 1000) "${band.centerFreqHz / 1000} kHz" else "${band.centerFreqHz} Hz"
             val label = TextView(this).apply {
                 text = "$freqLabel: ${"%.1f".format(band.currentMb / 100.0)} dB"
-                setTextColor(0xFFF8FAFC.toInt())
+                setTextColor(ObsidianTokens.ON_SURFACE)
                 textSize = 12f
             }
 
             val seek = SeekBar(this).apply {
                 max = range
                 progress = (band.currentMb - band.minMb).coerceIn(0, range)
-                progressTintList = android.content.res.ColorStateList.valueOf(0xFFECEFF4.toInt())
+                progressTintList = android.content.res.ColorStateList.valueOf(ObsidianTokens.PRIMARY)
                 thumbTintList = android.content.res.ColorStateList.valueOf(0xFFFFFFFF.toInt())
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -1320,6 +1511,128 @@ class MainActivity : AppCompatActivity() {
             container.addView(label)
             container.addView(seek)
         }
+    }
+
+    private fun setupGeminiLiveAndMcpControls() {
+        binding.switchGeminiLiveEnabled.setOnCheckedChangeListener { _, checked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            prefs.geminiLiveEnabled = checked
+            if (checked && prefs.geminiApiKey.isBlank()) {
+                toast("Configure a chave Gemini API em 'Configurar Live' ou na aba Áudio/TTS.")
+            }
+            refreshGeminiLiveMcpStatus()
+        }
+        binding.switchGeminiLiveFallbackOffline.setOnCheckedChangeListener { _, checked ->
+            if (!isSyncingUi) prefs.geminiLiveFallbackOffline = checked
+        }
+        binding.switchMcpRequireConfirmation.setOnCheckedChangeListener { _, checked ->
+            if (!isSyncingUi) prefs.mcpRequireSensitiveConfirmation = checked
+        }
+        binding.switchMcpHttpEnabled.setOnCheckedChangeListener { _, checked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            prefs.mcpHttpEnabled = checked
+            if (checked && !prefs.webServerEnabled) {
+                prefs.webServerEnabled = true
+                companionService?.webServer?.start(prefs.webServerPort)
+                binding.switchWebServer.isChecked = true
+            }
+            refreshGeminiLiveMcpStatus()
+        }
+        binding.btnConfigureGeminiLive.setOnClickListener { showGeminiLiveConfigDialog() }
+        binding.btnCopyMcpUrl.setOnClickListener {
+            val svc = companionService ?: return@setOnClickListener
+            val mcpUrl = "${svc.getLocalServerUrl().trimEnd('/')}/mcp"
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Song Plus MCP Endpoint", mcpUrl))
+            toast("Endpoint MCP copiado: $mcpUrl")
+        }
+        binding.btnTestMcp.setOnClickListener {
+            val svc = companionService ?: return@setOnClickListener
+            lifecycleScope.launch {
+                val req = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"vehicle_get_status","arguments":{}}}"""
+                val rawResp = svc.mcpServer.handleJsonRpc(req, source = "ui_test")
+                val ok = rawResp != null && !rawResp.contains("\"isError\":true") && !rawResp.contains("\"error\":")
+                binding.tvGeminiLiveMcpStatus.text = if (ok) {
+                    "MCP OK (${svc.mcpServer.listTools().size} tools · ${svc.mcpServer.listResources().size} resources)"
+                } else {
+                    "Erro MCP: ${rawResp?.take(140)}"
+                }
+                toast(if (ok) "Servidor MCP respondendo!" else "Falha ao testar MCP.")
+            }
+        }
+    }
+
+    private fun observeMcpAuditLog() {
+        mcpAuditJob?.cancel()
+        val svc = companionService ?: return
+        mcpAuditJob = lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                svc.mcpServer.auditLog.collectLatest { entries ->
+                    if (entries.isEmpty()) {
+                        binding.tvMcpAuditLog.text = "Auditoria MCP: nenhuma chamada registrada ainda."
+                    } else {
+                        val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale("pt", "BR"))
+                        binding.tvMcpAuditLog.text = entries.take(5).joinToString("\n") { e ->
+                            val icon = if (e.success) "✓" else "!"
+                            "${fmt.format(java.util.Date(e.timestampMs))} $icon [${e.source}] ${e.toolName} (${e.durationMs}ms) — ${e.resultSummary.take(64)}"
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun refreshGeminiLiveMcpStatus() {
+        val hasKey = prefs.geminiApiKey.isNotBlank()
+        val keyTxt = if (hasKey) "API Key OK" else "Sem API Key"
+        val timeoutTxt = if (prefs.geminiLiveIdleTimeoutSec == 0) "Contínuo (sem timeout)" else "${prefs.geminiLiveIdleTimeoutSec}s silêncio"
+        val mcpEndpoint = companionService?.let { "${it.getLocalServerUrl().trimEnd('/')}/mcp" } ?: "http://<IP>:${prefs.webServerPort}/mcp"
+        val mcpTxt = if (prefs.mcpHttpEnabled) "MCP HTTP ON ($mcpEndpoint)" else "MCP HTTP OFF (somente in-process)"
+        binding.tvGeminiLiveMcpStatus.text = "$keyTxt · ${prefs.geminiLiveModel} · Voz ${prefs.geminiLiveVoice} · $timeoutTxt\n$mcpTxt"
+    }
+
+    private fun showGeminiLiveConfigDialog() {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 12)
+        }
+        val etApiKey = EditText(this).apply {
+            hint = "Gemini API Key (compartilhada com TTS)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(prefs.geminiApiKey)
+        }
+        val etModel = EditText(this).apply {
+            hint = "Modelo Live (ex: models/gemini-live-1)"
+            setText(prefs.geminiLiveModel)
+        }
+        val etVoice = EditText(this).apply {
+            hint = "Voz (ex: Aoede, Kore, Puck, Charon)"
+            setText(prefs.geminiLiveVoice)
+        }
+        val etTimeout = EditText(this).apply {
+            hint = "Timeout silêncio em seg (0 = nunca fechar)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(prefs.geminiLiveIdleTimeoutSec.toString())
+        }
+        listOf(etApiKey, etModel, etVoice, etTimeout).forEach { layout.addView(it) }
+
+        AlertDialog.Builder(this)
+            .setTitle("Configurar Gemini Live")
+            .setView(ScrollView(this).apply { addView(layout) })
+            .setPositiveButton("Salvar") { _, _ ->
+                prefs.geminiApiKey = etApiKey.text.toString()
+                prefs.geminiLiveModel = etModel.text.toString()
+                prefs.geminiLiveVoice = etVoice.text.toString()
+                etTimeout.text.toString().toIntOrNull()?.let { prefs.geminiLiveIdleTimeoutSec = it }
+                if (binding.etGeminiApiKey.text?.toString() != prefs.geminiApiKey) {
+                    binding.etGeminiApiKey.setText(prefs.geminiApiKey)
+                }
+                refreshGeminiLiveMcpStatus()
+                refreshTtsStatusLine()
+                toast("Configurações Gemini Live salvas!")
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     private fun setupDiagnosticsControls() {
@@ -1356,7 +1669,7 @@ class MainActivity : AppCompatActivity() {
                     if (active) br.com.songplus.companion.R.drawable.bg_seg_active
                     else br.com.songplus.companion.R.drawable.bg_seg_inactive
                 )
-                tab.setTextColor(if (active) 0xFF0B0F17.toInt() else 0xFFCBD5E1.toInt())
+                tab.setTextColor(if (active) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT)
                 panel.visibility = if (active) android.view.View.VISIBLE else android.view.View.GONE
             }
             binding.configScrollView.post { binding.configScrollView.scrollTo(0, 0) }
@@ -1374,7 +1687,7 @@ class MainActivity : AppCompatActivity() {
                 if (active) br.com.songplus.companion.R.drawable.bg_btn_primary_obsidian
                 else br.com.songplus.companion.R.drawable.bg_btn_secondary_obsidian
             )
-            btn.setTextColor(if (active) 0xFF0B0F17.toInt() else 0xFFE2E8F0.toInt())
+            btn.setTextColor(if (active) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE)
         }
 
         val laneMode = prefs.laneAssistMode

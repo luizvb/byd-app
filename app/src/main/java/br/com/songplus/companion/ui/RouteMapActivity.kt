@@ -215,12 +215,12 @@ class RouteMapActivity : AppCompatActivity() {
                 )
             )
             tilesOverlay.setColorFilter(ColorMatrixColorFilter(matrix))
-            tilesOverlay.loadingBackgroundColor = Color.parseColor("#070B12")
-            tilesOverlay.loadingLineColor = Color.parseColor("#1E293B")
+            tilesOverlay.loadingBackgroundColor = Color.parseColor("#0B0E13")
+            tilesOverlay.loadingLineColor = Color.parseColor("#272A30")
         } else {
             tilesOverlay.setColorFilter(null)
-            tilesOverlay.loadingBackgroundColor = Color.parseColor("#1E293B")
-            tilesOverlay.loadingLineColor = Color.parseColor("#334155")
+            tilesOverlay.loadingBackgroundColor = Color.parseColor("#272A30")
+            tilesOverlay.loadingLineColor = Color.parseColor("#2E3036")
         }
         binding.osmMapView.invalidate()
     }
@@ -353,7 +353,7 @@ class RouteMapActivity : AppCompatActivity() {
                 binding.btnToggleTracking.setBackgroundResource(
                     if (recording) R.drawable.bg_seg_warm_active else R.drawable.bg_seg_active
                 )
-                binding.btnToggleTracking.setTextColor(Color.parseColor("#0B0F17"))
+                binding.btnToggleTracking.setTextColor(Color.parseColor("#003824"))
             }
         }
 
@@ -478,7 +478,7 @@ class RouteMapActivity : AppCompatActivity() {
     private fun updateMetricChips() {
         fun style(view: TextView, selected: Boolean) {
             view.setBackgroundResource(if (selected) R.drawable.bg_seg_active else R.drawable.bg_seg_inactive)
-            view.setTextColor(if (selected) Color.parseColor("#0B0F17") else Color.parseColor("#CBD5E1"))
+            view.setTextColor(if (selected) Color.parseColor("#003824") else Color.parseColor("#A9ABB2"))
         }
         style(binding.chipMetricConsumption, activeMetric == RouteColorMetric.CONSUMPTION)
         style(binding.chipMetricSlope, activeMetric == RouteColorMetric.SLOPE)
@@ -497,7 +497,7 @@ class RouteMapActivity : AppCompatActivity() {
 
     private fun updateFollowAndThemeButtons() {
         binding.btnMapFollow.setBackgroundResource(if (followCar) R.drawable.bg_seg_active else R.drawable.bg_seg_container)
-        binding.btnMapFollow.setTextColor(if (followCar) Color.parseColor("#0B0F17") else Color.parseColor("#CBD5E1"))
+        binding.btnMapFollow.setTextColor(if (followCar) Color.parseColor("#003824") else Color.parseColor("#A9ABB2"))
         binding.btnMapTheme.text = if (darkTiles) "Mapa Escuro" else "Mapa Claro"
     }
 
@@ -553,7 +553,7 @@ class RouteMapActivity : AppCompatActivity() {
             val endMarker = buildCircleMarker(
                 map = map,
                 point = GeoPoint(end.latitude, end.longitude),
-                fillColor = Color.parseColor("#00D4FF"),
+                fillColor = Color.parseColor("#38BDF8"),
                 strokeColor = Color.WHITE,
                 sizePx = 26,
                 title = if (viewingLiveSession) "Posição atual" else "Fim da rota"
@@ -731,7 +731,7 @@ class RouteMapActivity : AppCompatActivity() {
             binding.tvPointHeader.text = "Ponto selecionado"
             binding.tvPointConsumptionBig.text = "--"
             binding.tvPointSlopeBig.text = "Inclinação: --"
-            binding.tvPointSlopeBig.setTextColor(Color.parseColor("#94A3B8"))
+            binding.tvPointSlopeBig.setTextColor(Color.parseColor("#A9ABB2"))
             binding.tvPointDetails.text =
                 "Ative \"● Rastrear\" para coletar localização GPS, altitude, inclinação e consumo em tempo real."
             return
@@ -748,11 +748,11 @@ class RouteMapActivity : AppCompatActivity() {
         binding.tvPointSlopeBig.text = slopeTxt
         binding.tvPointSlopeBig.setTextColor(
             when {
-                p.slopePercent == null -> Color.parseColor("#94A3B8")
+                p.slopePercent == null -> Color.parseColor("#A9ABB2")
                 p.slopePercent >= 6f -> Color.parseColor("#F43F5E")
                 p.slopePercent >= 2.5f -> Color.parseColor("#F59E0B")
                 p.slopePercent <= -2.5f -> Color.parseColor("#38BDF8")
-                else -> Color.parseColor("#34D399")
+                else -> Color.parseColor("#4EDEA3")
             }
         )
 

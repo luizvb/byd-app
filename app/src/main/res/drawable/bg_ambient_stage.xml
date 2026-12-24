@@ -1,26 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Deep charcoal obsidian studio base -->
-    <item>
-        <shape android:shape="rectangle">
-            <gradient
-                android:angle="270"
-                android:centerColor="#0E1218"
-                android:endColor="#090C11"
-                android:startColor="#07090E"
-                android:type="linear" />
-        </shape>
-    </item>
-    <!-- Subtle warm champagne horizon glow behind the white 2024 Song Plus DM-i -->
-    <item>
-        <shape android:shape="rectangle">
-            <gradient
-                android:centerX="0.50"
-                android:centerY="0.44"
-                android:endColor="#0007090E"
-                android:gradientRadius="52%p"
-                android:startColor="#48B89468"
-                android:type="radial" />
-        </shape>
-    </item>
-</layer-list>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <!-- Calm carbon-graphite surface (no glare, no radial fog) -->
+    <solid android:color="@color/obsidian_surface" />
+</shape>

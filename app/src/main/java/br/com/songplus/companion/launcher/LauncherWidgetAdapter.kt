@@ -25,6 +25,8 @@ import br.com.songplus.companion.databinding.ItemLauncherWidgetBinding
 import com.google.android.material.switchmaterial.SwitchMaterial
 import java.util.Collections
 
+import br.com.songplus.companion.ui.ObsidianTokens
+
 class LauncherWidgetAdapter(
     private val context: Context,
     val items: MutableList<WidgetInstance>,
@@ -84,7 +86,7 @@ class LauncherWidgetAdapter(
         val widget = items[position]
         val b = holder.binding
 
-        val accent = runCatching { Color.parseColor(widget.accentHex) }.getOrDefault(0xFF38BDF8.toInt())
+        val accent = runCatching { Color.parseColor(widget.accentHex) }.getOrDefault(ObsidianTokens.PRIMARY)
         b.accentBar.backgroundTintList = ColorStateList.valueOf(accent)
         b.tvWidgetTitle.text = widget.title
 
@@ -149,7 +151,7 @@ class LauncherWidgetAdapter(
     private fun bindEconomy(container: LinearLayout) {
         val s = callbacks.getSnapshot()
         container.addView(
-            infoText("EV ${s.evRangeKm} km · ${"%.1f".format(s.consumptionKwhPer100)} kWh/100km · ${s.evHevMode}", 0xFF94A3B8.toInt())
+            infoText("EV ${s.evRangeKm} km · ${"%.1f".format(s.consumptionKwhPer100)} kWh/100km · ${s.evHevMode}", ObsidianTokens.ON_SURFACE_VARIANT)
         )
         container.addView(switchRow("Modo Eco ao ligar", prefs.ecoModeEnabled) { checked ->
             prefs.ecoModeEnabled = checked
@@ -165,7 +167,7 @@ class LauncherWidgetAdapter(
 
     private fun bindDriveModes(container: LinearLayout) {
         fun brakeLabel(): String = if (prefs.brakeFeel.equals("Sport", ignoreCase = true)) "Sport" else "Normal"
-        val status = infoText("Modo: ${prefs.driveMode} · Dir: ${prefs.steeringFeel} · Freio: ${brakeLabel()}", 0xFF94A3B8.toInt())
+        val status = infoText("Modo: ${prefs.driveMode} · Dir: ${prefs.steeringFeel} · Freio: ${brakeLabel()}", ObsidianTokens.ON_SURFACE_VARIANT)
         container.addView(status)
 
         val row = LinearLayout(context).apply {
@@ -177,7 +179,7 @@ class LauncherWidgetAdapter(
             modeButtons.forEach { (m, btn) ->
                 val active = m.equals(activeMode, ignoreCase = true)
                 btn.setBackgroundResource(if (active) R.drawable.bg_btn_primary_obsidian else R.drawable.bg_btn_secondary_obsidian)
-                btn.setTextColor(if (active) 0xFF0B0F17.toInt() else 0xFFE2E8F0.toInt())
+                btn.setTextColor(if (active) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE)
             }
         }
         listOf("Eco" to VehicleAction.DRIVE_MODE_ECO, "Normal" to VehicleAction.DRIVE_MODE_NORMAL, "Sport" to VehicleAction.DRIVE_MODE_SPORT).forEachIndexed { idx, (mode, action) ->
@@ -196,7 +198,7 @@ class LauncherWidgetAdapter(
         }
         container.addView(row)
 
-        container.addView(infoText("Sistema de Freio", 0xFF94A3B8.toInt()))
+        container.addView(infoText("Sistema de Freio", ObsidianTokens.ON_SURFACE_VARIANT))
         val brakeRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(2), 0, dp(4))
@@ -206,7 +208,7 @@ class LauncherWidgetAdapter(
             brakeButtons.forEach { (b, btn) ->
                 val active = b.equals(activeBrake, ignoreCase = true)
                 btn.setBackgroundResource(if (active) R.drawable.bg_btn_primary_obsidian else R.drawable.bg_btn_secondary_obsidian)
-                btn.setTextColor(if (active) 0xFF0B0F17.toInt() else 0xFFE2E8F0.toInt())
+                btn.setTextColor(if (active) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE)
             }
         }
         listOf("Normal" to VehicleAction.BRAKE_COMFORT, "Sport" to VehicleAction.BRAKE_SPORT).forEachIndexed { idx, (feel, action) ->
@@ -232,7 +234,7 @@ class LauncherWidgetAdapter(
             mode.equals("Manutencao", true) || mode.equals("Manutenção", true) -> "Manutenção"
             else -> "Off"
         }
-        val status = infoText("Faixa: ${modeLabel(prefs.laneAssistMode)} · Assist.: ${prefs.laneAssistFeel}", 0xFF94A3B8.toInt())
+        val status = infoText("Faixa: ${modeLabel(prefs.laneAssistMode)} · Assist.: ${prefs.laneAssistFeel}", ObsidianTokens.ON_SURFACE_VARIANT)
         container.addView(status)
 
         val modeRow = LinearLayout(context).apply {
@@ -244,7 +246,7 @@ class LauncherWidgetAdapter(
             modeButtons.forEach { (key, btn) ->
                 val isActive = key.equals(active, ignoreCase = true)
                 btn.setBackgroundResource(if (isActive) R.drawable.bg_btn_primary_obsidian else R.drawable.bg_btn_secondary_obsidian)
-                btn.setTextColor(if (isActive) 0xFF0B0F17.toInt() else 0xFFE2E8F0.toInt())
+                btn.setTextColor(if (isActive) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE)
             }
         }
         listOf(
@@ -275,7 +277,7 @@ class LauncherWidgetAdapter(
             feelButtons.forEach { (key, btn) ->
                 val isActive = key.equals(active, ignoreCase = true)
                 btn.setBackgroundResource(if (isActive) R.drawable.bg_btn_primary_obsidian else R.drawable.bg_btn_secondary_obsidian)
-                btn.setTextColor(if (isActive) 0xFF0B0F17.toInt() else 0xFFE2E8F0.toInt())
+                btn.setTextColor(if (isActive) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE)
             }
         }
         listOf(
@@ -299,7 +301,7 @@ class LauncherWidgetAdapter(
 
     private fun bindSensors(container: LinearLayout) {
         val s = callbacks.getSnapshot()
-        container.addView(infoText("TPMS: ${s.tpmsPsi.joinToString("/")} PSI · Ext ${s.outsideTempC}°C", 0xFFF8FAFC.toInt()))
+        container.addView(infoText("TPMS: ${s.tpmsPsi.joinToString("/")} PSI · Ext ${s.outsideTempC}°C", ObsidianTokens.ON_SURFACE))
         container.addView(switchRow("Ponto Cego (BSD)", prefs.blindSpotEnabled) { prefs.blindSpotEnabled = it })
         container.addView(switchRow("Estacionamento", prefs.parkingSensorsEnabled) { prefs.parkingSensorsEnabled = it })
     }
@@ -334,7 +336,7 @@ class LauncherWidgetAdapter(
     }
 
     private fun bindAudioBass(container: LinearLayout) {
-        val label = infoText("Bass Boost: ${prefs.bassBoostStrength / 10}% (${prefs.eqPreset})", 0xFFE2E8F0.toInt())
+        val label = infoText("Bass Boost: ${prefs.bassBoostStrength / 10}% (${prefs.eqPreset})", ObsidianTokens.ON_SURFACE)
         container.addView(switchRow("Bass & EQ Global", prefs.eqEnabled) {
             callbacks.onEqToggleChanged(it)
         })
@@ -342,7 +344,7 @@ class LauncherWidgetAdapter(
         container.addView(SeekBar(context).apply {
             max = 1000
             progress = prefs.bassBoostStrength
-            progressTintList = ColorStateList.valueOf(0xFFECEFF4.toInt())
+            progressTintList = ColorStateList.valueOf(ObsidianTokens.PRIMARY)
             thumbTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -362,7 +364,7 @@ class LauncherWidgetAdapter(
         container.addView(
             infoText(
                 "A/C: ${s.climateShortLabel()} · $cycleShort · Bancos: ${s.seatShortLabel()}",
-                0xFFE2E8F0.toInt()
+                ObsidianTokens.ON_SURFACE
             )
         )
         container.addView(switchRow("Hot Day Start (≥ ${prefs.hotDayTempThresholdC}°C: A/C Max + fresta)", prefs.hotDayStartEnabled) {
@@ -393,11 +395,11 @@ class LauncherWidgetAdapter(
         } else {
             "SoC ${s.socPercent}% · EV ${s.evRangeKm} km · Total ${s.totalRangeKm} km · ${"%.1f".format(s.consumptionKwhPer100)} kWh/100"
         }
-        container.addView(infoText(mainLine, 0xFFF8FAFC.toInt()))
+        container.addView(infoText(mainLine, ObsidianTokens.ON_SURFACE))
         container.addView(
             infoText(
                 "Viagens: ${totals?.tripCount ?: 0} · Economia vs gas.: R$ ${"%.2f".format(totals?.totalSavingsBrl ?: 0f)} · SOH: $sohTxt",
-                0xFF94A3B8.toInt()
+                ObsidianTokens.ON_SURFACE_VARIANT
             )
         )
     }
@@ -408,7 +410,7 @@ class LauncherWidgetAdapter(
             callbacks.onToggleSentry(it)
         })
         container.addView(
-            infoText("Corte bateria: ≤${prefs.sentryMinBatteryPercent}% · Clipes: ${callbacks.getClipsCount()}", 0xFF94A3B8.toInt())
+            infoText("Corte bateria: ≤${prefs.sentryMinBatteryPercent}% · Clipes: ${callbacks.getClipsCount()}", ObsidianTokens.ON_SURFACE_VARIANT)
         )
     }
 
@@ -419,11 +421,11 @@ class LauncherWidgetAdapter(
         })
         val mqttTxt = if (prefs.mqttEnabled) "ON" else "OFF"
         val tgTxt = if (prefs.telegramAlertsEnabled) "ON" else "OFF"
-        container.addView(infoText("MQTT/HA: $mqttTxt · Telegram: $tgTxt", 0xFF94A3B8.toInt()))
+        container.addView(infoText("MQTT/HA: $mqttTxt · Telegram: $tgTxt", ObsidianTokens.ON_SURFACE_VARIANT))
     }
 
     private fun bindCarPlayProjection(container: LinearLayout) {
-        container.addView(infoText("Receptores CarPlay / Android Auto (DiPlay/DiAuto/CarLink)", 0xFF94A3B8.toInt()))
+        container.addView(infoText("Receptores CarPlay / Android Auto (DiPlay/DiAuto/CarLink)", ObsidianTokens.ON_SURFACE_VARIANT))
         container.addView(compactOutlinedButton("Detectar CarPlay / AA") {
             callbacks.onDetectCarPlay()
         })
@@ -453,7 +455,7 @@ class LauncherWidgetAdapter(
         SwitchMaterial(context).apply {
             text = label
             isChecked = checked
-            setTextColor(0xFFF8FAFC.toInt())
+            setTextColor(ObsidianTokens.ON_SURFACE)
             textSize = 12f
             trackTintList = ContextCompat.getColorStateList(context, R.color.switch_track_obsidian)
             thumbTintList = ContextCompat.getColorStateList(context, R.color.switch_thumb_obsidian)
@@ -469,7 +471,7 @@ class LauncherWidgetAdapter(
             textSize = 12f
             setTypeface(typeface, Typeface.BOLD)
             setBackgroundResource(if (primary) R.drawable.bg_btn_primary_obsidian else R.drawable.bg_btn_secondary_obsidian)
-            setTextColor(if (primary) 0xFF0B0F17.toInt() else 0xFFE2E8F0.toInt())
+            setTextColor(if (primary) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE)
             setPadding(dp(12), dp(8), dp(12), dp(8))
             isClickable = true
             isFocusable = true

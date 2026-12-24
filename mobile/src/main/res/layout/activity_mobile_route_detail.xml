@@ -9,7 +9,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#B3070B12"
+        android:background="@color/obsidian_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:padding="12dp">
@@ -46,7 +46,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#F00B121F"
+        android:background="@color/obsidian_surface_card"
         android:orientation="vertical"
         android:padding="12dp">
 

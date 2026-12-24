@@ -16,19 +16,19 @@ enum class WidgetType(
         defaultTitle = "Economia & Energia",
         description = "Modo Eco, consumo médio, autonomia e regeneração",
         defaultSpan = 1,
-        defaultAccentHex = "#22C55E"
+        defaultAccentHex = "#4EDEA3"
     ),
     DRIVE_MODES(
         defaultTitle = "Modos de Condução",
         description = "Eco / Normal / Sport + direção e freio",
         defaultSpan = 1,
-        defaultAccentHex = "#00D4FF"
+        defaultAccentHex = "#4EDEA3"
     ),
     LANE_KEEP(
         defaultTitle = "Assistente de Faixa",
         description = "LKA / LDW / Alerta de saída de faixa",
         defaultSpan = 1,
-        defaultAccentHex = "#22C55E"
+        defaultAccentHex = "#4EDEA3"
     ),
     SENSORS(
         defaultTitle = "Sensores",
@@ -46,7 +46,7 @@ enum class WidgetType(
         defaultTitle = "Split Waze + YouTube",
         description = "Múltiplos presets de tela dividida livre",
         defaultSpan = 1,
-        defaultAccentHex = "#00D4FF"
+        defaultAccentHex = "#38BDF8"
     ),
     AUDIO_BASS(
         defaultTitle = "Bass Booster & EQ",
@@ -64,7 +64,7 @@ enum class WidgetType(
         defaultTitle = "Telemetria, Viagens & SOH",
         description = "Resumo de viagens, economia DM-i e saúde da bateria",
         defaultSpan = 2,
-        defaultAccentHex = "#10B981"
+        defaultAccentHex = "#4EDEA3"
     ),
     SENTRY_DASHCAM(
         defaultTitle = "Dashcam & Sentinela",
@@ -88,7 +88,7 @@ enum class WidgetType(
         defaultTitle = "Voz, Backup & OTA",
         description = "Comandos PT-BR, backup JSON e checar atualizações",
         defaultSpan = 1,
-        defaultAccentHex = "#FBBF24"
+        defaultAccentHex = "#FFB95F"
     )
 }
 

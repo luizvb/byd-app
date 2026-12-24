@@ -179,13 +179,13 @@ object InstalledAppsCatalog {
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(12), dp(18), dp(8))
-            setBackgroundColor(Color.parseColor("#131720"))
+            setBackgroundColor(Color.parseColor("#1D2025"))
         }
 
         val etSearch = EditText(context).apply {
             hint = "Buscar por nome ou pacote (ex: Waze, Netflix, BYD)..."
-            setHintTextColor(Color.parseColor("#64748B"))
-            setTextColor(Color.parseColor("#F8FAFC"))
+            setHintTextColor(Color.parseColor("#75777D"))
+            setTextColor(Color.parseColor("#E1E2E9"))
             textSize = 13.5f
             isSingleLine = true
             setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -197,7 +197,7 @@ object InstalledAppsCatalog {
 
         val cbAll = CheckBox(context).apply {
             text = "Mostrar todos os pacotes instalados (incl. sistema / BYD)"
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextColor(Color.parseColor("#A9ABB2"))
             textSize = 12f
             setPadding(dp(4), dp(6), dp(4), dp(6))
         }
@@ -206,7 +206,7 @@ object InstalledAppsCatalog {
         ).apply { topMargin = dp(4) })
 
         val tvCount = TextView(context).apply {
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.parseColor("#A9ABB2"))
             textSize = 11f
             setPadding(dp(2), dp(2), dp(2), dp(6))
         }
@@ -231,14 +231,14 @@ object InstalledAppsCatalog {
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                         addView(TextView(context).apply {
                             tag = "label"
-                            setTextColor(Color.parseColor("#F8FAFC"))
+                            setTextColor(Color.parseColor("#E1E2E9"))
                             textSize = 13.5f
                             setTypeface(typeface, Typeface.BOLD)
                             maxLines = 1
                         })
                         addView(TextView(context).apply {
                             tag = "pkg"
-                            setTextColor(Color.parseColor("#94A3B8"))
+                            setTextColor(Color.parseColor("#A9ABB2"))
                             textSize = 11f
                             maxLines = 1
                         })
@@ -282,9 +282,9 @@ object InstalledAppsCatalog {
                     entry.isSystemApp -> {
                         badge.visibility = View.VISIBLE
                         badge.text = "Sistema"
-                        badge.setTextColor(Color.parseColor("#94A3B8"))
+                        badge.setTextColor(Color.parseColor("#A9ABB2"))
                         badge.background = GradientDrawable().apply {
-                            setColor(Color.parseColor("#1E293B"))
+                            setColor(Color.parseColor("#272A30"))
                             cornerRadius = dp(8).toFloat()
                         }
                     }
@@ -342,8 +342,8 @@ object InstalledAppsCatalog {
             builder.setNeutralButton("Digitar pacote") { _, _ ->
                 val input = EditText(context).apply {
                     hint = "ex: com.netflix.mediaclient"
-                    setTextColor(Color.parseColor("#F8FAFC"))
-                    setHintTextColor(Color.parseColor("#64748B"))
+                    setTextColor(Color.parseColor("#E1E2E9"))
+                    setHintTextColor(Color.parseColor("#75777D"))
                     setSingleLine()
                 }
                 AlertDialog.Builder(context)

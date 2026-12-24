@@ -566,7 +566,7 @@ object RouteGeometry {
                 when {
                     // Regen / negative power or negative kWh/100km -> electric cyan
                     (point.elecKwhPer100Km != null && point.elecKwhPer100Km < -0.5f) ||
-                        (point.powerKw != null && point.powerKw < -1.5f) -> Color.parseColor("#00D4FF")
+                        (point.powerKw != null && point.powerKw < -1.5f) -> Color.parseColor("#38BDF8")
                     // Fuel economy available
                     point.kmPerL != null && point.kmPerL > 0.1f -> when {
                         point.kmPerL >= 20f -> Color.parseColor("#22C55E")
@@ -592,9 +592,9 @@ object RouteGeometry {
             }
 
             RouteColorMetric.SLOPE -> {
-                val s = point.slopePercent ?: return Color.parseColor("#64748B")
+                val s = point.slopePercent ?: return Color.parseColor("#75777D")
                 when {
-                    s <= -7f -> Color.parseColor("#00D4FF")   // steep downhill (high regen)
+                    s <= -7f -> Color.parseColor("#38BDF8")   // steep downhill (high regen)
                     s <= -2.5f -> Color.parseColor("#38BDF8") // moderate downhill
                     s < 2.5f -> Color.parseColor("#22C55E")   // flat
                     s < 6f -> Color.parseColor("#F59E0B")     // moderate uphill
@@ -604,9 +604,9 @@ object RouteGeometry {
             }
 
             RouteColorMetric.POWER_KW -> {
-                val kw = point.powerKw ?: return Color.parseColor("#64748B")
+                val kw = point.powerKw ?: return Color.parseColor("#75777D")
                 when {
-                    kw < -10f -> Color.parseColor("#00D4FF")
+                    kw < -10f -> Color.parseColor("#38BDF8")
                     kw < -1f -> Color.parseColor("#38BDF8")
                     kw <= 15f -> Color.parseColor("#22C55E")
                     kw <= 45f -> Color.parseColor("#F59E0B")
@@ -625,7 +625,7 @@ object RouteGeometry {
             }
 
             RouteColorMetric.SOC -> {
-                val soc = point.socExactPercent ?: return Color.parseColor("#64748B")
+                val soc = point.socExactPercent ?: return Color.parseColor("#75777D")
                 when {
                     soc >= 60f -> Color.parseColor("#22C55E")
                     soc >= 35f -> Color.parseColor("#84CC16")

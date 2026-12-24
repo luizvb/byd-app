@@ -96,7 +96,7 @@ class ClimateAndSeatsDialog(
             stylePill(binding.btnAcSyncDual, !s.acDualZone, R.drawable.bg_seg_active, R.drawable.bg_seg_container)
             binding.tvPassZoneModeBadge.text = if (s.acDualZone) "DUAL" else "SYNC"
             binding.tvPassZoneModeBadge.setTextColor(
-                if (s.acDualZone) Color.parseColor("#F59E0B") else Color.parseColor("#38BDF8")
+                if (s.acDualZone) ObsidianTokens.SECONDARY else ObsidianTokens.EV_CYAN
             )
 
             updatingSeek = true
@@ -344,20 +344,21 @@ class ClimateAndSeatsDialog(
 
     private fun styleSeatRow(buttons: List<TextView>, activeLevel: Int, isCool: Boolean) {
         val activeBg = if (isCool) R.drawable.bg_seg_cool_active else R.drawable.bg_seg_warm_active
+        val activeFg = if (isCool) ObsidianTokens.ON_EV_CYAN else ObsidianTokens.ON_SECONDARY
         buttons.forEachIndexed { lvl, tv ->
             val isSelected = activeLevel.coerceIn(0, 2) == lvl
             when {
                 isSelected && lvl == 0 -> {
                     tv.setBackgroundResource(R.drawable.bg_seg_active)
-                    tv.setTextColor(Color.parseColor("#0B0F17"))
+                    tv.setTextColor(ObsidianTokens.ON_PRIMARY)
                 }
                 isSelected -> {
                     tv.setBackgroundResource(activeBg)
-                    tv.setTextColor(Color.parseColor("#0B0F17"))
+                    tv.setTextColor(activeFg)
                 }
                 else -> {
                     tv.setBackgroundResource(R.drawable.bg_seg_inactive)
-                    tv.setTextColor(Color.parseColor("#CBD5E1"))
+                    tv.setTextColor(ObsidianTokens.ON_SURFACE_VARIANT)
                 }
             }
         }
@@ -365,7 +366,12 @@ class ClimateAndSeatsDialog(
 
     private fun stylePill(view: TextView, active: Boolean, activeBg: Int, inactiveBg: Int) {
         view.setBackgroundResource(if (active) activeBg else inactiveBg)
-        view.setTextColor(if (active) Color.parseColor("#0B0F17") else Color.parseColor("#CBD5E1"))
+        val activeFg = when (activeBg) {
+            R.drawable.bg_seg_cool_active -> ObsidianTokens.ON_EV_CYAN
+            R.drawable.bg_seg_warm_active -> ObsidianTokens.ON_SECONDARY
+            else -> ObsidianTokens.ON_PRIMARY
+        }
+        view.setTextColor(if (active) activeFg else ObsidianTokens.ON_SURFACE_VARIANT)
     }
 
     private fun formatTemp(tempC: Int): String = when {
@@ -386,7 +392,7 @@ class ClimateAndSeatsDialog(
         val tv = TextView(context).apply {
             text = catalog
             textSize = 11.5f
-            setTextColor(Color.parseColor("#E2E8F0"))
+            setTextColor(Color.parseColor("#E1E2E9"))
             setPadding(dp(18), dp(12), dp(18), dp(12))
             setTextIsSelectable(true)
         }

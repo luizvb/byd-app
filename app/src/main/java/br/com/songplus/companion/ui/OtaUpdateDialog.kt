@@ -78,7 +78,7 @@ object OtaUpdateDialog {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(20), dp(22), dp(18))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#0F172A"))
+                setColor(Color.parseColor("#1D2025"))
                 cornerRadius = dp(18).toFloat()
                 setStroke(dp(1), Color.parseColor("#243247"))
             }
@@ -86,7 +86,7 @@ object OtaUpdateDialog {
 
         val titleView = TextView(activity).apply {
             text = "Atualização disponível · v${release.latestVersion}"
-            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextColor(Color.parseColor("#E1E2E9"))
             textSize = 18f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
@@ -114,15 +114,15 @@ object OtaUpdateDialog {
                 bottomMargin = dp(10)
             }
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#0B1120"))
+                setColor(Color.parseColor("#191C21"))
                 cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.parseColor("#1E293B"))
+                setStroke(dp(1), Color.parseColor("#272A30"))
             }
             setPadding(dp(14), dp(10), dp(14), dp(10))
         }
         val notesView = TextView(activity).apply {
             text = release.releaseNotes.ifBlank { "Melhorias gerais e correções de estabilidade." }
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextColor(Color.parseColor("#A9ABB2"))
             textSize = 12.5f
             maxLines = 12
         }
@@ -131,7 +131,7 @@ object OtaUpdateDialog {
 
         val storageNote = TextView(activity).apply {
             text = "Espaço otimizado: o download anterior é apagado antes de baixar e após a instalação."
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.parseColor("#A9ABB2"))
             textSize = 11.5f
             setPadding(0, 0, 0, dp(10))
         }
@@ -139,7 +139,7 @@ object OtaUpdateDialog {
 
         val statusView = TextView(activity).apply {
             text = ""
-            setTextColor(Color.parseColor("#E2E8F0"))
+            setTextColor(Color.parseColor("#E1E2E9"))
             textSize = 12.5f
             visibility = View.GONE
             setPadding(0, dp(2), 0, dp(6))
@@ -166,14 +166,14 @@ object OtaUpdateDialog {
 
         val btnSecondary = MaterialButton(activity).apply {
             text = "Agora não"
-            setTextColor(Color.parseColor("#CBD5E1"))
-            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#1E293B"))
+            setTextColor(Color.parseColor("#A9ABB2"))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#272A30"))
             cornerRadius = dp(10)
         }
 
         val btnPrimary = MaterialButton(activity).apply {
             text = if (release.apkDownloadUrl.isNotBlank()) "Baixar e instalar" else "Abrir release"
-            setTextColor(Color.parseColor("#0B0F17"))
+            setTextColor(Color.parseColor("#003824"))
             backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#38BDF8"))
             cornerRadius = dp(10)
             layoutParams = LinearLayout.LayoutParams(

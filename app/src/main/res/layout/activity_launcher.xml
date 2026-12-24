@@ -5,10 +5,11 @@
     android:background="@drawable/bg_ambient_stage"
     android:orientation="vertical">
 
-    <!-- Slim Translucent Luxury Top Bar -->
+    <!-- Unified Obsidian Top Status & Navigation Bar -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="52dp"
+        android:layout_height="56dp"
+        android:background="@color/obsidian_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="18dp">
@@ -28,7 +29,7 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="Boa noite, Motorista"
-                android:textColor="#F1F5F9"
+                android:textColor="@color/obsidian_on_surface"
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
@@ -39,7 +40,7 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="Estacionado · P · Song Plus DM-i"
-                android:textColor="#94A3B8"
+                android:textColor="@color/obsidian_on_surface_variant"
                 android:textSize="11sp" />
         </LinearLayout>
 
@@ -56,7 +57,7 @@
                 android:layout_height="wrap_content"
                 android:format12Hour="HH:mm"
                 android:format24Hour="HH:mm"
-                android:textColor="#F8FAFC"
+                android:textColor="@color/obsidian_on_surface"
                 android:textSize="23sp"
                 android:textStyle="normal" />
 
@@ -66,7 +67,7 @@
                 android:layout_height="wrap_content"
                 android:letterSpacing="0.08"
                 android:text="QUARTA-FEIRA · 23 DEZEMBRO"
-                android:textColor="#94A3B8"
+                android:textColor="@color/obsidian_on_surface_variant"
                 android:textSize="9.5sp" />
         </LinearLayout>
 
@@ -84,7 +85,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="8dp"
                 android:text="31°C"
-                android:textColor="#E2E8F0"
+                android:textColor="@color/obsidian_on_surface"
                 android:textSize="13sp"
                 android:textStyle="bold" />
 
@@ -97,7 +98,7 @@
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="5dp"
                 android:text="P1 ▾"
-                android:textColor="#CBD5E1"
+                android:textColor="@color/obsidian_on_surface_variant"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
@@ -110,7 +111,7 @@
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="5dp"
                 android:text="Mapa"
-                android:textColor="#38BDF8"
+                android:textColor="@color/obsidian_ev_cyan"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
@@ -123,7 +124,7 @@
                 android:paddingHorizontal="11dp"
                 android:paddingVertical="5dp"
                 android:text="Widgets"
-                android:textColor="#F8FAFC"
+                android:textColor="@color/obsidian_on_surface"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
@@ -136,7 +137,7 @@
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="5dp"
                 android:text="Editar"
-                android:textColor="#CBD5E1"
+                android:textColor="@color/obsidian_on_surface_variant"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
@@ -169,7 +170,7 @@
                 android:paddingHorizontal="9dp"
                 android:paddingVertical="5dp"
                 android:text="BYD"
-                android:textColor="#94A3B8"
+                android:textColor="@color/obsidian_on_surface_variant"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
@@ -181,11 +182,16 @@
                 android:paddingHorizontal="11dp"
                 android:paddingVertical="5dp"
                 android:text="Config"
-                android:textColor="#0B0F17"
+                android:textColor="@color/obsidian_on_primary"
                 android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/obsidian_outline_variant" />
 
     <!-- Main Switchable Content: 1) Luxury 3-Column DM-i Cockpit  2) Customizable Widgets & ADAS Board -->
     <FrameLayout
@@ -201,7 +207,7 @@
             android:baselineAligned="false"
             android:orientation="horizontal"
             android:paddingHorizontal="18dp"
-            android:paddingTop="4dp"
+            android:paddingTop="12dp"
             android:paddingBottom="12dp">
 
             <!-- LEFT COLUMN (~33%): AUTONOMY HERO + CONSUMPTION km/L + TPMS + NAV/APPS -->
@@ -218,9 +224,9 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="10dp"
+                    android:background="@drawable/bg_luxury_card"
                     android:orientation="vertical"
-                    android:paddingHorizontal="4dp"
-                    android:paddingTop="2dp">
+                    android:padding="13dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -233,9 +239,10 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:fontFamily="sans-serif-light"
+                            android:fontFeatureSettings="tnum"
                             android:includeFontPadding="false"
                             android:text="887"
-                            android:textColor="#F8FAFC"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="54sp" />
 
                         <TextView
@@ -244,7 +251,7 @@
                             android:layout_marginStart="6dp"
                             android:layout_marginBottom="8dp"
                             android:text="km"
-                            android:textColor="#94A3B8"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="17sp" />
 
                         <View
@@ -261,7 +268,7 @@
                             android:paddingHorizontal="9dp"
                             android:paddingVertical="4dp"
                             android:text="Painel km/L ↗"
-                            android:textColor="#38BDF8"
+                            android:textColor="@color/obsidian_ev_cyan"
                             android:textSize="10.5sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -272,7 +279,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
                         android:text="Elétrico 6 km · Combustível 881 km"
-                        android:textColor="#CBD5E1"
+                        android:textColor="@color/obsidian_on_surface_variant"
                         android:textSize="12.5sp" />
 
                     <!-- Thin Dual EV + Fuel Bar -->
@@ -280,7 +287,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="4dp"
                         android:layout_marginTop="7dp"
-                        android:background="#26FFFFFF"
+                        android:background="@color/obsidian_surface_highest"
                         android:orientation="horizontal">
 
                         <View
@@ -288,7 +295,7 @@
                             android:layout_width="0dp"
                             android:layout_height="match_parent"
                             android:layout_weight="18"
-                            android:background="#38BDF8" />
+                            android:background="@color/obsidian_ev_cyan" />
 
                         <View
                             android:id="@+id/barFuelProgress"
@@ -296,7 +303,7 @@
                             android:layout_height="match_parent"
                             android:layout_marginStart="2dp"
                             android:layout_weight="74"
-                            android:background="#D4B483" />
+                            android:background="@color/obsidian_secondary" />
 
                         <View
                             android:id="@+id/barEmptyProgress"
@@ -312,7 +319,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
                         android:text="Bateria 18% (18,5%) · Tanque 92% (55,2 L)"
-                        android:textColor="#94A3B8"
+                        android:textColor="@color/obsidian_on_surface_variant"
                         android:textSize="11sp" />
                 </LinearLayout>
 
@@ -337,8 +344,8 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="Consumo"
-                            android:textColor="#CBD5E1"
+                            android:text="Consumo ↗"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="12.5sp"
                             android:textStyle="bold" />
 
@@ -350,7 +357,7 @@
                             android:paddingHorizontal="8dp"
                             android:paddingVertical="3dp"
                             android:text="km/L ⇄"
-                            android:textColor="#E2E8F0"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="10.5sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -372,15 +379,17 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="Agora"
-                                android:textColor="#94A3B8"
+                                android:textColor="@color/obsidian_on_surface_variant"
                                 android:textSize="10.5sp" />
 
                             <TextView
                                 android:id="@+id/tvConsumptionNow"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
+                                android:fontFamily="monospace"
+                                android:fontFeatureSettings="tnum"
                                 android:text="19,2 km/L"
-                                android:textColor="#F8FAFC"
+                                android:textColor="@color/obsidian_on_surface"
                                 android:textSize="22sp"
                                 android:textStyle="bold" />
                         </LinearLayout>
@@ -396,7 +405,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="R$ 0,32/km"
-                                android:textColor="#34D399"
+                                android:textColor="@color/obsidian_primary"
                                 android:textSize="12sp"
                                 android:textStyle="bold" />
 
@@ -405,7 +414,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="14,2 kWh/100km"
-                                android:textColor="#94A3B8"
+                                android:textColor="@color/obsidian_on_surface_variant"
                                 android:textSize="10.5sp" />
                         </LinearLayout>
                     </LinearLayout>
@@ -433,7 +442,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="Esta viagem"
-                                android:textColor="#94A3B8"
+                                android:textColor="@color/obsidian_on_surface_variant"
                                 android:textSize="10sp" />
 
                             <TextView
@@ -441,7 +450,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="-- km/L"
-                                android:textColor="#F8FAFC"
+                                android:textColor="@color/obsidian_on_surface"
                                 android:textSize="12sp"
                                 android:textStyle="bold" />
 
@@ -450,7 +459,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="0,0 kWh · 0,0 km"
-                                android:textColor="#64748B"
+                                android:textColor="@color/obsidian_outline"
                                 android:textSize="9.5sp" />
                         </LinearLayout>
 
@@ -464,7 +473,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="Sua média"
-                                android:textColor="#94A3B8"
+                                android:textColor="@color/obsidian_on_surface_variant"
                                 android:textSize="10sp" />
 
                             <TextView
@@ -472,7 +481,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="20,4 km/L"
-                                android:textColor="#F8FAFC"
+                                android:textColor="@color/obsidian_on_surface"
                                 android:textSize="12sp"
                                 android:textStyle="bold" />
                         </LinearLayout>
@@ -488,7 +497,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="BYD 50 km"
-                                android:textColor="#94A3B8"
+                                android:textColor="@color/obsidian_on_surface_variant"
                                 android:textSize="10sp" />
 
                             <TextView
@@ -496,7 +505,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="20,4 km/L"
-                                android:textColor="#38BDF8"
+                                android:textColor="@color/obsidian_ev_cyan"
                                 android:textSize="12sp"
                                 android:textStyle="bold" />
                         </LinearLayout>
@@ -532,8 +541,10 @@
                             android:id="@+id/tvTpmsValues"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:fontFeatureSettings="tnum"
                             android:text="2,47 · 2,47 · 2,45 · 2,47"
-                            android:textColor="#F8FAFC"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="13.5sp"
                             android:textStyle="bold" />
 
@@ -542,7 +553,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="bar · toque para PSI"
-                            android:textColor="#94A3B8"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="10sp" />
                     </LinearLayout>
                 </LinearLayout>
@@ -569,7 +580,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="Para onde?"
-                            android:textColor="#F8FAFC"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="12.5sp"
                             android:textStyle="bold" />
 
@@ -577,7 +588,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="Waze"
-                            android:textColor="#94A3B8"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="10.5sp" />
                     </LinearLayout>
 
@@ -590,7 +601,7 @@
                         android:background="@drawable/bg_luxury_card"
                         android:gravity="center"
                         android:text="YT ReV"
-                        android:textColor="#F8FAFC"
+                        android:textColor="@color/obsidian_on_surface"
                         android:textSize="11.5sp"
                         android:textStyle="bold" />
 
@@ -602,7 +613,7 @@
                         android:background="@drawable/bg_seg_active"
                         android:gravity="center"
                         android:text="Split 70/30"
-                        android:textColor="#0B0F17"
+                        android:textColor="@color/obsidian_on_primary"
                         android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -644,8 +655,10 @@
                             android:id="@+id/tvBattery12vVal"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:fontFeatureSettings="tnum"
                             android:text="13,7 V"
-                            android:textColor="#F8FAFC"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="14sp"
                             android:textStyle="bold" />
 
@@ -655,7 +668,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginStart="8dp"
                             android:text="Saudável"
-                            android:textColor="#34D399"
+                            android:textColor="@color/obsidian_primary"
                             android:textSize="11sp" />
 
                         <View
@@ -668,7 +681,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="↻ Sync"
-                            android:textColor="#94A3B8"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="10.5sp" />
                     </LinearLayout>
 
@@ -676,7 +689,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="3dp"
                         android:layout_marginTop="6dp"
-                        android:background="#E2E8F0" />
+                        android:background="@color/obsidian_primary" />
                 </LinearLayout>
 
                 <!-- Studio White 2024 BYD Song Plus DM-i Hero (seamless center stage) -->
@@ -722,7 +735,7 @@
                             android:ellipsize="end"
                             android:maxLines="1"
                             android:text="Vidros"
-                            android:textColor="#E2E8F0"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="10sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -752,7 +765,7 @@
                             android:ellipsize="end"
                             android:maxLines="1"
                             android:text="Teto Solar"
-                            android:textColor="#E2E8F0"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="10sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -782,7 +795,7 @@
                             android:ellipsize="end"
                             android:maxLines="1"
                             android:text="Cortina"
-                            android:textColor="#E2E8F0"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="10sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -811,7 +824,7 @@
                             android:ellipsize="end"
                             android:maxLines="1"
                             android:text="Malas"
-                            android:textColor="#E2E8F0"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="10sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -848,7 +861,7 @@
                             android:ellipsize="end"
                             android:maxLines="1"
                             android:text="Travado"
-                            android:textColor="#E2E8F0"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="10sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -878,7 +891,7 @@
                             android:ellipsize="end"
                             android:maxLines="1"
                             android:text="22°C ON"
-                            android:textColor="#E2E8F0"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="10sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -908,7 +921,7 @@
                             android:ellipsize="end"
                             android:maxLines="1"
                             android:text="Bancos"
-                            android:textColor="#E2E8F0"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="10sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -937,7 +950,7 @@
                             android:ellipsize="end"
                             android:maxLines="1"
                             android:text="Farol"
-                            android:textColor="#E2E8F0"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="10sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -958,7 +971,7 @@
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-light"
                         android:text="31°"
-                        android:textColor="#F8FAFC"
+                        android:textColor="@color/obsidian_on_surface"
                         android:textSize="26sp" />
 
                     <LinearLayout
@@ -975,7 +988,7 @@
                             android:ellipsize="end"
                             android:maxLines="1"
                             android:text="Cabine 22°C · Travas Fechadas"
-                            android:textColor="#E2E8F0"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="11.5sp"
                             android:textStyle="bold" />
 
@@ -986,7 +999,7 @@
                             android:ellipsize="end"
                             android:maxLines="1"
                             android:text="Pronto · Song Plus DM-i 2024"
-                            android:textColor="#94A3B8"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="10.5sp" />
                     </LinearLayout>
 
@@ -999,7 +1012,7 @@
                         android:paddingHorizontal="10dp"
                         android:paddingVertical="6dp"
                         android:text="Bass EQ"
-                        android:textColor="#38BDF8"
+                        android:textColor="@color/obsidian_ev_cyan"
                         android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -1030,7 +1043,7 @@
                         android:layout_marginBottom="2dp"
                         android:letterSpacing="0.06"
                         android:text="REGENERAÇÃO"
-                        android:textColor="#94A3B8"
+                        android:textColor="@color/obsidian_on_surface_variant"
                         android:textSize="9sp"
                         android:textStyle="bold" />
 
@@ -1049,7 +1062,7 @@
                             android:background="@drawable/bg_seg_inactive"
                             android:gravity="center"
                             android:text="Padrão"
-                            android:textColor="#CBD5E1"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="12sp"
                             android:textStyle="bold" />
 
@@ -1061,7 +1074,7 @@
                             android:background="@drawable/bg_seg_active"
                             android:gravity="center"
                             android:text="Alto"
-                            android:textColor="#0B0F17"
+                            android:textColor="@color/obsidian_on_primary"
                             android:textSize="12sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -1085,7 +1098,7 @@
                         android:layout_marginBottom="2dp"
                         android:letterSpacing="0.06"
                         android:text="DIREÇÃO"
-                        android:textColor="#94A3B8"
+                        android:textColor="@color/obsidian_on_surface_variant"
                         android:textSize="9sp"
                         android:textStyle="bold" />
 
@@ -1104,7 +1117,7 @@
                             android:background="@drawable/bg_seg_active"
                             android:gravity="center"
                             android:text="Conforto"
-                            android:textColor="#0B0F17"
+                            android:textColor="@color/obsidian_on_primary"
                             android:textSize="12sp"
                             android:textStyle="bold" />
 
@@ -1116,7 +1129,7 @@
                             android:background="@drawable/bg_seg_inactive"
                             android:gravity="center"
                             android:text="Desportivo"
-                            android:textColor="#CBD5E1"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="12sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -1140,7 +1153,7 @@
                         android:layout_marginBottom="2dp"
                         android:letterSpacing="0.06"
                         android:text="SISTEMA DE FREIO"
-                        android:textColor="#94A3B8"
+                        android:textColor="@color/obsidian_on_surface_variant"
                         android:textSize="9sp"
                         android:textStyle="bold" />
 
@@ -1159,7 +1172,7 @@
                             android:background="@drawable/bg_seg_active"
                             android:gravity="center"
                             android:text="Normal"
-                            android:textColor="#0B0F17"
+                            android:textColor="@color/obsidian_on_primary"
                             android:textSize="12sp"
                             android:textStyle="bold" />
 
@@ -1171,7 +1184,7 @@
                             android:background="@drawable/bg_seg_inactive"
                             android:gravity="center"
                             android:text="Sport"
-                            android:textColor="#CBD5E1"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="12sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -1195,7 +1208,7 @@
                         android:layout_marginBottom="2dp"
                         android:letterSpacing="0.06"
                         android:text="FAIXA &amp; ASSISTÊNCIA"
-                        android:textColor="#94A3B8"
+                        android:textColor="@color/obsidian_on_surface_variant"
                         android:textSize="9sp"
                         android:textStyle="bold" />
 
@@ -1215,7 +1228,7 @@
                             android:background="@drawable/bg_seg_active"
                             android:gravity="center"
                             android:text="Off"
-                            android:textColor="#0B0F17"
+                            android:textColor="@color/obsidian_on_primary"
                             android:textSize="11sp"
                             android:textStyle="bold" />
 
@@ -1227,7 +1240,7 @@
                             android:background="@drawable/bg_seg_inactive"
                             android:gravity="center"
                             android:text="Avisos"
-                            android:textColor="#CBD5E1"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="11sp"
                             android:textStyle="bold" />
 
@@ -1239,7 +1252,7 @@
                             android:background="@drawable/bg_seg_inactive"
                             android:gravity="center"
                             android:text="Manut."
-                            android:textColor="#CBD5E1"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="11sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -1259,7 +1272,7 @@
                             android:background="@drawable/bg_seg_active"
                             android:gravity="center"
                             android:text="Normal"
-                            android:textColor="#0B0F17"
+                            android:textColor="@color/obsidian_on_primary"
                             android:textSize="11.5sp"
                             android:textStyle="bold" />
 
@@ -1271,7 +1284,7 @@
                             android:background="@drawable/bg_seg_inactive"
                             android:gravity="center"
                             android:text="Sport"
-                            android:textColor="#CBD5E1"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="11.5sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -1295,7 +1308,7 @@
                         android:layout_marginBottom="2dp"
                         android:letterSpacing="0.06"
                         android:text="ENERGIA"
-                        android:textColor="#94A3B8"
+                        android:textColor="@color/obsidian_on_surface_variant"
                         android:textSize="9sp"
                         android:textStyle="bold" />
 
@@ -1314,7 +1327,7 @@
                             android:background="@drawable/bg_seg_inactive"
                             android:gravity="center"
                             android:text="EV"
-                            android:textColor="#CBD5E1"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="12sp"
                             android:textStyle="bold" />
 
@@ -1326,7 +1339,7 @@
                             android:background="@drawable/bg_seg_active"
                             android:gravity="center"
                             android:text="HEV"
-                            android:textColor="#0B0F17"
+                            android:textColor="@color/obsidian_on_primary"
                             android:textSize="12sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -1350,7 +1363,7 @@
                         android:layout_marginBottom="2dp"
                         android:letterSpacing="0.06"
                         android:text="SISTEMA DE MODO"
-                        android:textColor="#94A3B8"
+                        android:textColor="@color/obsidian_on_surface_variant"
                         android:textSize="9sp"
                         android:textStyle="bold" />
 
@@ -1369,7 +1382,7 @@
                             android:background="@drawable/bg_seg_active"
                             android:gravity="center"
                             android:text="Eco"
-                            android:textColor="#0B0F17"
+                            android:textColor="@color/obsidian_on_primary"
                             android:textSize="11.5sp"
                             android:textStyle="bold" />
 
@@ -1381,7 +1394,7 @@
                             android:background="@drawable/bg_seg_inactive"
                             android:gravity="center"
                             android:text="Normal"
-                            android:textColor="#CBD5E1"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="11.5sp"
                             android:textStyle="bold" />
 
@@ -1393,7 +1406,7 @@
                             android:background="@drawable/bg_seg_inactive"
                             android:gravity="center"
                             android:text="Sport"
-                            android:textColor="#CBD5E1"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="11.5sp"
                             android:textStyle="bold" />
 
@@ -1405,7 +1418,7 @@
                             android:background="@drawable/bg_seg_inactive"
                             android:gravity="center"
                             android:text="Neve"
-                            android:textColor="#CBD5E1"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="11.5sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -1429,7 +1442,7 @@
                         android:layout_marginBottom="2dp"
                         android:letterSpacing="0.06"
                         android:text="META SOC"
-                        android:textColor="#94A3B8"
+                        android:textColor="@color/obsidian_on_surface_variant"
                         android:textSize="9sp"
                         android:textStyle="bold" />
 
@@ -1448,7 +1461,7 @@
                             android:background="@drawable/bg_seg_active"
                             android:gravity="center"
                             android:text="Desligado"
-                            android:textColor="#0B0F17"
+                            android:textColor="@color/obsidian_on_primary"
                             android:textSize="10.5sp"
                             android:textStyle="bold" />
 
@@ -1460,7 +1473,7 @@
                             android:background="@drawable/bg_seg_inactive"
                             android:gravity="center"
                             android:text="30%"
-                            android:textColor="#CBD5E1"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="11.5sp"
                             android:textStyle="bold" />
 
@@ -1472,7 +1485,7 @@
                             android:background="@drawable/bg_seg_inactive"
                             android:gravity="center"
                             android:text="50%"
-                            android:textColor="#CBD5E1"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="11.5sp"
                             android:textStyle="bold" />
 
@@ -1484,7 +1497,7 @@
                             android:background="@drawable/bg_seg_inactive"
                             android:gravity="center"
                             android:text="70%"
-                            android:textColor="#CBD5E1"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="11.5sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -1511,7 +1524,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="Autonomia"
-                            android:textColor="#F8FAFC"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="11.5sp"
                             android:textStyle="bold" />
 
@@ -1519,7 +1532,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="Controle km/L"
-                            android:textColor="#38BDF8"
+                            android:textColor="@color/obsidian_ev_cyan"
                             android:textSize="10sp" />
                     </LinearLayout>
 
@@ -1538,7 +1551,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="Na estrada há 1 min"
-                            android:textColor="#F8FAFC"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="11.5sp"
                             android:textStyle="bold" />
 
@@ -1547,7 +1560,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="Toque para zerar viagem"
-                            android:textColor="#94A3B8"
+                            android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="10sp" />
                     </LinearLayout>
                 </LinearLayout>
@@ -1581,7 +1594,7 @@
                     android:paddingHorizontal="14dp"
                     android:paddingVertical="6dp"
                     android:text="Estacionado"
-                    android:textColor="#0B0F17"
+                    android:textColor="@color/obsidian_on_primary"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
@@ -1594,7 +1607,7 @@
                     android:paddingHorizontal="14dp"
                     android:paddingVertical="6dp"
                     android:text="Dirigindo"
-                    android:textColor="#CBD5E1"
+                    android:textColor="@color/obsidian_on_surface_variant"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
@@ -1607,7 +1620,7 @@
                     android:paddingHorizontal="14dp"
                     android:paddingVertical="6dp"
                     android:text="Carregando"
-                    android:textColor="#CBD5E1"
+                    android:textColor="@color/obsidian_on_surface_variant"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
@@ -1625,7 +1638,7 @@
                     android:paddingHorizontal="11dp"
                     android:paddingVertical="6dp"
                     android:text="+ Widget"
-                    android:textColor="#34D399"
+                    android:textColor="@color/obsidian_primary"
                     android:textSize="11.5sp"
                     android:textStyle="bold"
                     android:visibility="gone" />
@@ -1639,7 +1652,7 @@
                     android:paddingHorizontal="11dp"
                     android:paddingVertical="6dp"
                     android:text="Dock"
-                    android:textColor="#F8FAFC"
+                    android:textColor="@color/obsidian_on_surface"
                     android:textSize="11.5sp"
                     android:textStyle="bold"
                     android:visibility="gone" />
@@ -1653,7 +1666,7 @@
                     android:paddingHorizontal="11dp"
                     android:paddingVertical="6dp"
                     android:text="Reset"
-                    android:textColor="#F59E0B"
+                    android:textColor="@color/obsidian_secondary"
                     android:textSize="11.5sp"
                     android:textStyle="bold"
                     android:visibility="gone" />
@@ -1666,7 +1679,7 @@
                     android:paddingHorizontal="13dp"
                     android:paddingVertical="6dp"
                     android:text="← Cockpit DM-i"
-                    android:textColor="#0B0F17"
+                    android:textColor="@color/obsidian_on_primary"
                     android:textSize="11.5sp"
                     android:textStyle="bold" />
             </LinearLayout>

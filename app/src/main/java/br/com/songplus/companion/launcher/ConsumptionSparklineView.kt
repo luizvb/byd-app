@@ -11,6 +11,8 @@ import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.View
 
+import br.com.songplus.companion.ui.ObsidianTokens
+
 /**
  * Smooth glowing consumption sparkline view for real-time km/L (or L/100km / kWh/100km) trends
  * inside the Song Plus DM-i luxury cockpit.
@@ -27,7 +29,7 @@ class ConsumptionSparklineView @JvmOverloads constructor(
     private var lastGradientHeight = -1f
 
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#F1F5F9")
+        color = ObsidianTokens.PRIMARY
         style = Paint.Style.STROKE
         strokeWidth = 3.2f
         strokeCap = Paint.Cap.ROUND
@@ -39,19 +41,19 @@ class ConsumptionSparklineView @JvmOverloads constructor(
     }
 
     private val avgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#55CBD5E1")
+        color = ObsidianTokens.withAlpha(ObsidianTokens.ON_SURFACE_VARIANT, 0x55)
         style = Paint.Style.STROKE
         strokeWidth = 1.6f
         pathEffect = DashPathEffect(floatArrayOf(8f, 6f), 0f)
     }
 
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#38BDF8")
+        color = ObsidianTokens.PRIMARY
         style = Paint.Style.FILL
     }
 
     private val dotHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#4438BDF8")
+        color = ObsidianTokens.withAlpha(ObsidianTokens.PRIMARY, 0x44)
         style = Paint.Style.FILL
     }
 
@@ -109,8 +111,8 @@ class ConsumptionSparklineView @JvmOverloads constructor(
             lastGradientHeight = h
             fillPaint.shader = LinearGradient(
                 0f, padTop, 0f, h - padBottom,
-                Color.parseColor("#4038BDF8"),
-                Color.parseColor("#00090C11"),
+                ObsidianTokens.withAlpha(ObsidianTokens.PRIMARY, 0x48),
+                ObsidianTokens.withAlpha(ObsidianTokens.SURFACE, 0x00),
                 Shader.TileMode.CLAMP
             )
         }

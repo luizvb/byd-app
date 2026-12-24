@@ -8,7 +8,7 @@
     android:paddingTop="14dp"
     android:paddingBottom="10dp">
 
-    <!-- Top Header Bar (matches Homepage Cockpit) -->
+    <!-- Top Header Bar (matches Obsidian Graphite HMI Cockpit) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -65,7 +65,7 @@
             android:background="@drawable/bg_seg_active"
             android:gravity="center"
             android:text="Geral"
-            android:textColor="#0B0F17"
+            android:textColor="@color/obsidian_on_primary"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -77,7 +77,7 @@
             android:background="@drawable/bg_seg_inactive"
             android:gravity="center"
             android:text="Condução &amp; Split"
-            android:textColor="#CBD5E1"
+            android:textColor="@color/obsidian_on_surface_variant"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -89,7 +89,7 @@
             android:background="@drawable/bg_seg_inactive"
             android:gravity="center"
             android:text="Áudio &amp; EQ"
-            android:textColor="#CBD5E1"
+            android:textColor="@color/obsidian_on_surface_variant"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -101,7 +101,7 @@
             android:background="@drawable/bg_seg_inactive"
             android:gravity="center"
             android:text="Avançado"
-            android:textColor="#CBD5E1"
+            android:textColor="@color/obsidian_on_surface_variant"
             android:textSize="13sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -607,7 +607,7 @@
                                 android:background="@drawable/bg_btn_secondary_obsidian"
                                 android:gravity="center"
                                 android:text="Desligado"
-                                android:textColor="#E2E8F0"
+                                android:textColor="@color/obsidian_on_surface"
                                 android:textSize="11.5sp"
                                 android:textStyle="bold" />
 
@@ -620,7 +620,7 @@
                                 android:background="@drawable/bg_btn_secondary_obsidian"
                                 android:gravity="center"
                                 android:text="Avisos"
-                                android:textColor="#E2E8F0"
+                                android:textColor="@color/obsidian_on_surface"
                                 android:textSize="11.5sp"
                                 android:textStyle="bold" />
 
@@ -633,7 +633,7 @@
                                 android:background="@drawable/bg_btn_secondary_obsidian"
                                 android:gravity="center"
                                 android:text="Manutenção"
-                                android:textColor="#E2E8F0"
+                                android:textColor="@color/obsidian_on_surface"
                                 android:textSize="11.5sp"
                                 android:textStyle="bold" />
 
@@ -646,7 +646,7 @@
                                 android:background="@drawable/bg_btn_secondary_obsidian"
                                 android:gravity="center"
                                 android:text="Normal"
-                                android:textColor="#E2E8F0"
+                                android:textColor="@color/obsidian_on_surface"
                                 android:textSize="11.5sp"
                                 android:textStyle="bold" />
 
@@ -658,7 +658,7 @@
                                 android:background="@drawable/bg_btn_secondary_obsidian"
                                 android:gravity="center"
                                 android:text="Sport"
-                                android:textColor="#E2E8F0"
+                                android:textColor="@color/obsidian_on_surface"
                                 android:textSize="11.5sp"
                                 android:textStyle="bold" />
                         </LinearLayout>
@@ -699,7 +699,7 @@
                                         android:background="@drawable/bg_btn_secondary_obsidian"
                                         android:gravity="center"
                                         android:text="Normal"
-                                        android:textColor="#E2E8F0"
+                                        android:textColor="@color/obsidian_on_surface"
                                         android:textSize="12sp"
                                         android:textStyle="bold" />
 
@@ -711,7 +711,7 @@
                                         android:background="@drawable/bg_btn_secondary_obsidian"
                                         android:gravity="center"
                                         android:text="Sport"
-                                        android:textColor="#E2E8F0"
+                                        android:textColor="@color/obsidian_on_surface"
                                         android:textSize="12sp"
                                         android:textStyle="bold" />
                                 </LinearLayout>
@@ -747,7 +747,7 @@
                                         android:background="@drawable/bg_btn_secondary_obsidian"
                                         android:gravity="center"
                                         android:text="Eco"
-                                        android:textColor="#E2E8F0"
+                                        android:textColor="@color/obsidian_on_surface"
                                         android:textSize="12sp"
                                         android:textStyle="bold" />
 
@@ -760,7 +760,7 @@
                                         android:background="@drawable/bg_btn_secondary_obsidian"
                                         android:gravity="center"
                                         android:text="Normal"
-                                        android:textColor="#E2E8F0"
+                                        android:textColor="@color/obsidian_on_surface"
                                         android:textSize="12sp"
                                         android:textStyle="bold" />
 
@@ -772,7 +772,7 @@
                                         android:background="@drawable/bg_btn_secondary_obsidian"
                                         android:gravity="center"
                                         android:text="Sport"
-                                        android:textColor="#E2E8F0"
+                                        android:textColor="@color/obsidian_on_surface"
                                         android:textSize="12sp"
                                         android:textStyle="bold" />
                                 </LinearLayout>
@@ -829,7 +829,7 @@
                             android:background="@drawable/bg_btn_primary_obsidian"
                             android:gravity="center"
                             android:text="Split Nativo (BYD)"
-                            android:textColor="#0B0F17"
+                            android:textColor="@color/obsidian_on_primary"
                             android:textSize="12sp"
                             android:textStyle="bold" />
 
@@ -842,7 +842,7 @@
                             android:background="@drawable/bg_btn_secondary_obsidian"
                             android:gravity="center"
                             android:text="Sobrepor Apps"
-                            android:textColor="#E2E8F0"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="12sp"
                             android:textStyle="bold" />
 
@@ -854,7 +854,7 @@
                             android:background="@drawable/bg_btn_secondary_obsidian"
                             android:gravity="center"
                             android:text="Freeform (ADB)"
-                            android:textColor="#E2E8F0"
+                            android:textColor="@color/obsidian_on_surface"
                             android:textSize="12sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -1059,8 +1059,8 @@
                         android:layout_height="wrap_content"
                         android:max="1000"
                         android:progress="400"
-                        android:progressTint="#ECEFF4"
-                        android:thumbTint="#FFFFFF" />
+                        android:progressTint="@color/obsidian_primary"
+                        android:thumbTint="@color/obsidian_on_surface" />
 
                     <TextView
                         android:id="@+id/tvLoudnessLevel"
@@ -1077,8 +1077,8 @@
                         android:layout_height="wrap_content"
                         android:max="1000"
                         android:progress="0"
-                        android:progressTint="#ECEFF4"
-                        android:thumbTint="#FFFFFF" />
+                        android:progressTint="@color/obsidian_primary"
+                        android:thumbTint="@color/obsidian_on_surface" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -1095,6 +1095,179 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:orientation="vertical" />
+                </LinearLayout>
+
+                <!-- Card: Voz do Carro (Gemini Text-to-Speech PT-BR) -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_luxury_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Voz do Carro (Text-to-Speech · Gemini)"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="Fala em português brasileiro cada ação executada no carro (ex.: &quot;Abrindo vidros&quot;)."
+                        android:textColor="@color/text_muted"
+                        android:textSize="11.5sp" />
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switchTtsEnabled"
+                        style="@style/Widget.SongPlus.Switch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Ativar confirmação por voz nas ações do carro" />
+
+                    <TextView
+                        android:id="@+id/tvTtsStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:background="@drawable/bg_input_obsidian"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="8dp"
+                        android:text="Voz Gemini: aguardando configuração"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:text="Chave da API Gemini (Google AI Studio)"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <EditText
+                            android:id="@+id/etGeminiApiKey"
+                            android:layout_width="0dp"
+                            android:layout_height="44dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_input_obsidian"
+                            android:hint="Cole sua chave AIza..."
+                            android:imeOptions="actionDone"
+                            android:inputType="textPassword"
+                            android:maxLines="1"
+                            android:paddingHorizontal="12dp"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_muted"
+                            android:textSize="13sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnSaveGeminiKey"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="Salvar chave" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnTtsModel"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:text="Modelo: gemini-3.8-flash-lite-tts" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnTtsVoice"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:text="Voz: Kore" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.switchmaterial.SwitchMaterial
+                            android:id="@+id/switchTtsCache"
+                            style="@style/Widget.SongPlus.Switch"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="10dp"
+                            android:layout_weight="1"
+                            android:text="Cache local (offline / sem custo)" />
+
+                        <com.google.android.material.switchmaterial.SwitchMaterial
+                            android:id="@+id/switchTtsFallbackAndroid"
+                            style="@style/Widget.SongPlus.Switch"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="10dp"
+                            android:layout_weight="1"
+                            android:text="Fallback Android pt-BR" />
+                    </LinearLayout>
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switchTtsOnlySuccess"
+                        style="@style/Widget.SongPlus.Switch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Falar somente quando a ação for confirmada" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnTtsTest"
+                            style="@style/Widget.SongPlus.Button.Primary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Testar: &quot;Abrindo vidros&quot;" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnTtsPrewarm"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="Pré-gerar frases" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnTtsClearCache"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="Limpar cache" />
+                    </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
 
@@ -1449,6 +1622,110 @@
                                 android:text="Atualizar app" />
                         </LinearLayout>
                     </LinearLayout>
+                </LinearLayout>
+
+                <!-- Card: Gemini Live & Servidor MCP -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_luxury_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Assistente Gemini Live &amp; Servidor MCP"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="Conversa contínua mãos-livres (reusa a mesma chave Gemini API do TTS) e expõe as funções do carro como tools MCP (16 tools · 3 resources)."
+                        android:textColor="@color/text_muted"
+                        android:textSize="11.5sp" />
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switchGeminiLiveEnabled"
+                        style="@style/Widget.SongPlus.Switch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="Ativar Gemini Live no botão de voz (toque longo = offline)" />
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switchGeminiLiveFallbackOffline"
+                        style="@style/Widget.SongPlus.Switch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Fallback automático para voz offline sem internet" />
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switchMcpRequireConfirmation"
+                        style="@style/Widget.SongPlus.Switch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Confirmar em 2 passos ações sensíveis (destravar portas e porta-malas)" />
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switchMcpHttpEnabled"
+                        style="@style/Widget.SongPlus.Switch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Expor endpoint HTTP POST /mcp (usa remoteApiToken)" />
+
+                    <TextView
+                        android:id="@+id/tvGeminiLiveMcpStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="Status: pronto · configure a chave Gemini API."
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11.5sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnConfigureGeminiLive"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Configurar Live" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnCopyMcpUrl"
+                            style="@style/Widget.SongPlus.Button.Secondary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="Copiar /mcp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnTestMcp"
+                            style="@style/Widget.SongPlus.Button.Primary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="Testar MCP" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvMcpAuditLog"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:fontFamily="monospace"
+                        android:text="Auditoria MCP: nenhuma chamada registrada ainda."
+                        android:textColor="@color/text_muted"
+                        android:textSize="10.5sp" />
                 </LinearLayout>
 
                 <!-- Card: Diagnóstico -->

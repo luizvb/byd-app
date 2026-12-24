@@ -57,8 +57,13 @@ data class ActiveSplitSession(
     val app1Pkg: String,
     val app2Pkg: String,
     val layout: SplitLayout,
-    val mode: String = FreeformSplitManager.MODE_NATIVE
-)
+    val mode: String = FreeformSplitManager.MODE_NATIVE,
+    val overlayOnStart: Boolean = false
+) {
+    /** Rect used by [SplitAppOverlay] (allows moving the overlay left/top without swapping away native Waze/Maps). */
+    val overlayRect: WindowRect
+        get() = if (overlayOnStart) layout.app1Rect else layout.app2Rect
+}
 
 /**
  * Multi-engine split-screen manager for BYD DiLink 3.0 (Android 10 / 13.1.32.2608) and Android 11+.
@@ -142,7 +147,7 @@ class FreeformSplitManager(
             MODE_NATIVE ->
                 "Usa a tela dividida oficial do Android/BYD (via Acessibilidade ou ADB). Mais compatível com o DiLink 3.0."
             MODE_OVERLAY ->
-                "Mantém o App 1 em tela cheia e abre o App 2 por cima em janela flutuante redimensionável (usa permissão 'Sobrepor a outros apps', sem precisar de ADB)."
+                "Mantém o App 1 real em tela cheia (ex.: Waze nativo) e abre o App 2 flutuante por cima (mídia/web, sem ADB). Para 2 apps nativos reais, use Split Nativo ou Freeform."
             else ->
                 "Usa janelas livres Freeform (modo 5 via ADB) com proporção 15–85% e coordenadas livres em px."
         }
@@ -670,11 +675,19 @@ class FreeformSplitManager(
             )
         }
 
+        val shouldPromoteNavApp =
+            SplitAppOverlay.isNativePreferredPackage(finalPkg2) &&
+                SplitAppOverlay.resolveOverlayWebUrl(finalPkg1) != null
+        val basePkg = if (shouldPromoteNavApp) finalPkg2 else finalPkg1
+        val overlayPkg = if (shouldPromoteNavApp) finalPkg1 else finalPkg2
+        val effectiveRatio = if (shouldPromoteNavApp) minOf(ratio, 100 - ratio) else ratio
+        val overlayOnStart = shouldPromoteNavApp
+
         val (screenW, screenH) = readScreenSize(allowAdb = false)
         val layout = computeSplitLayout(
             screenW = screenW,
             screenH = screenH,
-            ratioPercent = ratio,
+            ratioPercent = effectiveRatio,
             gapPx = prefs.splitDividerGapPx,
             orientation = normOrient,
             topMarginPref = prefs.splitTopMarginPx,
@@ -684,26 +697,39 @@ class FreeformSplitManager(
             customNavBarHeightPx = activeCustomNavBarHeightPx()
         )
 
-        // Open App 1 natively in fullscreen (no ADB required; ADB only as fallback)
-        var launched1 = launchAppLocally(finalPkg1, adjacent = false)
+        // Open base app natively in fullscreen (no ADB required; ADB only as fallback)
+        var launched1 = launchAppLocally(basePkg, adjacent = false)
         if (!launched1) {
-            val comp1 = resolveComponentWithAdbFallback(finalPkg1)
-            launched1 = startAppViaAdb(finalPkg1, comp1, prefs.adbHost, prefs.adbPort).isSuccess
+            val comp1 = resolveComponentWithAdbFallback(basePkg)
+            launched1 = startAppViaAdb(basePkg, comp1, prefs.adbHost, prefs.adbPort).isSuccess
         }
         if (!launched1) {
-            return SplitResult(false, "Não foi possível abrir o App 1 ($finalPkg1).")
+            return SplitResult(false, "Não foi possível abrir o App 1 ($basePkg).")
         }
         delay(400)
 
-        val session = ActiveSplitSession(finalPkg1, finalPkg2, layout, mode = MODE_OVERLAY)
+        val session = ActiveSplitSession(
+            app1Pkg = basePkg,
+            app2Pkg = overlayPkg,
+            layout = layout,
+            mode = MODE_OVERLAY,
+            overlayOnStart = overlayOnStart
+        )
         activeSession = session
         onSessionChanged?.invoke(session)
 
-        val hasWeb = SplitAppOverlay.resolveOverlayWebUrl(finalPkg2) != null
+        val hasWeb = SplitAppOverlay.resolveOverlayWebUrl(overlayPkg) != null
         val kind = if (hasWeb) "Overlay Web flutuante" else "Painel flutuante sobreposto"
+        val note = if (shouldPromoteNavApp) {
+            " · ${labelOf(basePkg)} mantido nativo em tela cheia"
+        } else {
+            ""
+        }
+        val baseShare = if (overlayOnStart) 100 - layout.ratioPercent else layout.ratioPercent
+        val overlayShare = 100 - baseShare
         return SplitResult(
             success = true,
-            message = "Split Sobrepor Apps (${layout.ratioPercent}% / ${100 - layout.ratioPercent}%): ${labelOf(finalPkg1)} + ${labelOf(finalPkg2)} ($kind)"
+            message = "Split Sobrepor Apps ($baseShare% ${labelOf(basePkg)} / $overlayShare% ${labelOf(overlayPkg)} · $kind$note)"
         )
     }
 
@@ -821,7 +847,13 @@ class FreeformSplitManager(
                 if (pkg1Override != null && pkg1 != current?.app1Pkg) {
                     launchAppLocally(pkg1, adjacent = false)
                 }
-                val session = ActiveSplitSession(pkg1, pkg2, layout, mode = MODE_OVERLAY)
+                val session = ActiveSplitSession(
+                    app1Pkg = pkg1,
+                    app2Pkg = pkg2,
+                    layout = layout,
+                    mode = MODE_OVERLAY,
+                    overlayOnStart = current?.overlayOnStart ?: false
+                )
                 activeSession = session
                 onSessionChanged?.invoke(session)
                 SplitResult(
@@ -895,29 +927,48 @@ class FreeformSplitManager(
 
         if (effectiveMode == MODE_OVERLAY) {
             return mutex.withLock {
-                if (slot == 1) {
-                    launchAppLocally(pkg1, adjacent = false)
+                val promoteNav =
+                    SplitAppOverlay.isNativePreferredPackage(pkg2) &&
+                        SplitAppOverlay.resolveOverlayWebUrl(pkg1) != null
+                val finalBase = if (promoteNav) pkg2 else pkg1
+                val finalOverlay = if (promoteNav) pkg1 else pkg2
+                val overlayOnStart = if (promoteNav) true else (current?.overlayOnStart ?: false)
+                if (slot == 1 || promoteNav) {
+                    launchAppLocally(finalBase, adjacent = false)
                 }
                 val (screenW, screenH) = current?.let { it.layout.screenW to it.layout.screenH }
                     ?: readScreenSize(allowAdb = false)
-                val layout = current?.layout ?: computeSplitLayout(
-                    screenW = screenW,
-                    screenH = screenH,
-                    ratioPercent = prefs.splitRatioPercent,
-                    gapPx = prefs.splitDividerGapPx,
-                    orientation = prefs.splitOrientation,
-                    topMarginPref = prefs.splitTopMarginPx,
-                    bottomMarginPref = prefs.splitBottomMarginPx,
-                    customApp1Bounds = if (prefs.splitFreeformManualEnabled) prefs.splitApp1CustomBounds else null,
-                    customApp2Bounds = if (prefs.splitFreeformManualEnabled) prefs.splitApp2CustomBounds else null,
-                    customNavBarHeightPx = activeCustomNavBarHeightPx()
+                val baseRatio = current?.layout?.ratioPercent ?: prefs.splitRatioPercent
+                val effRatio = if (promoteNav) minOf(baseRatio, 100 - baseRatio) else baseRatio
+                val layout = if (!promoteNav && current != null) {
+                    current.layout
+                } else {
+                    computeSplitLayout(
+                        screenW = screenW,
+                        screenH = screenH,
+                        ratioPercent = effRatio,
+                        gapPx = prefs.splitDividerGapPx,
+                        orientation = current?.layout?.orientation ?: prefs.splitOrientation,
+                        topMarginPref = prefs.splitTopMarginPx,
+                        bottomMarginPref = prefs.splitBottomMarginPx,
+                        customApp1Bounds = if (prefs.splitFreeformManualEnabled) prefs.splitApp1CustomBounds else null,
+                        customApp2Bounds = if (prefs.splitFreeformManualEnabled) prefs.splitApp2CustomBounds else null,
+                        customNavBarHeightPx = activeCustomNavBarHeightPx()
+                    )
+                }
+                prefs.app1Package = finalBase
+                prefs.app2Package = finalOverlay
+                val session = ActiveSplitSession(
+                    app1Pkg = finalBase,
+                    app2Pkg = finalOverlay,
+                    layout = layout,
+                    mode = MODE_OVERLAY,
+                    overlayOnStart = overlayOnStart
                 )
-                prefs.app1Package = pkg1
-                prefs.app2Package = pkg2
-                val session = ActiveSplitSession(pkg1, pkg2, layout, mode = MODE_OVERLAY)
                 activeSession = session
                 onSessionChanged?.invoke(session)
-                SplitResult(true, "Overlay atualizado: ${labelOf(pkg1)} + ${labelOf(pkg2)}")
+                val note = if (promoteNav) " (${labelOf(finalBase)} mantido nativo em tela cheia)" else ""
+                SplitResult(true, "Overlay atualizado: ${labelOf(finalBase)} + ${labelOf(finalOverlay)}$note")
             }
         }
 
@@ -973,6 +1024,48 @@ class FreeformSplitManager(
                 orientation = current?.layout?.orientation ?: prefs.splitOrientation,
                 modeOverride = MODE_NATIVE
             )
+        }
+
+        if (effectiveMode == MODE_OVERLAY &&
+            current != null &&
+            SplitAppOverlay.isNativePreferredPackage(pkg1) &&
+            SplitAppOverlay.resolveOverlayWebUrl(pkg2) != null
+        ) {
+            return mutex.withLock {
+                val cur = activeSession ?: current
+                val newOnStart = !cur.overlayOnStart
+                val mirroredRatio = (100 - cur.layout.ratioPercent).coerceIn(MIN_RATIO, MAX_RATIO)
+                val newLayout = if (cur.layout.isManualBounds) {
+                    cur.layout.copy(
+                        app1Rect = cur.layout.app2Rect,
+                        app2Rect = cur.layout.app1Rect
+                    )
+                } else {
+                    computeSplitLayout(
+                        screenW = cur.layout.screenW,
+                        screenH = cur.layout.screenH,
+                        ratioPercent = mirroredRatio,
+                        gapPx = cur.layout.gapPx,
+                        orientation = cur.layout.orientation,
+                        topMarginPref = prefs.splitTopMarginPx,
+                        bottomMarginPref = prefs.splitBottomMarginPx,
+                        customNavBarHeightPx = activeCustomNavBarHeightPx()
+                    )
+                }
+                prefs.splitRatioPercent = newLayout.ratioPercent
+                val session = cur.copy(layout = newLayout, overlayOnStart = newOnStart)
+                activeSession = session
+                onSessionChanged?.invoke(session)
+                val side = if (newLayout.orientation == ORIENTATION_VERTICAL) {
+                    if (newOnStart) "topo" else "base"
+                } else {
+                    if (newOnStart) "esquerda" else "direita"
+                }
+                SplitResult(
+                    true,
+                    "Overlay movido para $side — ${labelOf(pkg1)} nativo mantido em tela cheia."
+                )
+            }
         }
 
         val custom1 = if (current?.layout?.isManualBounds == true) current.layout.app1Rect.toCsv() else null

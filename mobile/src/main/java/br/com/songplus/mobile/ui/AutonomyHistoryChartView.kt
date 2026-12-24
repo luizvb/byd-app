@@ -35,7 +35,7 @@ class AutonomyHistoryChartView @JvmOverloads constructor(
     var onPointSelected: ((AutonomySample) -> Unit)? = null
 
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1E2D45")
+        color = Color.parseColor("#2E3036")
         strokeWidth = 1.5f
         style = Paint.Style.STROKE
         pathEffect = DashPathEffect(floatArrayOf(6f, 6f), 0f)
@@ -49,7 +49,7 @@ class AutonomyHistoryChartView @JvmOverloads constructor(
     }
 
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#00D4FF")
+        color = Color.parseColor("#38BDF8")
         strokeWidth = 4.0f
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -61,28 +61,28 @@ class AutonomyHistoryChartView @JvmOverloads constructor(
     }
 
     private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E2E8F0")
+        color = Color.parseColor("#E1E2E9")
         strokeWidth = 2.0f
         style = Paint.Style.STROKE
     }
 
     private val dotOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#F8FAFC")
+        color = Color.parseColor("#E1E2E9")
         style = Paint.Style.FILL
     }
 
     private val dotInnerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#00D4FF")
+        color = Color.parseColor("#38BDF8")
         style = Paint.Style.FILL
     }
 
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#94A3B8")
+        color = Color.parseColor("#A9ABB2")
         textSize = 24f
     }
 
     private val emptyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#64748B")
+        color = Color.parseColor("#75777D")
         textSize = 28f
         textAlign = Paint.Align.CENTER
     }
@@ -201,7 +201,7 @@ class AutonomyHistoryChartView @JvmOverloads constructor(
         val ptBr = Locale("pt", "BR")
         val dec = if (metric == AutonomyMetric.BATTERY_12V || metric == AutonomyMetric.CONSUMPTION_KML) 1 else 0
         labelPaint.textAlign = Paint.Align.LEFT
-        labelPaint.color = Color.parseColor("#CBD5E1")
+        labelPaint.color = Color.parseColor("#A9ABB2")
         canvas.drawText(
             "Máx ${"%.${dec}f".format(ptBr, rawMax)} ${metric.unit}  ·  Mín ${"%.${dec}f".format(ptBr, rawMin)} ${metric.unit}",
             padX,
@@ -219,7 +219,7 @@ class AutonomyHistoryChartView @JvmOverloads constructor(
 
         // Bottom time range labels
         val fmt = SimpleDateFormat("dd/MM HH:mm", ptBr)
-        labelPaint.color = Color.parseColor("#64748B")
+        labelPaint.color = Color.parseColor("#75777D")
         labelPaint.textAlign = Paint.Align.LEFT
         canvas.drawText(fmt.format(Date(samples.first().timestampMs)), padX, h - 10f, labelPaint)
         labelPaint.textAlign = Paint.Align.RIGHT

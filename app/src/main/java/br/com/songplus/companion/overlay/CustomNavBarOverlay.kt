@@ -198,8 +198,8 @@ class CustomNavBarOverlay(
             icon?.setColorFilter(Color.parseColor("#38BDF8"))
         } else {
             label?.text = "A/C OFF"
-            label?.setTextColor(Color.parseColor("#94A3B8"))
-            icon?.setColorFilter(Color.parseColor("#CBD5E1"))
+            label?.setTextColor(Color.parseColor("#A9ABB2"))
+            icon?.setColorFilter(Color.parseColor("#A9ABB2"))
         }
     }
 
@@ -210,7 +210,7 @@ class CustomNavBarOverlay(
         }
         homeContainerView?.background = homeActiveBg
         homeIconView?.setColorFilter(
-            if (isHomeForeground) Color.parseColor("#38BDF8") else Color.parseColor("#F8FAFC")
+            if (isHomeForeground) Color.parseColor("#38BDF8") else Color.parseColor("#E1E2E9")
         )
 
         val splitActiveBg = GradientDrawable().apply {
@@ -219,7 +219,7 @@ class CustomNavBarOverlay(
         }
         splitContainerView?.background = splitActiveBg
         splitIconView?.setColorFilter(
-            if (isSplitActive) Color.parseColor("#34D399") else Color.parseColor("#F8FAFC")
+            if (isSplitActive) Color.parseColor("#4EDEA3") else Color.parseColor("#E1E2E9")
         )
     }
 
@@ -287,7 +287,7 @@ class CustomNavBarOverlay(
             minimumWidth = dp(34)
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_nav_collapse)
-                setColorFilter(Color.parseColor("#94A3B8"))
+                setColorFilter(Color.parseColor("#A9ABB2"))
             }, LinearLayout.LayoutParams(dp(18), dp(18)))
             attachPressFeedback(this)
             setOnClickListener {
@@ -331,7 +331,7 @@ class CustomNavBarOverlay(
             }, LinearLayout.LayoutParams(dp(16), dp(16)))
             addView(TextView(context).apply {
                 text = "Barra"
-                setTextColor(Color.parseColor("#F8FAFC"))
+                setTextColor(Color.parseColor("#E1E2E9"))
                 textSize = 11f
                 setTypeface(typeface, Typeface.BOLD)
                 setPadding(dp(4), 0, 0, 0)
@@ -373,14 +373,14 @@ class CustomNavBarOverlay(
         val iconView = ImageView(context).apply {
             setImageResource(iconRes)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setColorFilter(Color.parseColor("#F8FAFC"))
+            setColorFilter(Color.parseColor("#E1E2E9"))
         }
 
         val labelView = if (showLabels) {
             TextView(context).apply {
                 text = btn.label.ifBlank { btn.type.defaultLabel }
                 textSize = 9.5f
-                setTextColor(Color.parseColor("#CBD5E1"))
+                setTextColor(Color.parseColor("#A9ABB2"))
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 gravity = Gravity.CENTER
@@ -486,7 +486,7 @@ class CustomNavBarOverlay(
             addView(
                 TextView(context).apply {
                     text = "Todos os Aplicativos (${apps.size})"
-                    setTextColor(Color.parseColor("#F8FAFC"))
+                    setTextColor(Color.parseColor("#E1E2E9"))
                     textSize = 14f
                     setTypeface(typeface, Typeface.BOLD)
                 },
@@ -494,7 +494,7 @@ class CustomNavBarOverlay(
             )
             addView(TextView(context).apply {
                 text = "Fechar ✕"
-                setTextColor(Color.parseColor("#94A3B8"))
+                setTextColor(Color.parseColor("#A9ABB2"))
                 textSize = 12f
                 setPadding(dp(10), dp(4), dp(4), dp(4))
                 setOnClickListener { hideAppDrawer() }
@@ -520,7 +520,7 @@ class CustomNavBarOverlay(
                 }, LinearLayout.LayoutParams(dp(34), dp(34)))
                 addView(TextView(context).apply {
                     text = app.label
-                    setTextColor(Color.parseColor("#E2E8F0"))
+                    setTextColor(Color.parseColor("#E1E2E9"))
                     textSize = 10.5f
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END

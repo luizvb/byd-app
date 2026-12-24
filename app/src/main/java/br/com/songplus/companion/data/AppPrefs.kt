@@ -599,10 +599,90 @@ class AppPrefs(context: Context) {
         prefs.edit().putInt("eq_band_$band", levelMb.toInt()).apply()
     }
 
+    // --- Voice Feedback: Gemini Text-to-Speech (PT-BR) ---
+    var ttsEnabled: Boolean
+        get() = prefs.getBoolean("tts_enabled", false)
+        set(value) = prefs.edit().putBoolean("tts_enabled", value).apply()
+
+    var geminiApiKey: String
+        get() = prefs.getString("gemini_api_key", "") ?: ""
+        set(value) = prefs.edit().putString("gemini_api_key", value.trim()).apply()
+
+    var geminiTtsModel: String
+        get() = prefs.getString("gemini_tts_model", "gemini-3.8-flash-lite-tts")?.trim()
+            .takeUnless { it.isNullOrBlank() } ?: "gemini-3.8-flash-lite-tts"
+        set(value) = prefs.edit()
+            .putString("gemini_tts_model", value.trim().ifBlank { "gemini-3.8-flash-lite-tts" })
+            .apply()
+
+    var geminiTtsVoice: String
+        get() = prefs.getString("gemini_tts_voice", "Kore")?.trim()
+            .takeUnless { it.isNullOrBlank() } ?: "Kore"
+        set(value) = prefs.edit()
+            .putString("gemini_tts_voice", value.trim().ifBlank { "Kore" })
+            .apply()
+
+    var geminiTtsStyle: String
+        get() = prefs.getString(
+            "gemini_tts_style",
+            "Voz natural de assistente automotivo em português brasileiro, clara, curta e amigável"
+        ) ?: "Voz natural de assistente automotivo em português brasileiro, clara, curta e amigável"
+        set(value) = prefs.edit().putString("gemini_tts_style", value.trim()).apply()
+
+    var ttsCacheEnabled: Boolean
+        get() = prefs.getBoolean("tts_cache_enabled", true)
+        set(value) = prefs.edit().putBoolean("tts_cache_enabled", value).apply()
+
+    var ttsFallbackAndroid: Boolean
+        get() = prefs.getBoolean("tts_fallback_android", true)
+        set(value) = prefs.edit().putBoolean("tts_fallback_android", value).apply()
+
+    var ttsSpeakOnlyOnSuccess: Boolean
+        get() = prefs.getBoolean("tts_speak_only_on_success", false)
+        set(value) = prefs.edit().putBoolean("tts_speak_only_on_success", value).apply()
+
+    // --- Gemini Live (Conversational Voice) & MCP Server ---
+    var geminiLiveEnabled: Boolean
+        get() = prefs.getBoolean("gemini_live_enabled", false)
+        set(value) = prefs.edit().putBoolean("gemini_live_enabled", value).apply()
+
+    var geminiLiveModel: String
+        get() = prefs.getString("gemini_live_model", "models/gemini-live-1")?.trim()
+            .takeUnless { it.isNullOrBlank() } ?: "models/gemini-live-1"
+        set(value) = prefs.edit()
+            .putString("gemini_live_model", value.trim().ifBlank { "models/gemini-live-1" })
+            .apply()
+
+    var geminiLiveVoice: String
+        get() = prefs.getString("gemini_live_voice", "Aoede")?.trim()
+            .takeUnless { it.isNullOrBlank() } ?: "Aoede"
+        set(value) = prefs.edit()
+            .putString("gemini_live_voice", value.trim().ifBlank { "Aoede" })
+            .apply()
+
+    /** Silence auto-close timeout in seconds. 0 = stay open continuously until user closes. */
+    var geminiLiveIdleTimeoutSec: Int
+        get() = prefs.getInt("gemini_live_idle_timeout_sec", 90).coerceIn(0, 600)
+        set(value) = prefs.edit().putInt("gemini_live_idle_timeout_sec", value.coerceIn(0, 600)).apply()
+
+    var geminiLiveFallbackOffline: Boolean
+        get() = prefs.getBoolean("gemini_live_fallback_offline", true)
+        set(value) = prefs.edit().putBoolean("gemini_live_fallback_offline", value).apply()
+
+    var mcpHttpEnabled: Boolean
+        get() = prefs.getBoolean("mcp_http_enabled", false)
+        set(value) = prefs.edit().putBoolean("mcp_http_enabled", value).apply()
+
+    var mcpRequireSensitiveConfirmation: Boolean
+        get() = prefs.getBoolean("mcp_require_confirmation", true)
+        set(value) = prefs.edit().putBoolean("mcp_require_confirmation", value).apply()
+
     // --- Backup helpers ---
     fun exportRawMap(): JSONObject {
         val obj = JSONObject()
+        val sensitiveKeys = setOf("gemini_api_key", "remote_api_token", "telegram_bot_token", "mqtt_password")
         prefs.all.forEach { (k, v) ->
+            if (k in sensitiveKeys) return@forEach
             when (v) {
                 is Boolean, is Int, is Long, is Float, is Double, is String -> {
                     obj.put(k, JSONObject().put("t", v::class.simpleName).put("v", v))
@@ -613,6 +693,12 @@ class AppPrefs(context: Context) {
     }
 
     fun importRawMap(obj: JSONObject) {
+        val preservedSecrets = mapOf(
+            "gemini_api_key" to prefs.getString("gemini_api_key", null),
+            "remote_api_token" to prefs.getString("remote_api_token", null),
+            "telegram_bot_token" to prefs.getString("telegram_bot_token", null),
+            "mqtt_password" to prefs.getString("mqtt_password", null)
+        )
         val editor = prefs.edit().clear()
         val keys = obj.keys()
         while (keys.hasNext()) {
@@ -627,6 +713,9 @@ class AppPrefs(context: Context) {
                 "Double" -> editor.putFloat(k, entry.optDouble("v").toFloat())
                 "String" -> editor.putString(k, entry.optString("v"))
             }
+        }
+        preservedSecrets.forEach { (k, v) ->
+            if (!obj.has(k) && !v.isNullOrEmpty()) editor.putString(k, v)
         }
         editor.apply()
     }

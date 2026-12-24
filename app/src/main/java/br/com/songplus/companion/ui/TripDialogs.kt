@@ -51,7 +51,7 @@ object TripDialogs {
 
     private val PT_BR = Locale("pt", "BR")
 
-    private fun cardBg(fillHex: String = "#161B26", strokeHex: String = "#242C3D", radiusPx: Float = 20f): GradientDrawable =
+    private fun cardBg(fillHex: String = "#1D2025", strokeHex: String = "#2E3036", radiusPx: Float = 20f): GradientDrawable =
         GradientDrawable().apply {
             setColor(Color.parseColor(fillHex))
             cornerRadius = radiusPx
@@ -59,7 +59,7 @@ object TripDialogs {
         }
 
     private fun pillBg(active: Boolean): GradientDrawable = GradientDrawable().apply {
-        setColor(Color.parseColor(if (active) "#38BDF8" else "#1A2231"))
+        setColor(Color.parseColor(if (active) "#38BDF8" else "#191C21"))
         cornerRadius = 999f
         if (!active) setStroke(1, Color.parseColor("#2E3A4F"))
     }
@@ -140,7 +140,7 @@ object TripDialogs {
         root.addView(TextView(activity).apply {
             text = if (modeBadge.isNotBlank()) "$metaLine  |  $modeBadge  |  $originLabel" else "$metaLine  |  $originLabel"
             textSize = 12f
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.parseColor("#A9ABB2"))
             setPadding(0, 0, 0, 16)
         })
 
@@ -153,12 +153,12 @@ object TripDialogs {
         fun addKpiBox(label: String, value: String, sub: String, accentHex: String, addEndMargin: Boolean) {
             val box = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                background = cardBg("#182030", "#2A364C", 18f)
+                background = cardBg("#1D2025", "#2E3036", 18f)
                 setPadding(20, 16, 20, 16)
                 addView(TextView(activity).apply {
                     text = label
                     textSize = 10.5f
-                    setTextColor(Color.parseColor("#94A3B8"))
+                    setTextColor(Color.parseColor("#A9ABB2"))
                 })
                 addView(TextView(activity).apply {
                     text = value
@@ -170,7 +170,7 @@ object TripDialogs {
                 addView(TextView(activity).apply {
                     text = sub
                     textSize = 10.5f
-                    setTextColor(Color.parseColor("#CBD5E1"))
+                    setTextColor(Color.parseColor("#A9ABB2"))
                 })
             }
             kpiRow.addView(
@@ -192,7 +192,7 @@ object TripDialogs {
             label = "DISTÂNCIA",
             value = "${"%.1f".format(PT_BR, record.distanceKm)} km",
             sub = speedSub,
-            accentHex = "#F8FAFC",
+            accentHex = "#E1E2E9",
             addEndMargin = true
         )
         addKpiBox(
@@ -207,7 +207,7 @@ object TripDialogs {
             label = "AUTONOMIA TOTAL",
             value = record.endTotalRangeKm?.let { "$it km" } ?: "--",
             sub = rangeDeltaTxt,
-            accentHex = "#34D399",
+            accentHex = "#4EDEA3",
             addEndMargin = false
         )
         root.addView(kpiRow)
@@ -215,7 +215,7 @@ object TripDialogs {
         // Detailed Consumption & Energy Card
         val detailCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg("#141A24", "#242C3D", 18f)
+            background = cardBg("#191C21", "#2E3036", 18f)
             setPadding(22, 16, 22, 16)
         }
         detailCard.addView(sectionHeader(activity, "CONSUMO E ENERGIA"))
@@ -291,7 +291,7 @@ object TripDialogs {
                 activity,
                 "Economia vs. gasolina comum",
                 "${savingsSign}R$ ${"%.2f".format(PT_BR, record.savingsVsGasBrl)}",
-                valueColor = if (record.savingsVsGasBrl >= 0f) "#34D399" else "#F59E0B"
+                valueColor = if (record.savingsVsGasBrl >= 0f) "#4EDEA3" else "#F59E0B"
             )
         )
         root.addView(detailCard)
@@ -322,7 +322,7 @@ object TripDialogs {
             val discardLink = TextView(activity).apply {
                 text = "Descartar esta viagem do histórico"
                 textSize = 11.5f
-                setTextColor(Color.parseColor("#F87171"))
+                setTextColor(Color.parseColor("#FFB4AB"))
                 gravity = Gravity.CENTER
                 setPadding(0, 16, 0, 4)
                 setOnClickListener {
@@ -357,7 +357,7 @@ object TripDialogs {
 
         val summaryBox = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg("#182030", "#2A364C", 18f)
+            background = cardBg("#1D2025", "#2E3036", 18f)
             setPadding(22, 16, 22, 16)
         }
         root.addView(summaryBox)
@@ -420,7 +420,7 @@ object TripDialogs {
             listOf(tabAll to "ALL", tabTrips to "TRIPS", tabCharges to "CHARGES").forEach { (tv, key) ->
                 val active = filter == key
                 tv.background = pillBg(active)
-                tv.setTextColor(Color.parseColor(if (active) "#0B0F17" else "#CBD5E1"))
+                tv.setTextColor(Color.parseColor(if (active) "#003824" else "#A9ABB2"))
             }
 
             // Refresh summary box
@@ -432,7 +432,7 @@ object TripDialogs {
                 text = "${totals.tripCount} viagens (${totals.autoTripCount} auto D→P) · ${"%.1f".format(PT_BR, totals.totalDistanceKm)} km · ${totals.chargeCount} recargas"
                 textSize = 13f
                 setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.parseColor("#F8FAFC"))
+                setTextColor(Color.parseColor("#E1E2E9"))
             })
             summaryBox.addView(TextView(activity).apply {
                 text = "Média real: $overallKmL · $overallKwh · Comb: ${"%.1f".format(PT_BR, totals.totalFuelLiters)} L · Eléc: ${"%.1f".format(PT_BR, totals.totalElectricKwh)} kWh"
@@ -444,7 +444,7 @@ object TripDialogs {
             summaryBox.addView(TextView(activity).apply {
                 text = "Custo viagens: R$ ${"%.2f".format(PT_BR, totals.totalTripCostBrl)} · Economia vs gas.: ${savingsSign}R$ ${"%.2f".format(PT_BR, totals.totalSavingsBrl)} · SOH: $soh"
                 textSize = 11.5f
-                setTextColor(Color.parseColor("#34D399"))
+                setTextColor(Color.parseColor("#4EDEA3"))
             })
 
             // Populate list sorted newest first
@@ -463,7 +463,7 @@ object TripDialogs {
                 listContainer.addView(TextView(activity).apply {
                     text = "Nenhum registro ainda.\nAo colocar o câmbio em D e depois em P, suas viagens aparecerão aqui automaticamente."
                     textSize = 12.5f
-                    setTextColor(Color.parseColor("#94A3B8"))
+                    setTextColor(Color.parseColor("#A9ABB2"))
                     gravity = Gravity.CENTER
                     setPadding(20, 48, 20, 48)
                 })
@@ -473,7 +473,7 @@ object TripDialogs {
             entries.forEach { (_, item) ->
                 val rowCard = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
-                    background = cardBg("#141A24", "#242C3D", 16f)
+                    background = cardBg("#191C21", "#2E3036", 16f)
                     setPadding(20, 14, 20, 14)
                 }
                 val lp = LinearLayout.LayoutParams(
@@ -487,14 +487,14 @@ object TripDialogs {
                     top.addView(TextView(activity).apply {
                         text = "${dtFmt.format(Date(item.endedAtMs))}  ·  $badge"
                         textSize = 11.5f
-                        setTextColor(Color.parseColor(if (item.isAutoGear) "#38BDF8" else "#94A3B8"))
+                        setTextColor(Color.parseColor(if (item.isAutoGear) "#38BDF8" else "#A9ABB2"))
                         setTypeface(typeface, Typeface.BOLD)
                     }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                     top.addView(TextView(activity).apply {
                         text = formatTripConsumption(item, prefs.showKmPerLiter)
                         textSize = 12.5f
                         setTypeface(typeface, Typeface.BOLD)
-                        setTextColor(Color.parseColor("#F8FAFC"))
+                        setTextColor(Color.parseColor("#E1E2E9"))
                     })
                     rowCard.addView(top)
 
@@ -502,7 +502,7 @@ object TripDialogs {
                     rowCard.addView(TextView(activity).apply {
                         text = "${"%.1f".format(PT_BR, item.distanceKm)} km · ${item.formattedDuration()} · ${"%.2f".format(PT_BR, item.fuelLiters)} L · ${"%.2f".format(PT_BR, item.electricKwh)} kWh$rangePart"
                         textSize = 11.5f
-                        setTextColor(Color.parseColor("#CBD5E1"))
+                        setTextColor(Color.parseColor("#A9ABB2"))
                         setPadding(0, 4, 0, 2)
                     })
 
@@ -510,7 +510,7 @@ object TripDialogs {
                     rowCard.addView(TextView(activity).apply {
                         text = "Custo R$ ${"%.2f".format(PT_BR, item.totalCostBrl)} · Economia ${sign}R$ ${"%.2f".format(PT_BR, item.savingsVsGasBrl)}  (toque p/ detalhes)"
                         textSize = 10.5f
-                        setTextColor(Color.parseColor(if (item.savingsVsGasBrl >= 0f) "#34D399" else "#F59E0B"))
+                        setTextColor(Color.parseColor(if (item.savingsVsGasBrl >= 0f) "#4EDEA3" else "#F59E0B"))
                     })
 
                     rowCard.setOnClickListener {
@@ -532,20 +532,20 @@ object TripDialogs {
                     top.addView(TextView(activity).apply {
                         text = "${dtFmt.format(Date(item.timestampMs))}  ·  RECARGA ${item.type}"
                         textSize = 11.5f
-                        setTextColor(Color.parseColor("#34D399"))
+                        setTextColor(Color.parseColor("#4EDEA3"))
                         setTypeface(typeface, Typeface.BOLD)
                     }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                     top.addView(TextView(activity).apply {
                         text = "+${"%.1f".format(PT_BR, item.kwhAdded)} kWh"
                         textSize = 12.5f
                         setTypeface(typeface, Typeface.BOLD)
-                        setTextColor(Color.parseColor("#F8FAFC"))
+                        setTextColor(Color.parseColor("#E1E2E9"))
                     })
                     rowCard.addView(top)
                     rowCard.addView(TextView(activity).apply {
                         text = "Bateria ${item.startSoc}% → ${item.endSoc}% · Custo R$ ${"%.2f".format(PT_BR, item.costBrl)}"
                         textSize = 11.5f
-                        setTextColor(Color.parseColor("#CBD5E1"))
+                        setTextColor(Color.parseColor("#A9ABB2"))
                         setPadding(0, 4, 0, 0)
                     })
                     rowCard.setOnLongClickListener {
@@ -742,7 +742,7 @@ object TripDialogs {
         setTypeface(typeface, Typeface.BOLD)
         setPadding(24, 10, 24, 10)
         background = pillBg(false)
-        setTextColor(Color.parseColor("#CBD5E1"))
+        setTextColor(Color.parseColor("#A9ABB2"))
     }
 
     private fun actionChip(context: Context, label: String, primary: Boolean): TextView = TextView(context).apply {
@@ -751,18 +751,18 @@ object TripDialogs {
         setTypeface(typeface, Typeface.BOLD)
         setPadding(20, 10, 20, 10)
         background = GradientDrawable().apply {
-            setColor(Color.parseColor(if (primary) "#ECEFF4" else "#1E2636"))
+            setColor(Color.parseColor(if (primary) "#4EDEA3" else "#272A30"))
             cornerRadius = 14f
-            if (!primary) setStroke(1, Color.parseColor("#334155"))
+            if (!primary) setStroke(1, Color.parseColor("#2E3036"))
         }
-        setTextColor(Color.parseColor(if (primary) "#0B0F17" else "#E2E8F0"))
+        setTextColor(Color.parseColor(if (primary) "#003824" else "#E1E2E9"))
     }
 
     private fun sectionHeader(context: Context, title: String): TextView = TextView(context).apply {
         text = title
         textSize = 10.5f
         setTypeface(typeface, Typeface.BOLD)
-        setTextColor(Color.parseColor("#64748B"))
+        setTextColor(Color.parseColor("#75777D"))
         setPadding(0, 4, 0, 6)
     }
 
@@ -770,14 +770,14 @@ object TripDialogs {
         context: Context,
         label: String,
         value: String,
-        valueColor: String = "#F8FAFC"
+        valueColor: String = "#E1E2E9"
     ): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         setPadding(0, 4, 0, 4)
         addView(TextView(context).apply {
             text = label
             textSize = 12.5f
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.parseColor("#A9ABB2"))
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         addView(TextView(context).apply {
             text = value
@@ -788,7 +788,7 @@ object TripDialogs {
     }
 
     private fun divider(context: Context): View = View(context).apply {
-        setBackgroundColor(Color.parseColor("#242C3D"))
+        setBackgroundColor(Color.parseColor("#2E3036"))
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             1

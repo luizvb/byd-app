@@ -65,7 +65,7 @@ object NavBarConfigDialog {
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(10), dp(6), dp(6), dp(6))
                     background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#182030"))
+                        setColor(Color.parseColor("#1D2025"))
                         cornerRadius = dp(10).toFloat()
                         setStroke(1, Color.parseColor("#26FFFFFF"))
                     }
@@ -77,7 +77,7 @@ object NavBarConfigDialog {
                     addView(
                         TextView(context).apply {
                             text = "${idx + 1}. $subtitle"
-                            setTextColor(Color.parseColor("#F1F5F9"))
+                            setTextColor(Color.parseColor("#E1E2E9"))
                             textSize = 12f
                             maxLines = 1
                         },
@@ -287,7 +287,7 @@ object NavBarConfigDialog {
 
     private fun sectionTitle(context: Context, text: String): TextView = TextView(context).apply {
         this.text = text.uppercase()
-        setTextColor(Color.parseColor("#94A3B8"))
+        setTextColor(Color.parseColor("#A9ABB2"))
         textSize = 10.5f
         letterSpacing = 0.06f
         setTypeface(typeface, Typeface.BOLD)
@@ -310,16 +310,16 @@ object NavBarConfigDialog {
 
     private fun stylePill(tv: TextView, active: Boolean) {
         tv.background = GradientDrawable().apply {
-            setColor(if (active) Color.parseColor("#ECEFF4") else Color.parseColor("#1E293B"))
+            setColor(if (active) Color.parseColor("#4EDEA3") else Color.parseColor("#272A30"))
             cornerRadius = 18f
         }
-        tv.setTextColor(if (active) Color.parseColor("#0B0F17") else Color.parseColor("#CBD5E1"))
+        tv.setTextColor(if (active) Color.parseColor("#003824") else Color.parseColor("#A9ABB2"))
     }
 
     private fun miniBtn(
         context: Context,
         symbol: String,
-        colorHex: String = "#CBD5E1",
+        colorHex: String = "#A9ABB2",
         onClick: () -> Unit
     ): TextView = TextView(context).apply {
         text = symbol

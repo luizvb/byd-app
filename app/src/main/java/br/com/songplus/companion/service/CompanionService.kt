@@ -11,7 +11,10 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import br.com.songplus.companion.adb.AdbConnectionState
 import br.com.songplus.companion.adb.LocalAdbClient
+import br.com.songplus.companion.ai.GeminiLiveSessionManager
 import br.com.songplus.companion.audio.BassBoostEqualizerManager
+import br.com.songplus.companion.mcp.SongPlusMcpTools
+import br.com.songplus.companion.mcp.VehicleMcpServer
 import br.com.songplus.companion.automation.BydVehicleController
 import br.com.songplus.companion.automation.LiveTelemetryReading
 import br.com.songplus.companion.automation.VehicleAction
@@ -43,6 +46,7 @@ import br.com.songplus.companion.overlay.CustomNavBarOverlay
 import br.com.songplus.companion.overlay.FloatingOverlayManager
 import br.com.songplus.companion.overlay.SystemNavBarController
 import br.com.songplus.companion.split.FreeformSplitManager
+import br.com.songplus.companion.tts.VehicleTtsManager
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -133,6 +137,12 @@ class CompanionService : Service() {
         private set
     lateinit var audioManager: BassBoostEqualizerManager
         private set
+    lateinit var ttsManager: VehicleTtsManager
+        private set
+    lateinit var mcpServer: VehicleMcpServer
+        private set
+    lateinit var geminiLiveManager: GeminiLiveSessionManager
+        private set
     lateinit var dashcamManager: DashcamSentryManager
         private set
     lateinit var dashcamEngine: DashcamCaptureEngine
@@ -195,6 +205,22 @@ class CompanionService : Service() {
         vehicleController = BydVehicleController(adbClient, prefs, stateStore)
         splitManager = FreeformSplitManager(this, adbClient, prefs)
         audioManager = BassBoostEqualizerManager(prefs)
+        ttsManager = VehicleTtsManager(this, prefs)
+        vehicleController.onActionFeedback = { action, report, snapshot ->
+            if (!geminiLiveManager.isSessionActive()) {
+                ttsManager.onActionExecuted(action, report, snapshot)
+            }
+        }
+        vehicleController.onClimateFeedback = { cmd, report ->
+            if (!geminiLiveManager.isSessionActive()) {
+                ttsManager.onClimateExecuted(cmd, report)
+            }
+        }
+        vehicleController.onCustomSpeech = { phrase ->
+            if (!geminiLiveManager.isSessionActive()) {
+                ttsManager.speakIfEnabled(phrase)
+            }
+        }
         dashcamManager = DashcamSentryManager(this, prefs)
         telegramNotifier = TelegramNotifier(prefs)
         dashcamEngine = DashcamCaptureEngine(
@@ -256,6 +282,35 @@ class CompanionService : Service() {
             routeRepo = routeRepo,
             autonomyRepo = autonomyRepo
         )
+        mcpServer = VehicleMcpServer(
+            applyOnlyInParkProvider = { false },
+            requireConfirmationProvider = { prefs.mcpRequireSensitiveConfirmation },
+            isVehicleInParkProvider = { vehicleController.isLikelyInPark() }
+        )
+        SongPlusMcpTools.registerAll(
+            server = mcpServer,
+            stateStore = stateStore,
+            vehicleController = vehicleController,
+            autonomyRepo = autonomyRepo,
+            tripRepo = tripRepo,
+            routeRepo = routeRepo,
+            dashcamManager = dashcamManager,
+            dashcamEngine = dashcamEngine,
+            audioManager = audioManager,
+            splitManager = splitManager,
+            splitPresetRepo = splitPresetRepo,
+            onCameraControl = { mode, enabled -> handleRemoteCameraControl(mode, enabled) },
+            onSaveCameraEvent = {
+                val saved = dashcamEngine.saveManualEventClip()
+                if (saved != null) "Evento protegido: ${saved.name}" else "Nenhum clipe ativo para proteger."
+            },
+            onRefreshTelemetry = { refreshLiveTelemetryNow(priority = true) }
+        )
+        geminiLiveManager = GeminiLiveSessionManager(
+            context = this,
+            prefs = prefs,
+            mcpServer = mcpServer
+        )
         webServer = WebDashboardServer(
             stateStore = stateStore,
             dashcamManager = dashcamManager,
@@ -270,6 +325,8 @@ class CompanionService : Service() {
                 val saved = dashcamEngine.saveManualEventClip()
                 if (saved != null) "Evento protegido: ${saved.name}" else "Nenhum clipe ativo para proteger."
             },
+            mcpEnabledProvider = { prefs.mcpHttpEnabled },
+            mcpHandler = { body -> mcpServer.handleJsonRpc(body, source = "http_mcp") },
             onAction = { cmdKey -> executeRemoteCommandKey(cmdKey) }
         )
 
@@ -1078,8 +1135,10 @@ class CompanionService : Service() {
         routeTracker.release()
         dashcamEngine.release()
         webServer.stop()
+        geminiLiveManager.release()
         customNavBarOverlay.hide()
         overlayManager.releaseAll()
+        ttsManager.release()
         audioManager.release()
         adbClient.close()
         serviceScope.cancel()

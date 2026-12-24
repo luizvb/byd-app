@@ -1,18 +1,59 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_obsidian">#070B12</color>
-    <color name="bg_dark">#070B12</color>
-    <color name="bg_surface">#0F1724</color>
-    <color name="card_dark">#131D2E</color>
-    <color name="card_stroke">#24344D</color>
-    <color name="accent_cyan">#00D4FF</color>
-    <color name="accent_cyan_dim">#112C3C</color>
-    <color name="accent_emerald">#22C55E</color>
-    <color name="accent_green">#22C55E</color>
-    <color name="accent_amber">#F59E0B</color>
-    <color name="accent_rose">#F43F5E</color>
+    <!-- Canonical Obsidian Graphite HMI palette (Stitch 12367769268150284243) -->
+    <color name="obsidian_primary">#4EDEA3</color>
+    <color name="obsidian_on_primary">#003824</color>
+    <color name="obsidian_primary_container">#10B981</color>
+    <color name="obsidian_on_primary_container">#002B1B</color>
+
+    <color name="obsidian_secondary">#FFB95F</color>
+    <color name="obsidian_on_secondary">#472A00</color>
+    <color name="obsidian_secondary_container">#EE9800</color>
+    <color name="obsidian_on_secondary_container">#3B2300</color>
+
+    <color name="obsidian_tertiary">#FFB3AF</color>
+    <color name="obsidian_on_tertiary">#650911</color>
+
+    <color name="obsidian_ev_cyan">#38BDF8</color>
+    <color name="obsidian_on_ev_cyan">#082F49</color>
+
+    <color name="obsidian_success">#22C55E</color>
+    <color name="obsidian_on_success">#052E16</color>
+    <color name="obsidian_warning">#F59E0B</color>
+    <color name="obsidian_on_warning">#451A03</color>
+    <color name="obsidian_error">#FFB4AB</color>
+    <color name="obsidian_on_error">#690005</color>
+    <color name="obsidian_error_container">#93000A</color>
+    <color name="obsidian_on_error_container">#FFDAD6</color>
+
+    <color name="obsidian_bg">#0B0E13</color>
+    <color name="obsidian_on_bg">#E1E2E9</color>
+    <color name="obsidian_surface">#111319</color>
+    <color name="obsidian_surface_lowest">#0B0E13</color>
+    <color name="obsidian_surface_low">#191C21</color>
+    <color name="obsidian_surface_card">#1D2025</color>
+    <color name="obsidian_surface_high">#272A30</color>
+    <color name="obsidian_surface_highest">#32353A</color>
+
+    <color name="obsidian_on_surface">#E1E2E9</color>
+    <color name="obsidian_on_surface_variant">#A9ABB2</color>
+    <color name="obsidian_outline">#75777D</color>
+    <color name="obsidian_outline_variant">#2E3036</color>
+
+    <!-- Backward-compatible semantic aliases -->
+    <color name="bg_obsidian">@color/obsidian_bg</color>
+    <color name="bg_dark">@color/obsidian_bg</color>
+    <color name="bg_surface">@color/obsidian_surface</color>
+    <color name="card_dark">@color/obsidian_surface_card</color>
+    <color name="card_stroke">@color/obsidian_outline_variant</color>
+    <color name="accent_cyan">@color/obsidian_ev_cyan</color>
+    <color name="accent_cyan_dim">#112432</color>
+    <color name="accent_emerald">@color/obsidian_primary</color>
+    <color name="accent_green">@color/obsidian_success</color>
+    <color name="accent_amber">@color/obsidian_secondary</color>
+    <color name="accent_rose">@color/obsidian_error</color>
     <color name="accent_violet">#A855F7</color>
-    <color name="text_primary">#F8FAFC</color>
-    <color name="text_secondary">#94A3B8</color>
-    <color name="text_muted">#64748B</color>
+    <color name="text_primary">@color/obsidian_on_surface</color>
+    <color name="text_secondary">@color/obsidian_on_surface_variant</color>
+    <color name="text_muted">@color/obsidian_outline</color>
 </resources>

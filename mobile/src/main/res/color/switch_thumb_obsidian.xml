@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:color="#041019" android:state_checked="true" />
-    <item android:color="#CBD5E1" />
+    <item android:color="@color/obsidian_on_primary" android:state_checked="true" />
+    <item android:color="@color/obsidian_on_surface_variant" />
 </selector>

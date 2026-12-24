@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Obsidian Graphite HMI — Precision Chamfer shape tokens (mobile) -->
+    <dimen name="obsidian_radius_sm">6dp</dimen>
+    <dimen name="obsidian_radius_control">8dp</dimen>
+    <dimen name="obsidian_radius_card">12dp</dimen>
+    <dimen name="obsidian_radius_lg">16dp</dimen>
+    <dimen name="obsidian_radius_full">999dp</dimen>
+
+    <dimen name="obsidian_gutter_xs">4dp</dimen>
+    <dimen name="obsidian_gutter_sm">8dp</dimen>
+    <dimen name="obsidian_gutter_md">12dp</dimen>
+    <dimen name="obsidian_gutter_lg">16dp</dimen>
+    <dimen name="obsidian_gutter_xl">24dp</dimen>
+    <dimen name="obsidian_page_margin">16dp</dimen>
+
+    <dimen name="obsidian_min_touch">48dp</dimen>
+    <dimen name="obsidian_border_width">1dp</dimen>
+</resources>

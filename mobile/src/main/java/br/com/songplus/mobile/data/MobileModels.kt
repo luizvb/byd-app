@@ -23,7 +23,7 @@ enum class ConnectionMode(val labelPt: String) {
 }
 
 enum class AutonomyMetric(val labelPt: String, val unit: String, val colorHex: String) {
-    SOC("SoC %", "%", "#00D4FF"),
+    SOC("SoC %", "%", "#38BDF8"),
     TOTAL_RANGE("Total km", "km", "#22C55E"),
     EV_RANGE("EV km", "km", "#38BDF8"),
     CONSUMPTION_KML("km/L", "km/L", "#F59E0B"),
@@ -655,7 +655,7 @@ data class RoutePointItem(
 
         fun colorForPoint(p: RoutePointItem, metric: RouteColorMetric): Int = when (metric) {
             RouteColorMetric.CONSUMPTION -> when {
-                (p.powerKw != null && p.powerKw < -1.5f) -> Color.parseColor("#00D4FF")
+                (p.powerKw != null && p.powerKw < -1.5f) -> Color.parseColor("#38BDF8")
                 p.kmPerL != null && p.kmPerL >= 20f -> Color.parseColor("#22C55E")
                 p.kmPerL != null && p.kmPerL >= 14f -> Color.parseColor("#84CC16")
                 p.kmPerL != null && p.kmPerL >= 10f -> Color.parseColor("#F59E0B")
@@ -665,7 +665,7 @@ data class RoutePointItem(
             RouteColorMetric.SLOPE -> {
                 val s = p.slopePercent ?: 0f
                 when {
-                    s <= -5f -> Color.parseColor("#00D4FF")
+                    s <= -5f -> Color.parseColor("#38BDF8")
                     s <= -1.5f -> Color.parseColor("#38BDF8")
                     s < 2f -> Color.parseColor("#22C55E")
                     s < 5f -> Color.parseColor("#F59E0B")
@@ -675,7 +675,7 @@ data class RoutePointItem(
             RouteColorMetric.POWER_KW -> {
                 val kw = p.powerKw ?: 0f
                 when {
-                    kw < -2f -> Color.parseColor("#00D4FF")
+                    kw < -2f -> Color.parseColor("#38BDF8")
                     kw <= 15f -> Color.parseColor("#22C55E")
                     kw <= 40f -> Color.parseColor("#F59E0B")
                     else -> Color.parseColor("#F43F5E")

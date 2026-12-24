@@ -154,7 +154,7 @@ class BatteryAutonomyTabController(
         fun addEmpty(msg: String) {
             container.addView(TextView(ctx).apply {
                 text = msg
-                setTextColor(Color.parseColor("#94A3B8"))
+                setTextColor(Color.parseColor("#A9ABB2"))
                 textSize = 12.5f
                 setPadding(8, 20, 8, 20)
             })
@@ -173,13 +173,13 @@ class BatteryAutonomyTabController(
             }
             card.addView(TextView(ctx).apply {
                 text = if (badge != null) "$title  ·  $badge" else title
-                setTextColor(Color.parseColor("#F8FAFC"))
+                setTextColor(Color.parseColor("#E1E2E9"))
                 textSize = 13f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             })
             card.addView(TextView(ctx).apply {
                 text = subtitle
-                setTextColor(Color.parseColor("#94A3B8"))
+                setTextColor(Color.parseColor("#A9ABB2"))
                 textSize = 11.5f
                 setPadding(0, 4, 0, 0)
             })

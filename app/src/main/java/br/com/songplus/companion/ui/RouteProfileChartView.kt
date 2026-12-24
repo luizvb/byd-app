@@ -39,14 +39,14 @@ class RouteProfileChartView @JvmOverloads constructor(
     var onPointSelected: ((Int) -> Unit)? = null
 
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1E293B")
+        color = Color.parseColor("#272A30")
         strokeWidth = 1.5f
         style = Paint.Style.STROKE
         pathEffect = DashPathEffect(floatArrayOf(6f, 6f), 0f)
     }
 
     private val zeroLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#475569")
+        color = Color.parseColor("#75777D")
         strokeWidth = 1.8f
         style = Paint.Style.STROKE
     }
@@ -69,28 +69,28 @@ class RouteProfileChartView @JvmOverloads constructor(
     }
 
     private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E2E8F0")
+        color = Color.parseColor("#E1E2E9")
         strokeWidth = 2.2f
         style = Paint.Style.STROKE
     }
 
     private val dotOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#F8FAFC")
+        color = Color.parseColor("#E1E2E9")
         style = Paint.Style.FILL
     }
 
     private val dotInnerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#00D4FF")
+        color = Color.parseColor("#38BDF8")
         style = Paint.Style.FILL
     }
 
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#94A3B8")
+        color = Color.parseColor("#A9ABB2")
         textSize = 21f
     }
 
     private val emptyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#64748B")
+        color = Color.parseColor("#75777D")
         textSize = 26f
         textAlign = Paint.Align.CENTER
     }
@@ -242,7 +242,7 @@ class RouteProfileChartView @JvmOverloads constructor(
             }
 
             // Left label
-            labelPaint.color = Color.parseColor("#CBD5E1")
+            labelPaint.color = Color.parseColor("#A9ABB2")
             labelPaint.textAlign = Paint.Align.LEFT
             canvas.drawText(
                 "${metric.labelPt} (${metric.legendLow} → ${metric.legendHigh})",
@@ -264,7 +264,7 @@ class RouteProfileChartView @JvmOverloads constructor(
                 }
             }
         } else {
-            labelPaint.color = Color.parseColor("#94A3B8")
+            labelPaint.color = Color.parseColor("#A9ABB2")
             labelPaint.textAlign = Paint.Align.LEFT
             canvas.drawText(
                 "Sem dados de ${metric.shortLabel} nesta rota",

@@ -287,14 +287,14 @@ class SplitResizeOverlay(private val context: Context) {
         }
 
         val badge = previewBadgeView ?: TextView(context).apply {
-            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextColor(Color.parseColor("#E1E2E9"))
             textSize = 14f
             setTypeface(typeface, Typeface.BOLD)
             setPadding(dp(18), dp(9), dp(18), dp(9))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#F00B121E"))
                 cornerRadius = dp(99).toFloat()
-                setStroke(dp(1), Color.parseColor("#00D4FF"))
+                setStroke(dp(1), Color.parseColor("#38BDF8"))
             }
         }
         badge.text = text
@@ -325,14 +325,14 @@ class SplitResizeOverlay(private val context: Context) {
 
     private fun makeChip(text: String, active: Boolean = false, accent: Boolean = false, onClick: () -> Unit): TextView {
         val bg = when {
-            active -> "#ECEFF4"
-            accent -> "#112C3C"
-            else -> "#1C2433"
+            active -> "#4EDEA3"
+            accent -> "#162922"
+            else -> "#272A30"
         }
         val fg = when {
-            active -> "#0B0F17"
+            active -> "#003824"
             accent -> "#38BDF8"
-            else -> "#E2E8F0"
+            else -> "#E1E2E9"
         }
         return TextView(context).apply {
             this.text = text
@@ -374,7 +374,7 @@ class SplitResizeOverlay(private val context: Context) {
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(context).apply {
                 text = "$label1  ${l.app1Rect.width}×${l.app1Rect.height}  |  $label2  ${l.app2Rect.width}×${l.app2Rect.height}"
-                setTextColor(Color.parseColor("#F8FAFC"))
+                setTextColor(Color.parseColor("#E1E2E9"))
                 textSize = 12.5f
                 setTypeface(typeface, Typeface.BOLD)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -515,7 +515,7 @@ class SplitResizeOverlay(private val context: Context) {
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(context).apply {
                 text = "Escolher App $slot (qualquer app instalado)"
-                setTextColor(Color.parseColor("#F8FAFC"))
+                setTextColor(Color.parseColor("#E1E2E9"))
                 textSize = 14f
                 setTypeface(typeface, Typeface.BOLD)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -526,15 +526,15 @@ class SplitResizeOverlay(private val context: Context) {
 
         val etSearch = EditText(context).apply {
             hint = "Buscar por nome ou pacote..."
-            setHintTextColor(Color.parseColor("#64748B"))
-            setTextColor(Color.parseColor("#F8FAFC"))
+            setHintTextColor(Color.parseColor("#75777D"))
+            setTextColor(Color.parseColor("#E1E2E9"))
             textSize = 13f
             isSingleLine = true
             setPadding(dp(12), dp(8), dp(12), dp(8))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1A2232"))
+                setColor(Color.parseColor("#191C21"))
                 cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#334155"))
+                setStroke(dp(1), Color.parseColor("#2E3036"))
             }
         }
         card.addView(etSearch, LinearLayout.LayoutParams(
@@ -543,7 +543,7 @@ class SplitResizeOverlay(private val context: Context) {
 
         val cbAll = CheckBox(context).apply {
             text = "Mostrar todos os pacotes (incl. sistema / BYD)"
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextColor(Color.parseColor("#A9ABB2"))
             textSize = 11.5f
         }
         card.addView(cbAll)
@@ -567,13 +567,13 @@ class SplitResizeOverlay(private val context: Context) {
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                         addView(TextView(context).apply {
                             tag = "label"
-                            setTextColor(Color.parseColor("#F8FAFC"))
+                            setTextColor(Color.parseColor("#E1E2E9"))
                             textSize = 12.5f
                             setTypeface(typeface, Typeface.BOLD)
                         })
                         addView(TextView(context).apply {
                             tag = "pkg"
-                            setTextColor(Color.parseColor("#94A3B8"))
+                            setTextColor(Color.parseColor("#A9ABB2"))
                             textSize = 10.5f
                         })
                     })
@@ -635,14 +635,14 @@ class SplitResizeOverlay(private val context: Context) {
         fun numInput(value: Int): EditText = EditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             setText(value.toString())
-            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextColor(Color.parseColor("#E1E2E9"))
             textSize = 12.5f
             gravity = Gravity.CENTER
             setPadding(dp(8), dp(6), dp(8), dp(6))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1A2232"))
+                setColor(Color.parseColor("#191C21"))
                 cornerRadius = dp(8).toFloat()
-                setStroke(dp(1), Color.parseColor("#334155"))
+                setStroke(dp(1), Color.parseColor("#2E3036"))
             }
         }
 
@@ -671,7 +671,7 @@ class SplitResizeOverlay(private val context: Context) {
                             }
                             addView(TextView(context).apply {
                                 text = lbl
-                                setTextColor(Color.parseColor("#94A3B8"))
+                                setTextColor(Color.parseColor("#A9ABB2"))
                                 textSize = 10.5f
                             })
                             addView(et)
@@ -696,7 +696,7 @@ class SplitResizeOverlay(private val context: Context) {
             }
             addView(TextView(context).apply {
                 text = "Dimensões livres (${l.screenW}×${l.screenH} px)"
-                setTextColor(Color.parseColor("#F8FAFC"))
+                setTextColor(Color.parseColor("#E1E2E9"))
                 textSize = 14f
                 setTypeface(typeface, Typeface.BOLD)
             })

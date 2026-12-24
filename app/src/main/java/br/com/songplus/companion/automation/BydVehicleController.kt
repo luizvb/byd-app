@@ -29,6 +29,10 @@ class BydVehicleController(
     val autoservice: BydAutoserviceBridge = BydAutoserviceBridge(adb, prefs)
 ) {
 
+    var onActionFeedback: ((VehicleAction, AutomationReport, br.com.songplus.companion.data.VehicleSnapshot) -> Unit)? = null
+    var onClimateFeedback: ((ClimateCommand, AutomationReport) -> Unit)? = null
+    var onCustomSpeech: ((String) -> Unit)? = null
+
     suspend fun isLikelyInPark(): Boolean {
         val customCmd = prefs.getCommand("PARK_CHECK").ifBlank { prefs.parkCheckCmd }
         if (customCmd.isNotBlank()) {
@@ -320,12 +324,18 @@ class BydVehicleController(
         return AutomationReport(success = allOk, summary = summary)
     }
 
-    suspend fun executeAction(action: VehicleAction): AutomationReport {
-        if (action.requiresPark && prefs.applyOnlyInPark) {
+    suspend fun executeAction(
+        action: VehicleAction,
+        emitFeedback: Boolean = true,
+        ignoreParkCheck: Boolean = false
+    ): AutomationReport {
+        if (!ignoreParkCheck && action.requiresPark && prefs.applyOnlyInPark) {
             if (!isLikelyInPark()) {
                 val msg = "Abortado (${action.label}): veículo não está em P (Park)."
                 stateStore.update { it.copy(lastActionStatus = msg) }
-                return AutomationReport(success = false, summary = msg)
+                val report = AutomationReport(success = false, summary = msg)
+                if (emitFeedback) onActionFeedback?.invoke(action, report, stateStore.current)
+                return report
             }
         }
 
@@ -345,7 +355,9 @@ class BydVehicleController(
                 "${action.label}: erro ADB (${res.error.ifBlank { res.output }})"
             }
             stateStore.update { it.copy(lastActionStatus = msg) }
-            return AutomationReport(success = res.isSuccess, summary = msg)
+            val report = AutomationReport(success = res.isSuccess, summary = msg)
+            if (emitFeedback) onActionFeedback?.invoke(action, report, stateStore.current)
+            return report
         }
 
         // Tier 2: verified & reflected BYDAutoFeatureIds writes via `service call autoservice 6`
@@ -374,7 +386,9 @@ class BydVehicleController(
                         persistActionPref(action)
                         val msg = "${action.label}: aplicado via key_eco_sport_state"
                         stateStore.update { it.copy(lastActionStatus = msg) }
-                        return AutomationReport(success = true, summary = msg)
+                        val report = AutomationReport(success = true, summary = msg)
+                        if (emitFeedback) onActionFeedback?.invoke(action, report, stateStore.current)
+                        return report
                     }
                 }
                 revertActionState(action, prevSnapshot)
@@ -387,7 +401,9 @@ class BydVehicleController(
                 "${action.label}: sem confirmação (${batch.summary})"
             }
             stateStore.update { it.copy(lastActionStatus = msg) }
-            return AutomationReport(success = batch.accepted, summary = msg)
+            val report = AutomationReport(success = batch.accepted, summary = msg)
+            if (emitFeedback) onActionFeedback?.invoke(action, report, stateStore.current)
+            return report
         }
 
         // Tier 3: verified DiLink 3.0 13.1.32.2608 global settings fallback for drive modes
@@ -402,13 +418,17 @@ class BydVehicleController(
                 "${action.label}: erro (${res.error.ifBlank { res.output }})"
             }
             stateStore.update { it.copy(lastActionStatus = msg) }
-            return AutomationReport(success = res.isSuccess, summary = msg)
+            val report = AutomationReport(success = res.isSuccess, summary = msg)
+            if (emitFeedback) onActionFeedback?.invoke(action, report, stateStore.current)
+            return report
         }
 
         persistActionPref(action)
         val msg = "${action.label}: atualizado na UI · rode Diagnóstico para listar FID '${action.key}'"
         stateStore.update { it.copy(lastActionStatus = msg) }
-        return AutomationReport(success = true, summary = msg)
+        val report = AutomationReport(success = true, summary = msg)
+        if (emitFeedback) onActionFeedback?.invoke(action, report, stateStore.current)
+        return report
     }
 
     /**
@@ -417,7 +437,7 @@ class BydVehicleController(
      * command override support, read-back-verified `autoservice` binder reply reporting, and
      * state rollback when the car rejects or fails to confirm the command.
      */
-    suspend fun executeClimateCommand(cmd: ClimateCommand): AutomationReport {
+    suspend fun executeClimateCommand(cmd: ClimateCommand, emitFeedback: Boolean = true): AutomationReport {
         val prevSnapshot = stateStore.current
         val wasDualZone = prevSnapshot.acDualZone
         val syncMode = !wasDualZone
@@ -433,7 +453,9 @@ class BydVehicleController(
                 "${cmd.label}: erro ADB (${res.error.ifBlank { res.output }})"
             }
             stateStore.update { it.copy(lastActionStatus = msg) }
-            return AutomationReport(success = res.isSuccess, summary = msg)
+            val report = AutomationReport(success = res.isSuccess, summary = msg)
+            if (emitFeedback) onClimateFeedback?.invoke(cmd, report)
+            return report
         }
 
         val writes = autoservice.resolveClimateCommand(
@@ -452,13 +474,17 @@ class BydVehicleController(
                 "${cmd.label}: sem confirmação (${batch.summary})"
             }
             stateStore.update { it.copy(lastActionStatus = msg) }
-            return AutomationReport(success = batch.accepted, summary = msg)
+            val report = AutomationReport(success = batch.accepted, summary = msg)
+            if (emitFeedback) onClimateFeedback?.invoke(cmd, report)
+            return report
         }
 
         revertClimateState(prevSnapshot)
         val msg = "${cmd.label}: UI atualizada · FID não encontrado nesta ROM (${cmd.prefKey})"
         stateStore.update { it.copy(lastActionStatus = msg) }
-        return AutomationReport(success = false, summary = msg)
+        val report = AutomationReport(success = false, summary = msg)
+        if (emitFeedback) onClimateFeedback?.invoke(cmd, report)
+        return report
     }
 
     private fun revertClimateState(prev: br.com.songplus.companion.data.VehicleSnapshot) {
@@ -845,22 +871,27 @@ class BydVehicleController(
         val lines = mutableListOf("Perfil '${profile.name}':")
         var ok = true
         for (a in actions) {
-            val r = executeAction(a)
+            val r = executeAction(a, emitFeedback = false)
             if (!r.success) ok = false
             lines.add("• ${r.summary}")
         }
+        onCustomSpeech?.invoke("Aplicando perfil ${profile.name}")
         return AutomationReport(ok, lines.joinToString("\n"))
     }
 
     suspend fun runHotDayStart(outsideTempC: Int): AutomationReport {
         if (prefs.applyOnlyInPark && !isLikelyInPark()) {
+            onCustomSpeech?.invoke("Coloque o carro em P para iniciar modo dia quente")
             return AutomationReport(
                 success = false,
                 summary = "Hot Day Start abortado: veículo não está em P (Park)."
             )
         }
-        val acReport = executeAction(VehicleAction.AC_MAX_COOL)
-        val ventReport = executeAction(VehicleAction.WINDOWS_VENT)
+        val acReport = executeAction(VehicleAction.AC_MAX_COOL, emitFeedback = false)
+        val ventReport = executeAction(VehicleAction.WINDOWS_VENT, emitFeedback = false)
+        if (acReport.success || ventReport.success) {
+            onCustomSpeech?.invoke("Preparando cabine: ligando ar no máximo e abrindo fresta nos vidros")
+        }
         return AutomationReport(
             success = acReport.success && ventReport.success,
             summary = "Hot Day Start ativado (${outsideTempC}°C):\n• ${acReport.summary}\n• ${ventReport.summary}\n• Fechamento automático dos vidros agendado em 60s."

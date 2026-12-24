@@ -17,9 +17,9 @@ import com.google.android.material.snackbar.Snackbar
  * regardless of whether Android / DiLink 3.0 is running in Light or Dark mode.
  */
 object AppToast {
-    private const val BG_COLOR = 0xFF131D2E.toInt()
-    private const val STROKE_COLOR = 0x9900D4FF.toInt()
-    private const val TEXT_COLOR = 0xFFF8FAFC.toInt()
+    private val BG_COLOR = ObsidianTokens.SURFACE_CARD
+    private val STROKE_COLOR = ObsidianTokens.withAlpha(ObsidianTokens.PRIMARY, 0x99)
+    private val TEXT_COLOR = ObsidianTokens.ON_SURFACE
 
     fun show(activity: Activity, message: String, longDuration: Boolean = false) {
         val root = activity.findViewById<View>(android.R.id.content)
@@ -38,7 +38,7 @@ object AppToast {
 
         val density = activity.resources.displayMetrics.density
         val strokePx = (1.2f * density).toInt().coerceAtLeast(1)
-        val radiusPx = 14f * density
+        val radiusPx = ObsidianTokens.RADIUS_CONTROL_DP * density
         val padH = (20f * density).toInt()
         val padV = (8f * density).toInt()
         val bottomMargin = (20f * density).toInt()

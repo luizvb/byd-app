@@ -1,41 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.SongPlusMobile" parent="Theme.MaterialComponents.NoActionBar">
-        <item name="colorPrimary">@color/accent_cyan</item>
-        <item name="colorPrimaryVariant">#00A3C4</item>
-        <item name="colorOnPrimary">#041019</item>
-        <item name="colorSecondary">@color/accent_emerald</item>
-        <item name="colorOnSecondary">#041019</item>
-        <item name="colorSurface">@color/bg_surface</item>
-        <item name="colorOnSurface">@color/text_primary</item>
-        <item name="colorOnBackground">@color/text_primary</item>
-        <item name="colorControlActivated">@color/accent_cyan</item>
-        <item name="android:windowBackground">@color/bg_obsidian</item>
-        <item name="android:statusBarColor">@color/bg_obsidian</item>
-        <item name="android:navigationBarColor">#090E17</item>
-        <item name="android:textColorPrimary">@color/text_primary</item>
-        <item name="android:textColorSecondary">@color/text_secondary</item>
-        <item name="android:colorBackground">@color/bg_obsidian</item>
+        <item name="colorPrimary">@color/obsidian_primary</item>
+        <item name="colorPrimaryVariant">@color/obsidian_primary_container</item>
+        <item name="colorOnPrimary">@color/obsidian_on_primary</item>
+        <item name="colorSecondary">@color/obsidian_secondary</item>
+        <item name="colorOnSecondary">@color/obsidian_on_secondary</item>
+        <item name="colorSurface">@color/obsidian_surface_card</item>
+        <item name="colorOnSurface">@color/obsidian_on_surface</item>
+        <item name="colorOnBackground">@color/obsidian_on_surface</item>
+        <item name="colorControlActivated">@color/obsidian_primary</item>
+        <item name="android:windowBackground">@color/obsidian_surface</item>
+        <item name="android:statusBarColor">@color/obsidian_bg</item>
+        <item name="android:navigationBarColor">@color/obsidian_bg</item>
+        <item name="android:textColorPrimary">@color/obsidian_on_surface</item>
+        <item name="android:textColorSecondary">@color/obsidian_on_surface_variant</item>
+        <item name="android:colorBackground">@color/obsidian_bg</item>
         <item name="alertDialogTheme">@style/ThemeOverlay.SongPlusMobile.AlertDialog</item>
     </style>
 
     <style name="ThemeOverlay.SongPlusMobile.AlertDialog" parent="ThemeOverlay.MaterialComponents.Dialog.Alert">
-        <item name="colorSurface">#131A26</item>
-        <item name="colorOnSurface">@color/text_primary</item>
-        <item name="colorPrimary">@color/accent_cyan</item>
-        <item name="android:background">#131A26</item>
-        <item name="android:textColorPrimary">@color/text_primary</item>
-        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="colorSurface">@color/obsidian_surface_card</item>
+        <item name="colorOnSurface">@color/obsidian_on_surface</item>
+        <item name="colorPrimary">@color/obsidian_primary</item>
+        <item name="colorOnPrimary">@color/obsidian_on_primary</item>
+        <item name="android:background">@color/obsidian_surface_card</item>
+        <item name="android:textColorPrimary">@color/obsidian_on_surface</item>
+        <item name="android:textColorSecondary">@color/obsidian_on_surface_variant</item>
     </style>
 
     <style name="Widget.SongPlusMobile.Button.Primary" parent="Widget.MaterialComponents.Button.UnelevatedButton">
         <item name="backgroundTint">@null</item>
         <item name="android:background">@drawable/bg_btn_primary_obsidian</item>
-        <item name="android:textColor">#041019</item>
+        <item name="android:textColor">@color/obsidian_on_primary</item>
         <item name="android:textAllCaps">false</item>
         <item name="android:textStyle">bold</item>
-        <item name="android:textSize">12.5sp</item>
-        <item name="android:minHeight">40dp</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:minHeight">44dp</item>
         <item name="android:minWidth">0dp</item>
         <item name="android:insetTop">0dp</item>
         <item name="android:insetBottom">0dp</item>
@@ -46,23 +47,23 @@
     <style name="Widget.SongPlusMobile.Button.Secondary" parent="Widget.MaterialComponents.Button.UnelevatedButton">
         <item name="backgroundTint">@null</item>
         <item name="android:background">@drawable/bg_btn_secondary_obsidian</item>
-        <item name="android:textColor">#E2E8F0</item>
+        <item name="android:textColor">@color/obsidian_on_surface</item>
         <item name="android:textAllCaps">false</item>
         <item name="android:textStyle">bold</item>
-        <item name="android:textSize">12sp</item>
-        <item name="android:minHeight">38dp</item>
+        <item name="android:textSize">12.5sp</item>
+        <item name="android:minHeight">44dp</item>
         <item name="android:minWidth">0dp</item>
         <item name="android:insetTop">0dp</item>
         <item name="android:insetBottom">0dp</item>
-        <item name="android:paddingLeft">12dp</item>
-        <item name="android:paddingRight">12dp</item>
+        <item name="android:paddingLeft">8dp</item>
+        <item name="android:paddingRight">8dp</item>
     </style>
 
     <style name="Widget.SongPlusMobile.Switch" parent="Widget.MaterialComponents.CompoundButton.Switch">
-        <item name="android:textColor">@color/text_primary</item>
-        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/obsidian_on_surface</item>
+        <item name="android:textSize">13.5sp</item>
         <item name="trackTint">@color/switch_track_obsidian</item>
         <item name="thumbTint">@color/switch_thumb_obsidian</item>
-        <item name="android:minHeight">42dp</item>
+        <item name="android:minHeight">48dp</item>
     </style>
 </resources>

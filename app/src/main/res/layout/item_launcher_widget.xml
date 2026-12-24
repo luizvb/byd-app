@@ -81,7 +81,7 @@
             android:paddingHorizontal="8dp"
             android:paddingVertical="3dp"
             android:text="✕"
-            android:textColor="#F87171"
+            android:textColor="@color/obsidian_error"
             android:textSize="11sp"
             android:textStyle="bold"
             android:visibility="gone" />

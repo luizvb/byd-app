@@ -45,7 +45,9 @@ import br.com.songplus.companion.extras.VoiceCommandResult
 import br.com.songplus.companion.extras.VoiceCommandRouter
 import br.com.songplus.companion.service.CompanionService
 import br.com.songplus.companion.split.FreeformSplitManager
+import br.com.songplus.companion.ui.AutonomyActivity
 import br.com.songplus.companion.ui.ClimateAndSeatsDialog
+import br.com.songplus.companion.ui.GeminiLiveDialog
 import br.com.songplus.companion.ui.MainActivity
 import br.com.songplus.companion.ui.RouteMapActivity
 import br.com.songplus.companion.ui.TripDialogs
@@ -91,6 +93,17 @@ class LauncherActivity : AppCompatActivity() {
     private var stateObserverJob: Job? = null
     private var tripStartObserverJob: Job? = null
     private var tripSummaryObserverJob: Job? = null
+
+    private val recordAudioPermissionLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            openGeminiLiveDialog()
+        } else {
+            toast("Permissão de microfone negada — usando voz offline.")
+            startVoiceCommand()
+        }
+    }
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -424,7 +437,7 @@ class LauncherActivity : AppCompatActivity() {
         binding.tvBattery12vHealth.text = s.battery12vHealthLabel()
         binding.tvHeroBatteryBadge.text = if (s.telemetryLive) "● Live" else "↻ Sync"
         binding.tvHeroBatteryBadge.setTextColor(
-            if (s.telemetryLive) Color.parseColor("#34D399") else Color.parseColor("#94A3B8")
+            if (s.telemetryLive) Color.parseColor("#4EDEA3") else Color.parseColor("#A9ABB2")
         )
 
         binding.tvTileWindowsState.text = if (s.windowsState == WindowState.CLOSED) "Vidros" else s.windowsState.labelPt
@@ -485,7 +498,7 @@ class LauncherActivity : AppCompatActivity() {
         )
         setTextColorIfChanged(
             binding.btnQuickBassToggle,
-            if (prefs.eqEnabled) Color.parseColor("#0B0F17") else Color.parseColor("#38BDF8")
+            if (prefs.eqEnabled) Color.parseColor("#003824") else Color.parseColor("#38BDF8")
         )
 
         // --- RIGHT COLUMN: Luxury Frosted Segmented Controls ---
@@ -533,7 +546,7 @@ class LauncherActivity : AppCompatActivity() {
             val slopeTxt = s.routeSlopePercent?.let { " ${if (it >= 0f) "+" else ""}${"%.0f".format(ptBr, it)}%" }.orEmpty()
             binding.btnOpenRouteMap.text = "● Rota$slopeTxt"
             setBgIfChanged(binding.btnOpenRouteMap, R.drawable.bg_seg_warm_active)
-            setTextColorIfChanged(binding.btnOpenRouteMap, Color.parseColor("#0B0F17"))
+            setTextColorIfChanged(binding.btnOpenRouteMap, Color.parseColor("#472A00"))
         } else {
             binding.btnOpenRouteMap.text = "Mapa"
             setBgIfChanged(binding.btnOpenRouteMap, R.drawable.bg_seg_container)
@@ -555,7 +568,7 @@ class LauncherActivity : AppCompatActivity() {
 
     private fun styleSeg(view: TextView, active: Boolean) {
         setBgIfChanged(view, if (active) R.drawable.bg_seg_active else R.drawable.bg_seg_inactive)
-        setTextColorIfChanged(view, if (active) Color.parseColor("#0B0F17") else Color.parseColor("#CBD5E1"))
+        setTextColorIfChanged(view, if (active) Color.parseColor("#003824") else Color.parseColor("#A9ABB2"))
     }
 
     private fun setLayoutWeight(view: View, weight: Float) {
@@ -581,7 +594,7 @@ class LauncherActivity : AppCompatActivity() {
             if (showWidgets) R.drawable.bg_seg_active else R.drawable.bg_seg_container
         )
         binding.btnToggleBoard.setTextColor(
-            if (showWidgets) Color.parseColor("#0B0F17") else Color.parseColor("#F8FAFC")
+            if (showWidgets) Color.parseColor("#003824") else Color.parseColor("#E1E2E9")
         )
     }
 
@@ -617,7 +630,7 @@ class LauncherActivity : AppCompatActivity() {
                 if (next) R.drawable.bg_seg_active else R.drawable.bg_seg_container
             )
             binding.btnToggleEditMode.setTextColor(
-                if (next) Color.parseColor("#0B0F17") else Color.parseColor("#CBD5E1")
+                if (next) Color.parseColor("#003824") else Color.parseColor("#A9ABB2")
             )
             binding.btnAddWidget.visibility = if (next) View.VISIBLE else View.GONE
             binding.btnEditDock.visibility = if (next) View.VISIBLE else View.GONE
@@ -634,7 +647,17 @@ class LauncherActivity : AppCompatActivity() {
             toast("Layout '${currentContext.labelPt}' restaurado!")
         }
 
-        binding.btnVoice.setOnClickListener { startVoiceCommand() }
+        binding.btnVoice.setOnClickListener {
+            if (prefs.geminiLiveEnabled && companionService != null) {
+                openGeminiLiveDialog()
+            } else {
+                startVoiceCommand()
+            }
+        }
+        binding.btnVoice.setOnLongClickListener {
+            startVoiceCommand()
+            true
+        }
         binding.btnOverlays.setOnClickListener { showOverlaysDialog() }
         binding.btnBydHome.setOnClickListener {
             prefs.pauseHomeInterceptUntilMs = System.currentTimeMillis() + 20_000L
@@ -653,10 +676,10 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun setupLuxuryCockpitControls() {
-        // Left Column: Maximum Autonomy & km/L Control Center
-        binding.cardAutonomyHero.setOnClickListener { showAutonomyControlDialog() }
-        binding.cardConsumption.setOnClickListener { showAutonomyControlDialog() }
-        binding.btnOpenAutonomyCenter.setOnClickListener { showAutonomyControlDialog() }
+        // Left Column: Dedicated Autonomy & Consumption Studio page
+        binding.cardAutonomyHero.setOnClickListener { openAutonomyPage() }
+        binding.cardConsumption.setOnClickListener { openAutonomyPage() }
+        binding.btnOpenAutonomyCenter.setOnClickListener { openAutonomyPage() }
 
         binding.btnToggleUnitKmL.setOnClickListener {
             prefs.showKmPerLiter = !prefs.showKmPerLiter
@@ -792,167 +815,8 @@ class LauncherActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Maximum DM-i Autonomy & Fuel Economy (km/L) Control Center.
-     * Lets the driver inspect every EV/Fuel/Total autonomy figure, log exact pump fuel-ups for true km/L,
-     * calibrate tank/tariffs, reset current trip, and toggle km/L vs L/100km.
-     */
-    private fun showAutonomyControlDialog() {
-        val s = activeStateStore().current
-        val totals = tripRepo.getTotals()
-        val ptBr = Locale("pt", "BR")
-        val remLiters = s.remainingFuelLiters(prefs.fuelTankCapacityLiters)
-        val remKwh = s.remainingBatteryKwh(prefs.batteryNominalKwh)
-        val costPerKm = s.estimatedCostPerKmBrl(prefs.gasPriceBrl, prefs.acTariffBrl)
-        val estFullTankKm = (prefs.fuelTankCapacityLiters * s.avg50KmPerL).toInt()
-        val overallKmL = if (totals.totalDistanceKm >= 1f && totals.totalFuelLiters >= 0.05f) {
-            "${"%.1f".format(ptBr, totals.totalDistanceKm / totals.totalFuelLiters)} km/L"
-        } else {
-            "${"%.1f".format(ptBr, s.avg50KmPerL)} km/L (est.)"
-        }
-
-        val summary = buildString {
-            appendLine("AUTONOMIA TOTAL: ${s.totalRangeKm} km")
-            appendLine("• Elétrico (EV): ${s.evRangeKm} km  |  Bateria ${s.socPercent}% (${"%.1f".format(ptBr, remKwh)} / ${"%.1f".format(ptBr, prefs.batteryNominalKwh)} kWh)")
-            appendLine("• Combustível: ${s.fuelRangeKm} km  |  Tanque ${s.fuelPercent}% (${"%.1f".format(ptBr, remLiters)} / ${"%.0f".format(ptBr, prefs.fuelTankCapacityLiters)} L)")
-            appendLine("• Projeção tanque cheio (${"%.0f".format(ptBr, prefs.fuelTankCapacityLiters)} L): ~$estFullTankKm km")
-            appendLine()
-            appendLine("CONSUMO (km/L & kWh)")
-            appendLine("• Agora: ${"%.1f".format(ptBr, s.instantKmPerL)} km/L  (${"%.1f".format(ptBr, s.instantFuelLPer100Km)} L/100km)")
-            appendLine("• Média BYD 50 km: ${"%.1f".format(ptBr, s.avg50KmPerL)} km/L  (${"%.1f".format(ptBr, s.avgFuel50KmLPer100Km)} L/100km)")
-            appendLine("• Elétrico: ${"%.1f".format(ptBr, s.consumptionKwhPer100)} kWh/100km")
-            appendLine("• Sua média geral registrada: $overallKmL")
-            appendLine("• Viagem atual: ${"%.1f".format(ptBr, s.tripDistanceKm)} km · ${s.tripKmPerL?.let { "${"%.1f".format(ptBr, it)} km/L" } ?: "--"}")
-            appendLine()
-            appendLine("CUSTO & ECONOMIA")
-            appendLine("• Custo atual: R$ ${"%.2f".format(ptBr, costPerKm)}/km  (Gas R$ ${"%.2f".format(ptBr, prefs.gasPriceBrl)}/L · kWh R$ ${"%.2f".format(ptBr, prefs.acTariffBrl)})")
-            appendLine("• Viagens salvas: ${totals.tripCount} (${"%.0f".format(ptBr, totals.totalDistanceKm)} km) · Economia vs gas.: R$ ${"%.2f".format(ptBr, totals.totalSavingsBrl)}")
-        }
-
-        val actions = arrayOf(
-            "Mapa de Rotas, Consumo & Inclinação",
-            "Histórico de Consumo & Exportar (CSV/JSON)",
-            "Registrar Abastecimento / Viagem (calcular km/L real)",
-            "Calibrar Gasolina (R$/L), kWh (R$) e Tanque (L)",
-            "Alternar Unidade (${if (prefs.showKmPerLiter) "mudar para L/100km" else "mudar para km/L"})",
-            "Atualizar Telemetria Real Agora (ADB)",
-            "Zerar Viagem Atual"
-        )
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(36, 20, 36, 8)
-            addView(TextView(this@LauncherActivity).apply {
-                text = summary
-                textSize = 12.5f
-                setTextColor(Color.parseColor("#E2E8F0"))
-            })
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle("Controle Máximo · Autonomia & Consumo (km/L)")
-            .setView(ScrollView(this).apply { addView(container) })
-            .setPositiveButton("Ações & Calibração") { _, _ ->
-                AlertDialog.Builder(this)
-                    .setTitle("Gerenciar Autonomia & km/L")
-                    .setItems(actions) { _, which ->
-                        when (which) {
-                            0 -> startActivity(Intent(this, RouteMapActivity::class.java))
-                            1 -> openConsumptionHistory()
-                            2 -> showLogFuelTripDialog()
-                            3 -> showCalibrateEnergyParamsDialog()
-                            4 -> {
-                                prefs.showKmPerLiter = !prefs.showKmPerLiter
-                                renderHeroSnapshot(activeStateStore().current)
-                                toast(if (prefs.showKmPerLiter) "Exibindo em km/L" else "Exibindo em L/100km")
-                            }
-                            5 -> lifecycleScope.launch {
-                                val r = companionService?.refreshLiveTelemetryNow()
-                                toast("Atualizado: EV ${r?.evRangeKm ?: "--"}km · Comb ${r?.fuelRangeKm ?: "--"}km · SoC ${r?.socPercent ?: "--"}%")
-                            }
-                            6 -> {
-                                companionService?.tripTracker?.resetActiveTrip() ?: activeStateStore().update {
-                                    it.copy(tripActive = false, tripDistanceKm = 0f, tripFuelLiters = 0f, tripElectricKwh = 0f, tripStartedAtMs = System.currentTimeMillis())
-                                }
-                                toast("Viagem atual zerada!")
-                            }
-                        }
-                    }
-                    .setNegativeButton("Fechar", null)
-                    .show()
-            }
-            .setNeutralButton("Histórico") { _, _ -> openConsumptionHistory() }
-            .setNegativeButton("Fechar", null)
-            .show()
-    }
-
-    private fun showLogFuelTripDialog() {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 20, 40, 12)
-        }
-        val etKm = EditText(this).apply { hint = "Distância percorrida (km), ex: 320" }
-        val etLiters = EditText(this).apply { hint = "Litros abastecidos (L), ex: 16.5" }
-        val etKwh = EditText(this).apply { hint = "Energia elétrica usada (kWh, opcional), ex: 12.0" }
-        listOf(etKm, etLiters, etKwh).forEach { layout.addView(it) }
-
-        AlertDialog.Builder(this)
-            .setTitle("Registrar Consumo Real (km/L)")
-            .setView(layout)
-            .setPositiveButton("Salvar") { _, _ ->
-                val km = etKm.text.toString().replace(',', '.').toFloatOrNull() ?: 0f
-                val liters = etLiters.text.toString().replace(',', '.').toFloatOrNull() ?: 0f
-                val kwh = etKwh.text.toString().replace(',', '.').toFloatOrNull() ?: 0f
-                if (km <= 0f) {
-                    toast("Informe a distância em km.")
-                    return@setPositiveButton
-                }
-                val rec = tripRepo.logTrip(distanceKm = km, durationMin = (km * 1.1f).toInt(), electricKwh = kwh, fuelLiters = liters)
-                val kmPerL = if (liters > 0.05f) km / liters else 0f
-                activeStateStore().update { s ->
-                    val nextHistory = if (kmPerL > 0f) (s.consumptionHistory + kmPerL).takeLast(14) else s.consumptionHistory
-                    s.copy(
-                        tripDistanceKm = s.tripDistanceKm + km,
-                        tripFuelLiters = s.tripFuelLiters + liters,
-                        tripElectricKwh = s.tripElectricKwh + kwh,
-                        consumptionHistory = nextHistory
-                    )
-                }
-                val msg = if (kmPerL > 0f) {
-                    "Salvo: ${"%.1f".format(kmPerL)} km/L · Economia: R$ ${"%.2f".format(rec.savingsVsGasBrl)}"
-                } else {
-                    "Viagem 100% EV salva (${"%.0f".format(km)} km) · Economia: R$ ${"%.2f".format(rec.savingsVsGasBrl)}"
-                }
-                toast(msg)
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
-    }
-
-    private fun showCalibrateEnergyParamsDialog() {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 20, 40, 12)
-        }
-        val etGas = EditText(this).apply { hint = "Preço gasolina (R$/L)"; setText(prefs.gasPriceBrl.toString()) }
-        val etAc = EditText(this).apply { hint = "Tarifa energia AC (R$/kWh)"; setText(prefs.acTariffBrl.toString()) }
-        val etTank = EditText(this).apply { hint = "Capacidade tanque (L) — Song Plus = 60"; setText(prefs.fuelTankCapacityLiters.toString()) }
-        val etBat = EditText(this).apply { hint = "Bateria nominal (kWh) — Song Plus = 18.3"; setText(prefs.batteryNominalKwh.toString()) }
-        listOf(etGas, etAc, etTank, etBat).forEach { layout.addView(it) }
-
-        AlertDialog.Builder(this)
-            .setTitle("Calibrar Tanque & Tarifas DM-i")
-            .setView(layout)
-            .setPositiveButton("Salvar") { _, _ ->
-                etGas.text.toString().replace(',', '.').toFloatOrNull()?.let { prefs.gasPriceBrl = it }
-                etAc.text.toString().replace(',', '.').toFloatOrNull()?.let { prefs.acTariffBrl = it }
-                etTank.text.toString().replace(',', '.').toFloatOrNull()?.let { prefs.fuelTankCapacityLiters = it }
-                etBat.text.toString().replace(',', '.').toFloatOrNull()?.let { prefs.batteryNominalKwh = it }
-                renderHeroSnapshot(activeStateStore().current)
-                toast("Parâmetros de autonomia salvos!")
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
+    private fun openAutonomyPage() {
+        startActivity(Intent(this, AutonomyActivity::class.java))
     }
 
     private fun showRenameDriverDialog() {
@@ -993,7 +857,7 @@ class LauncherActivity : AppCompatActivity() {
     private fun updateContextTabs() {
         fun style(view: TextView, selected: Boolean) {
             view.setBackgroundResource(if (selected) R.drawable.bg_seg_active else R.drawable.bg_seg_container)
-            view.setTextColor(if (selected) Color.parseColor("#0B0F17") else Color.parseColor("#CBD5E1"))
+            view.setTextColor(if (selected) Color.parseColor("#003824") else Color.parseColor("#A9ABB2"))
         }
         style(binding.tabParked, currentContext == LayoutContext.PARKED)
         style(binding.tabDriving, currentContext == LayoutContext.DRIVING)
@@ -1432,7 +1296,7 @@ class LauncherActivity : AppCompatActivity() {
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 val isAccent = item.actionType == DockActionType.OPEN_SPLIT_PRESETS
                 setBackgroundResource(if (isAccent) R.drawable.bg_seg_active else R.drawable.bg_luxury_card)
-                setTextColor(if (isAccent) Color.parseColor("#0B0F17") else Color.parseColor("#F8FAFC"))
+                setTextColor(if (isAccent) Color.parseColor("#003824") else Color.parseColor("#E1E2E9"))
                 setOnClickListener { handleDockClick(item) }
             }
             val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
@@ -1483,6 +1347,26 @@ class LauncherActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun openGeminiLiveDialog() {
+        val svc = companionService
+        if (svc == null) {
+            startVoiceCommand()
+            return
+        }
+        if (!svc.geminiLiveManager.hasAudioPermission()) {
+            recordAudioPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        GeminiLiveDialog.show(
+            activity = this,
+            manager = svc.geminiLiveManager,
+            onFallbackOffline = { reason ->
+                toast("Gemini Live indisponível ($reason). Abrindo voz offline.")
+                startVoiceCommand()
+            }
+        )
+    }
+
     private fun startVoiceCommand() {
         VoiceCommandRouter.startListening(
             context = this,
@@ -1505,6 +1389,7 @@ class LauncherActivity : AppCompatActivity() {
                     }
                     is VoiceCommandResult.Split -> {
                         toast(result.spokenConfirmation)
+                        companionService?.ttsManager?.speakIfEnabled(result.spokenConfirmation)
                         launchSplitPreset(splitPresetRepo.loadAll().firstOrNull())
                     }
                     is VoiceCommandResult.BassToggle -> {
@@ -1512,12 +1397,14 @@ class LauncherActivity : AppCompatActivity() {
                         companionService?.audioManager?.setEnabled(result.enabled)
                         renderHeroSnapshot(activeStateStore().current)
                         toast(result.spokenConfirmation)
+                        companionService?.ttsManager?.speakIfEnabled(result.spokenConfirmation)
                     }
                     is VoiceCommandResult.SentryToggle -> {
                         prefs.sentryEnabled = result.enabled
                         activeStateStore().update { it.copy(sentryArmed = result.enabled) }
                         renderHeroSnapshot(activeStateStore().current)
                         toast(result.spokenConfirmation)
+                        companionService?.ttsManager?.speakIfEnabled(result.spokenConfirmation)
                     }
                     is VoiceCommandResult.Unknown -> toast("Comando não reconhecido: '${result.rawText}'")
                 }

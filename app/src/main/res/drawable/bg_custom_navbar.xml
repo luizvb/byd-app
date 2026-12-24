@@ -2,7 +2,7 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="#F00A0E16" />
+            <solid android:color="@color/obsidian_bg" />
         </shape>
     </item>
     <item
@@ -12,8 +12,8 @@
         <shape android:shape="rectangle">
             <solid android:color="@android:color/transparent" />
             <stroke
-                android:width="1dp"
-                android:color="#26FFFFFF" />
+                android:width="@dimen/obsidian_border_width"
+                android:color="@color/obsidian_outline_variant" />
         </shape>
     </item>
 </layer-list>

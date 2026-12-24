@@ -67,11 +67,11 @@ class FloatingOverlayManager(private val context: Context) {
         val params = overlayLayoutParams(x = 32, y = 180)
         val pill = TextView(context).apply {
             text = "⚡ BYD Quick"
-            setTextColor(Color.parseColor("#041019"))
+            setTextColor(Color.parseColor("#082F49"))
             textSize = 13f
             setPadding(28, 16, 28, 16)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#00D4FF"))
+                setColor(Color.parseColor("#38BDF8"))
                 cornerRadius = 999f
                 setStroke(2, Color.parseColor("#80FFFFFF"))
             }
@@ -133,11 +133,11 @@ class FloatingOverlayManager(private val context: Context) {
 
         val params = overlayLayoutParams(x = 32, y = 260)
         val primary = TextView(context).apply {
-            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextColor(Color.parseColor("#E1E2E9"))
             textSize = 13f
         }
         val secondary = TextView(context).apply {
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.parseColor("#A9ABB2"))
             textSize = 11f
         }
         val box = LinearLayout(context).apply {
@@ -146,7 +146,7 @@ class FloatingOverlayManager(private val context: Context) {
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#E60B121E"))
                 cornerRadius = 24f
-                setStroke(2, Color.parseColor("#2E4A6D"))
+                setStroke(2, Color.parseColor("#2E3036"))
             }
             addView(primary)
             addView(secondary)
@@ -271,13 +271,13 @@ class FloatingOverlayManager(private val context: Context) {
 
             addView(TextView(context).apply {
                 text = "Viagem encerrada · Modo P"
-                setTextColor(Color.parseColor("#F8FAFC"))
+                setTextColor(Color.parseColor("#E1E2E9"))
                 textSize = 16f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             })
             addView(TextView(context).apply {
                 text = "${"%.1f".format(ptBr, record.distanceKm)} km · ${record.formattedDuration()}"
-                setTextColor(Color.parseColor("#94A3B8"))
+                setTextColor(Color.parseColor("#A9ABB2"))
                 textSize = 12.5f
                 setPadding(0, 4, 0, 14)
             })
@@ -289,13 +289,13 @@ class FloatingOverlayManager(private val context: Context) {
             })
             addView(TextView(context).apply {
                 text = "Autonomia total: $rangeTxt"
-                setTextColor(Color.parseColor("#E2E8F0"))
+                setTextColor(Color.parseColor("#E1E2E9"))
                 textSize = 13.5f
                 setPadding(0, 6, 0, 2)
             })
             addView(TextView(context).apply {
                 text = "Custo: R$ ${"%.2f".format(ptBr, record.totalCostBrl)} · Economia: ${savingsSign}R$ ${"%.2f".format(ptBr, record.savingsVsGasBrl)}"
-                setTextColor(if (record.savingsVsGasBrl >= 0f) Color.parseColor("#34D399") else Color.parseColor("#F59E0B"))
+                setTextColor(if (record.savingsVsGasBrl >= 0f) Color.parseColor("#4EDEA3") else Color.parseColor("#F59E0B"))
                 textSize = 12.5f
                 setPadding(0, 2, 0, 16)
             })
@@ -306,11 +306,11 @@ class FloatingOverlayManager(private val context: Context) {
             }
             val btnClose = TextView(context).apply {
                 text = "Fechar"
-                setTextColor(Color.parseColor("#CBD5E1"))
+                setTextColor(Color.parseColor("#A9ABB2"))
                 textSize = 13f
                 setPadding(24, 12, 24, 12)
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#1E293B"))
+                    setColor(Color.parseColor("#272A30"))
                     cornerRadius = 16f
                 }
                 setOnClickListener {
@@ -320,7 +320,7 @@ class FloatingOverlayManager(private val context: Context) {
             }
             val btnDetails = TextView(context).apply {
                 text = "Ver detalhes"
-                setTextColor(Color.parseColor("#0B0F17"))
+                setTextColor(Color.parseColor("#082F49"))
                 textSize = 13f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setPadding(26, 12, 26, 12)

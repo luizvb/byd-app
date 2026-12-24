@@ -129,7 +129,7 @@ class CamerasTabController(
         if (filtered.isEmpty()) {
             container.addView(TextView(ctx).apply {
                 text = "Nenhum clipe encontrado neste filtro."
-                setTextColor(Color.parseColor("#94A3B8"))
+                setTextColor(Color.parseColor("#A9ABB2"))
                 textSize = 12.5f
                 setPadding(8, 16, 8, 16)
             })
@@ -148,7 +148,7 @@ class CamerasTabController(
                 ).apply { bottomMargin = 12 }
             }
             val badge = if (clip.isSentry) "SENTINELA" else "LOOP"
-            val badgeColor = if (clip.isSentry) "#FBBF24" else "#38BDF8"
+            val badgeColor = if (clip.isSentry) "#FFB95F" else "#38BDF8"
             card.addView(TextView(ctx).apply {
                 text = "$badge · ${dtFmt.format(Date(clip.timestampMs))} · ${clip.formattedSize()}"
                 setTextColor(Color.parseColor(badgeColor))
@@ -157,7 +157,7 @@ class CamerasTabController(
             })
             card.addView(TextView(ctx).apply {
                 text = clip.name
-                setTextColor(Color.parseColor("#F8FAFC"))
+                setTextColor(Color.parseColor("#E1E2E9"))
                 textSize = 12f
                 setPadding(0, 4, 0, 10)
             })
@@ -177,10 +177,10 @@ class CamerasTabController(
                 ).apply { marginEnd = 10 }
                 setOnClickListener { onClick() }
             }
-            actions.addView(actionPill("Assistir", "#00D4FF") { onWatchClip(clip) })
-            actions.addView(actionPill("Exportar", "#E2E8F0") { onExportClip(clip) })
+            actions.addView(actionPill("Assistir", "#38BDF8") { onWatchClip(clip) })
+            actions.addView(actionPill("Exportar", "#E1E2E9") { onExportClip(clip) })
             if (!clip.isSentry) {
-                actions.addView(actionPill("Proteger", "#FBBF24") { onProtectClip(clip) })
+                actions.addView(actionPill("Proteger", "#FFB95F") { onProtectClip(clip) })
             }
             actions.addView(actionPill("Excluir", "#FB7185") { onDeleteClip(clip) })
             card.addView(actions)

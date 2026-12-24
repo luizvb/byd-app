@@ -30,7 +30,7 @@ class MobileRouteProfileChartView @JvmOverloads constructor(
     var onPointSelected: ((Int) -> Unit)? = null
 
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1E2D45")
+        color = Color.parseColor("#2E3036")
         strokeWidth = 1.5f
         style = Paint.Style.STROKE
         pathEffect = DashPathEffect(floatArrayOf(6f, 6f), 0f)
@@ -50,15 +50,15 @@ class MobileRouteProfileChartView @JvmOverloads constructor(
     }
 
     private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E2E8F0")
+        color = Color.parseColor("#E1E2E9")
         strokeWidth = 2f
         style = Paint.Style.STROKE
     }
 
-    private val dotOuter = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F8FAFC") }
-    private val dotInner = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#00D4FF") }
+    private val dotOuter = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E1E2E9") }
+    private val dotInner = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#38BDF8") }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#94A3B8")
+        color = Color.parseColor("#A9ABB2")
         textSize = 22f
     }
 

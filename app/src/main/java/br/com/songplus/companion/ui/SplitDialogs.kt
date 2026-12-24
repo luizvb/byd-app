@@ -57,13 +57,13 @@ class SplitPreviewView @JvmOverloads constructor(
             invalidate()
         }
 
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0B121E") }
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#191C21") }
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#334155")
+        color = Color.parseColor("#2E3036")
         style = Paint.Style.STROKE
         strokeWidth = 2f
     }
-    private val safePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1A2232") }
+    private val safePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#191C21") }
     private val app1Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E3A5F") }
     private val app1Stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#38BDF8")
@@ -72,18 +72,18 @@ class SplitPreviewView @JvmOverloads constructor(
     }
     private val app2Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1D3B31") }
     private val app2Stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#34D399")
+        color = Color.parseColor("#4EDEA3")
         style = Paint.Style.STROKE
         strokeWidth = 2.5f
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#F8FAFC")
+        color = Color.parseColor("#E1E2E9")
         textAlign = Paint.Align.CENTER
         textSize = 24f
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
     private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#CBD5E1")
+        color = Color.parseColor("#A9ABB2")
         textAlign = Paint.Align.CENTER
         textSize = 18f
     }
@@ -185,7 +185,7 @@ object SplitDialogs {
         val cbManual = CheckBox(context).apply {
             text = "Modo livre (posição X/Y e tamanho independentes para cada app)"
             isChecked = prefs.splitFreeformManualEnabled
-            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextColor(Color.parseColor("#E1E2E9"))
             textSize = 12.5f
         }
         root.addView(cbManual)
@@ -193,14 +193,14 @@ object SplitDialogs {
         fun numField(value: Int): EditText = EditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
             setText(value.toString())
-            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextColor(Color.parseColor("#E1E2E9"))
             textSize = 12.5f
             gravity = Gravity.CENTER
             setPadding(dp(8), dp(6), dp(8), dp(6))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1A2232"))
+                setColor(Color.parseColor("#191C21"))
                 cornerRadius = dp(8).toFloat()
-                setStroke(dp(1), Color.parseColor("#334155"))
+                setStroke(dp(1), Color.parseColor("#2E3036"))
             }
         }
 
@@ -229,7 +229,7 @@ object SplitDialogs {
                             }
                             addView(TextView(context).apply {
                                 text = lbl
-                                setTextColor(Color.parseColor("#94A3B8"))
+                                setTextColor(Color.parseColor("#A9ABB2"))
                                 textSize = 10.5f
                             })
                             addView(et)
@@ -242,7 +242,7 @@ object SplitDialogs {
         }
 
         val (row1, f1, _) = makeBoundsRow("App 1 · ${preview.app1Label}", "#38BDF8", initialLayout.app1Rect)
-        val (row2, f2, _) = makeBoundsRow("App 2 · ${preview.app2Label}", "#34D399", initialLayout.app2Rect)
+        val (row2, f2, _) = makeBoundsRow("App 2 · ${preview.app2Label}", "#4EDEA3", initialLayout.app2Rect)
         root.addView(row1)
         root.addView(row2)
 
@@ -252,7 +252,7 @@ object SplitDialogs {
         val etGap = numField(prefs.splitDividerGapPx)
         root.addView(TextView(context).apply {
             text = "Margens da tela & divisória (-1 = padrão seguro BYD 80/90px)"
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextColor(Color.parseColor("#A9ABB2"))
             textSize = 11.5f
             setPadding(0, dp(12), 0, dp(4))
         })
@@ -266,7 +266,7 @@ object SplitDialogs {
                     }
                     addView(TextView(context).apply {
                         text = lbl
-                        setTextColor(Color.parseColor("#94A3B8"))
+                        setTextColor(Color.parseColor("#A9ABB2"))
                         textSize = 10.5f
                     })
                     addView(et)
@@ -406,15 +406,15 @@ object SplitDialogs {
 
         fun makeBtn(label: String): TextView = TextView(context).apply {
             text = label
-            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextColor(Color.parseColor("#E1E2E9"))
             textSize = 12.5f
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1C2433"))
+                setColor(Color.parseColor("#272A30"))
                 cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#334155"))
+                setStroke(dp(1), Color.parseColor("#2E3036"))
             }
         }
 
@@ -447,7 +447,7 @@ object SplitDialogs {
         root.addView(appsRow)
 
         val tvRatio = TextView(context).apply {
-            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextColor(Color.parseColor("#E1E2E9"))
             textSize = 13f
             setTypeface(typeface, Typeface.BOLD)
             setPadding(0, dp(12), 0, dp(4))
@@ -492,7 +492,7 @@ object SplitDialogs {
         val cbHandle = CheckBox(context).apply {
             text = "Mostrar alça arrastável ao vivo sobre o split"
             isChecked = prefs.splitResizeHandleEnabled
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextColor(Color.parseColor("#A9ABB2"))
             textSize = 12f
         }
         root.addView(cbHandle, LinearLayout.LayoutParams(
@@ -501,10 +501,10 @@ object SplitDialogs {
 
         fun styleSeg(btn: TextView, active: Boolean) {
             btn.background = GradientDrawable().apply {
-                setColor(Color.parseColor(if (active) "#ECEFF4" else "#1C2433"))
+                setColor(Color.parseColor(if (active) "#4EDEA3" else "#272A30"))
                 cornerRadius = dp(10).toFloat()
             }
-            btn.setTextColor(Color.parseColor(if (active) "#0B0F17" else "#CBD5E1"))
+            btn.setTextColor(Color.parseColor(if (active) "#003824" else "#A9ABB2"))
         }
 
         fun refresh() {

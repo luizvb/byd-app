@@ -1,7 +1,9 @@
 package br.com.songplus.companion.overlay
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -13,6 +15,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.GeolocationPermissions
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -23,19 +26,21 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import br.com.songplus.companion.split.ActiveSplitSession
 import br.com.songplus.companion.split.InstalledAppsCatalog
+import java.net.URI
 import kotlin.math.abs
 
 /**
  * Draw-over-apps (`TYPE_APPLICATION_OVERLAY`) floating split panel used by the `OVERLAY` split mode.
  *
- * Keeps App 1 running natively fullscreen underneath (100% touchable outside `app2Rect`) while
- * rendering App 2 on top inside a draggable, live-resizable Obsidian overlay window:
- *  - For media/maps/web apps (YouTube, ReVanced, YT Music, Spotify, Maps, Waze, Netflix, etc.),
- *    embeds a hardware-accelerated WebView directly inside the overlay — zero ADB or Freeform required.
- *  - For native-only Android apps without a web counterpart, provides a compact floating switcher,
- *    1-tap PiP attempt, quick Web launchers, and 1-tap switch to Native Split.
+ * Keeps App 1 running natively fullscreen underneath (100% touchable outside `session.overlayRect`)
+ * while rendering App 2 on top inside a draggable, live-resizable Obsidian overlay window:
+ *  - For media/web apps (YouTube, ReVanced, YT Music, Spotify, Netflix, etc.), embeds a
+ *    hardware-accelerated WebView directly inside the overlay — zero ADB or Freeform required.
+ *  - Navigation apps (Waze, Google Maps) are NEVER silently replaced with limited web live-maps;
+ *    they stay native fullscreen underneath (or show honest native controls + opt-in Web fallback).
  */
 class SplitAppOverlay(private val context: Context) {
 
@@ -45,10 +50,16 @@ class SplitAppOverlay(private val context: Context) {
         fun onFullscreenApp(packageName: String)
         fun onTryPip(packageName: String)
         fun onSwitchToNativeSplit()
+        fun onSwitchToFreeformSplit() {}
         fun onCloseOverlay()
     }
 
     companion object {
+        private val NATIVE_PREFERRED_PACKAGES = setOf(
+            "com.waze",
+            "com.google.android.apps.maps"
+        )
+
         private val WEB_URL_BY_PACKAGE = mapOf(
             "com.google.android.youtube" to "https://m.youtube.com",
             "app.revanced.android.youtube" to "https://m.youtube.com",
@@ -59,8 +70,6 @@ class SplitAppOverlay(private val context: Context) {
             "app.rvx.android.apps.youtube.music" to "https://music.youtube.com",
             "com.spotify.music" to "https://open.spotify.com",
             "com.spotify.lite" to "https://open.spotify.com",
-            "com.waze" to "https://www.waze.com/live-map",
-            "com.google.android.apps.maps" to "https://maps.google.com",
             "com.netflix.mediaclient" to "https://www.netflix.com",
             "com.amazon.avod.thirdpartyclient" to "https://www.primevideo.com",
             "com.globo.globotv" to "https://globoplay.globo.com",
@@ -76,8 +85,19 @@ class SplitAppOverlay(private val context: Context) {
             "com.brave.browser" to "https://www.google.com"
         )
 
+        fun isNativePreferredPackage(packageName: String): Boolean =
+            packageName.trim().lowercase() in NATIVE_PREFERRED_PACKAGES
+
+        fun isTrustedGeolocationOrigin(origin: String?): Boolean {
+            if (origin.isNullOrBlank()) return false
+            val host = runCatching { URI(origin).host?.lowercase() }.getOrNull().orEmpty()
+            return host == "waze.com" || host.endsWith(".waze.com") ||
+                host == "maps.google.com" || host == "google.com" || host.endsWith(".google.com")
+        }
+
         fun resolveOverlayWebUrl(packageName: String): String? {
             val pkg = packageName.trim().lowercase()
+            if (pkg in NATIVE_PREFERRED_PACKAGES) return null
             WEB_URL_BY_PACKAGE[pkg]?.let { return it }
             return when {
                 pkg.contains("youtube") && pkg.contains("music") -> "https://music.youtube.com"
@@ -154,7 +174,7 @@ class SplitAppOverlay(private val context: Context) {
         val wm = windowManager ?: return
         val v = rootView ?: return
         val p = rootParams ?: return
-        val rect = session.layout.app2Rect
+        val rect = session.overlayRect
         p.x = rect.left
         p.y = rect.top
         p.width = rect.width.coerceAtLeast(dp(220))
@@ -165,7 +185,7 @@ class SplitAppOverlay(private val context: Context) {
     @SuppressLint("ClickableViewAccessibility")
     private fun createAndAttachOverlay(session: ActiveSplitSession): Boolean {
         val wm = windowManager ?: return false
-        val rect = session.layout.app2Rect
+        val rect = session.overlayRect
         val app2Label = InstalledAppsCatalog.getAppLabel(context, session.app2Pkg)
         val initialWebUrl = resolveOverlayWebUrl(session.app2Pkg)
 
@@ -209,7 +229,7 @@ class SplitAppOverlay(private val context: Context) {
         val tvTitle = TextView(context).apply {
             val badge = if (initialWebUrl != null) "Overlay Web" else "Sobrepor"
             text = "${app2Label.take(16)} · $badge"
-            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextColor(Color.parseColor("#E1E2E9"))
             textSize = 12f
             setTypeface(typeface, Typeface.BOLD)
             maxLines = 1
@@ -218,7 +238,7 @@ class SplitAppOverlay(private val context: Context) {
         titleLabel = tvTitle
         header.addView(tvTitle)
 
-        fun headerChip(label: String, bg: String = "#1C2433", fg: String = "#E2E8F0", onClick: () -> Unit): TextView {
+        fun headerChip(label: String, bg: String = "#272A30", fg: String = "#E1E2E9", onClick: () -> Unit): TextView {
             return TextView(context).apply {
                 text = label
                 textSize = 11.5f
@@ -312,10 +332,10 @@ class SplitAppOverlay(private val context: Context) {
         p.flags = buildFlags(focusable = keyboardEnabled)
         keyboardButton?.apply {
             background = GradientDrawable().apply {
-                setColor(Color.parseColor(if (keyboardEnabled) "#ECEFF4" else "#1C2433"))
+                setColor(Color.parseColor(if (keyboardEnabled) "#4EDEA3" else "#272A30"))
                 cornerRadius = dp(8).toFloat()
             }
-            setTextColor(Color.parseColor(if (keyboardEnabled) "#0B0F17" else "#E2E8F0"))
+            setTextColor(Color.parseColor(if (keyboardEnabled) "#003824" else "#E1E2E9"))
         }
         runCatching { wm.updateViewLayout(v, p) }
     }
@@ -344,10 +364,10 @@ class SplitAppOverlay(private val context: Context) {
             text = label
             textSize = 11f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor(if (accent) "#38BDF8" else "#CBD5E1"))
+            setTextColor(Color.parseColor(if (accent) "#38BDF8" else "#A9ABB2"))
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor(if (accent) "#112C3C" else "#1A2232"))
+                setColor(Color.parseColor(if (accent) "#112C3C" else "#191C21"))
                 cornerRadius = dp(8).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(
@@ -359,17 +379,26 @@ class SplitAppOverlay(private val context: Context) {
 
         val webView = runCatching {
             WebView(context).apply {
-                setBackgroundColor(Color.parseColor("#0B121E"))
+                setBackgroundColor(Color.parseColor("#191C21"))
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
+                    setGeolocationEnabled(hasLocationPermission())
                     mediaPlaybackRequiresUserGesture = false
                     loadWithOverviewMode = true
                     useWideViewPort = true
                     builtInZoomControls = false
                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 }
-                webChromeClient = WebChromeClient()
+                webChromeClient = object : WebChromeClient() {
+                    override fun onGeolocationPermissionsShowPrompt(
+                        origin: String?,
+                        callback: GeolocationPermissions.Callback?
+                    ) {
+                        val allow = hasLocationPermission() && isTrustedGeolocationOrigin(origin)
+                        callback?.invoke(origin, allow, false)
+                    }
+                }
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                         val target = request?.url?.toString().orEmpty()
@@ -386,6 +415,7 @@ class SplitAppOverlay(private val context: Context) {
         navBar.addView(navChip("Music") { webView?.loadUrl("https://music.youtube.com") })
         navBar.addView(navChip("Spotify") { webView?.loadUrl("https://open.spotify.com") })
         navBar.addView(navChip("App Nativo", accent = true) {
+            minimizeToPill()
             callbacks?.onOpenAppNative(app2Pkg)
         })
         wrapper.addView(navBar)
@@ -399,7 +429,7 @@ class SplitAppOverlay(private val context: Context) {
         } else {
             wrapper.addView(TextView(context).apply {
                 text = "WebView indisponível nesta central. Toque em 'App Nativo' acima."
-                setTextColor(Color.parseColor("#CBD5E1"))
+                setTextColor(Color.parseColor("#A9ABB2"))
                 textSize = 12.5f
                 gravity = Gravity.CENTER
                 setPadding(dp(16), dp(24), dp(16), dp(24))
@@ -409,12 +439,22 @@ class SplitAppOverlay(private val context: Context) {
         body.addView(wrapper)
     }
 
+    private fun hasLocationPermission(): Boolean {
+        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
     private fun mountNativeCompanionBody(body: FrameLayout, session: ActiveSplitSession) {
         destroyActiveWebView()
         body.removeAllViews()
 
         val app1Label = InstalledAppsCatalog.getAppLabel(context, session.app1Pkg).take(16)
         val app2Label = InstalledAppsCatalog.getAppLabel(context, session.app2Pkg).take(16)
+        val isNavApp = isNativePreferredPackage(session.app2Pkg)
+        val app1HasWeb = resolveOverlayWebUrl(session.app1Pkg) != null
 
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -423,16 +463,20 @@ class SplitAppOverlay(private val context: Context) {
         }
 
         content.addView(TextView(context).apply {
-            text = "Janela Sobreposta · $app2Label"
-            setTextColor(Color.parseColor("#F8FAFC"))
+            text = if (isNavApp) "App Nativo · $app2Label" else "Janela Sobreposta · $app2Label"
+            setTextColor(Color.parseColor("#E1E2E9"))
             textSize = 14f
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
         })
 
         content.addView(TextView(context).apply {
-            text = "O Android não permite embutir apps nativos dentro de um overlay. Use troca em 1 toque, tente PiP, abra versão Web aqui ou mude para Split Nativo."
-            setTextColor(Color.parseColor("#94A3B8"))
+            text = if (isNavApp) {
+                "O Android não permite embutir o $app2Label real dentro de um overlay (e a versão Web não tem navegação GPS real). Mantenha o $app2Label em tela cheia como base ou use Split Nativo / Freeform para ter os 2 apps reais juntos."
+            } else {
+                "O Android não permite embutir apps nativos dentro de um overlay. Use troca em 1 toque, tente PiP, abra versão Web aqui ou mude para Split Nativo / Freeform."
+            }
+            setTextColor(Color.parseColor("#A9ABB2"))
             textSize = 11.5f
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, dp(12))
@@ -440,14 +484,14 @@ class SplitAppOverlay(private val context: Context) {
 
         fun cardBtn(label: String, primary: Boolean = false, accent: Boolean = false, onClick: () -> Unit): TextView {
             val bg = when {
-                primary -> "#ECEFF4"
-                accent -> "#112C3C"
-                else -> "#1C2433"
+                primary -> "#4EDEA3"
+                accent -> "#162922"
+                else -> "#272A30"
             }
             val fg = when {
-                primary -> "#0B0F17"
+                primary -> "#003824"
                 accent -> "#38BDF8"
-                else -> "#F8FAFC"
+                else -> "#E1E2E9"
             }
             return TextView(context).apply {
                 text = label
@@ -469,23 +513,33 @@ class SplitAppOverlay(private val context: Context) {
             }
         }
 
-        content.addView(cardBtn("Abrir $app2Label agora", primary = true) {
+        if (app1HasWeb) {
+            content.addView(cardBtn("Manter $app2Label nativo + flutuar $app1Label", primary = true) {
+                callbacks?.onSwapApps()
+            })
+        }
+        content.addView(cardBtn("Abrir $app2Label real agora", primary = !app1HasWeb) {
+            minimizeToPill()
             callbacks?.onOpenAppNative(session.app2Pkg)
         })
         content.addView(cardBtn("Voltar para $app1Label") {
             callbacks?.onOpenAppNative(session.app1Pkg)
         })
-        content.addView(cardBtn("Usar Split Nativo (2 apps lado a lado)", accent = true) {
+        content.addView(cardBtn("Split Nativo (2 apps reais lado a lado)", accent = true) {
             hide()
             callbacks?.onSwitchToNativeSplit()
+        })
+        content.addView(cardBtn("Freeform via ADB (janelas reais flutuantes)") {
+            hide()
+            callbacks?.onSwitchToFreeformSplit()
         })
         content.addView(cardBtn("Tentar PiP (Mini-player nativo)") {
             callbacks?.onTryPip(session.app2Pkg)
         })
 
         content.addView(TextView(context).apply {
-            text = "Ou abrir mídia/web direto neste overlay:"
-            setTextColor(Color.parseColor("#94A3B8"))
+            text = "Atalhos Web opcionais (versão limitada no navegador):"
+            setTextColor(Color.parseColor("#A9ABB2"))
             textSize = 11f
             setPadding(0, dp(6), 0, dp(6))
         })
@@ -497,23 +551,24 @@ class SplitAppOverlay(private val context: Context) {
         listOf(
             "YouTube" to "https://m.youtube.com",
             "Spotify" to "https://open.spotify.com",
-            "Maps" to "https://maps.google.com"
+            "Waze Web" to "https://www.waze.com/live-map",
+            "Maps Web" to "https://maps.google.com"
         ).forEachIndexed { idx, (label, url) ->
             webRow.addView(TextView(context).apply {
                 text = label
-                textSize = 11.5f
+                textSize = 10.5f
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(Color.parseColor("#38BDF8"))
-                setPadding(dp(10), dp(7), dp(10), dp(7))
+                setPadding(dp(8), dp(7), dp(8), dp(7))
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#112C3C"))
+                    setColor(Color.parseColor("#162922"))
                     cornerRadius = dp(8).toFloat()
                     setStroke(dp(1), Color.parseColor("#6638BDF8"))
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { if (idx > 0) marginStart = dp(6) }
+                ).apply { if (idx > 0) marginStart = dp(5) }
                 setOnClickListener {
                     titleLabel?.text = "$label · Overlay Web"
                     mountWebBody(body, url, session.app2Pkg)
@@ -538,12 +593,12 @@ class SplitAppOverlay(private val context: Context) {
             text = "▣ $label"
             textSize = 12.5f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextColor(Color.parseColor("#E1E2E9"))
             setPadding(dp(14), dp(10), dp(14), dp(10))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#EB0E1624"))
                 cornerRadius = dp(99).toFloat()
-                setStroke(dp(2), Color.parseColor("#00D4FF"))
+                setStroke(dp(2), Color.parseColor("#38BDF8"))
             }
         }
         val params = WindowManager.LayoutParams(

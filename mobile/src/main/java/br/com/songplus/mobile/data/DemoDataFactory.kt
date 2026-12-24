@@ -212,7 +212,7 @@ object DemoDataFactory {
                 shader = LinearGradient(
                     0f, h * 0.56f, 0f, h.toFloat(),
                     Color.parseColor("#111827"),
-                    Color.parseColor("#05080D"),
+                    Color.parseColor("#0B0E13"),
                     Shader.TileMode.CLAMP
                 )
             }
@@ -242,14 +242,14 @@ object DemoDataFactory {
             canvas.drawCircle(36f, 35f, 6f, recPaint)
 
             val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#F8FAFC")
+                color = Color.parseColor("#E1E2E9")
                 textSize = 16f
             }
             canvas.drawText("DEMO · $camLabel", 50f, 41f, textPaint)
 
             val stamp = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale("pt", "BR")).format(Date(timestampMs))
             val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#94A3B8")
+                color = Color.parseColor("#A9ABB2")
                 textSize = 15f
                 textAlign = Paint.Align.RIGHT
             }
