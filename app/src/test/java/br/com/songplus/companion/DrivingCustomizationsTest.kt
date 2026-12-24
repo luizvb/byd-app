@@ -84,13 +84,16 @@ class DrivingCustomizationsTest {
         assertEquals(VehicleAction.LANE_ASSIST_NORMAL, VehicleAction.fromKey("LANE_ASSIST_NORMAL"))
         assertEquals(VehicleAction.LANE_ASSIST_SPORT, VehicleAction.fromKey("LANE_ASSIST_SPORT"))
 
-        assertEquals("Normal", BydAutoserviceBridge.decodeBrakeFeel(1))
-        assertEquals("Sport", BydAutoserviceBridge.decodeBrakeFeel(2))
+        assertEquals("Normal", BydAutoserviceBridge.decodeBrakeFeel(0))
+        assertEquals("Normal", BydAutoserviceBridge.decodeBrakeFeel(2))
+        assertEquals("Sport", BydAutoserviceBridge.decodeBrakeFeel(1))
         assertEquals("Off", BydAutoserviceBridge.decodeLaneAssistMode(0))
         assertEquals("Avisos", BydAutoserviceBridge.decodeLaneAssistMode(1))
         assertEquals("Manutencao", BydAutoserviceBridge.decodeLaneAssistMode(2))
-        assertEquals("Normal", BydAutoserviceBridge.decodeLaneAssistFeel(1))
-        assertEquals("Sport", BydAutoserviceBridge.decodeLaneAssistFeel(2))
+        assertEquals("Normal", BydAutoserviceBridge.decodeLaneAssistFeel(0))
+        assertEquals("Sport", BydAutoserviceBridge.decodeLaneAssistFeel(1))
+        assertEquals(false, BydAutoserviceBridge.decodeRegenHigh(1))
+        assertEquals(true, BydAutoserviceBridge.decodeRegenHigh(2))
     }
 
     @Test

@@ -124,6 +124,8 @@ sealed class ClimateCommand(val label: String, val prefKey: String) {
                     k.removePrefix("AC_TEMP_DRIVER_").toIntOrNull()?.let { SetDriverTemp(it) }
                 k.startsWith("AC_TEMP_PASS_") ->
                     k.removePrefix("AC_TEMP_PASS_").toIntOrNull()?.let { SetPassengerTemp(it) }
+                k.startsWith("AC_TEMP_PASSENGER_") ->
+                    k.removePrefix("AC_TEMP_PASSENGER_").toIntOrNull()?.let { SetPassengerTemp(it) }
                 k.startsWith("AC_FAN_") ->
                     k.removePrefix("AC_FAN_").toIntOrNull()?.let { SetFanLevel(it) }
                 k.startsWith("SEAT_VENT_") -> {

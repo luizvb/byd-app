@@ -32,7 +32,7 @@ class BydVehicleController(
     suspend fun isLikelyInPark(): Boolean {
         val customCmd = prefs.getCommand("PARK_CHECK").ifBlank { prefs.parkCheckCmd }
         if (customCmd.isNotBlank()) {
-            val res = adb.shell(customCmd, prefs.adbHost, prefs.adbPort)
+            val res = adb.shellPriority(customCmd, prefs.adbHost, prefs.adbPort)
             val text = "${res.output} ${res.error}".lowercase()
             return res.isSuccess && (
                 text.contains("park") ||
@@ -134,6 +134,7 @@ class BydVehicleController(
                 consumptionHistory = nextHistory,
                 driveMode = r.driveMode ?: s.driveMode,
                 evHevMode = r.evHevMode ?: s.evHevMode,
+                highRegen = r.highRegen ?: s.highRegen,
                 steeringFeel = r.steeringFeel ?: s.steeringFeel,
                 brakeFeel = r.brakeFeel ?: s.brakeFeel,
                 laneAssistMode = r.laneAssistMode ?: s.laneAssistMode,
@@ -201,7 +202,7 @@ class BydVehicleController(
                 prefs.getCommand(modeAction.key)
             }
             if (customCmd.isNotBlank()) {
-                val res = adb.shell(customCmd, prefs.adbHost, prefs.adbPort)
+                val res = adb.shellPriority(customCmd, prefs.adbHost, prefs.adbPort)
                 if (res.isSuccess) {
                     logs.add("${modeAction.label}: aplicado (${res.output.ifBlank { "ok" }})")
                     stateStore.update { it.copy(driveMode = prefs.driveMode) }
@@ -244,7 +245,7 @@ class BydVehicleController(
         if (prefs.highRegenEnabled) {
             val customCmd = prefs.highRegenCmd.ifBlank { prefs.getCommand("REGEN_HIGH") }
             if (customCmd.isNotBlank()) {
-                val res = adb.shell(customCmd, prefs.adbHost, prefs.adbPort)
+                val res = adb.shellPriority(customCmd, prefs.adbHost, prefs.adbPort)
                 if (res.isSuccess) {
                     logs.add("Freio Regenerativo Elevado: aplicado (${res.output.ifBlank { "ok" }})")
                     stateStore.update { it.copy(highRegen = true) }
@@ -288,9 +289,9 @@ class BydVehicleController(
         // Tier 1: user-calibrated custom command
         val customCmd = prefs.getCommand(action.key)
         if (customCmd.isNotBlank()) {
-            val res = adb.shell(customCmd, prefs.adbHost, prefs.adbPort)
+            val res = adb.shellPriority(customCmd, prefs.adbHost, prefs.adbPort)
             val msg = if (res.isSuccess) {
-                "${action.label}: enviado via ADB (${res.output.ifBlank { "ok" }})"
+                "${action.label}: aplicado (${res.output.ifBlank { "ok" }})"
             } else {
                 "${action.label}: erro ADB (${res.error.ifBlank { res.output }})"
             }
@@ -303,17 +304,34 @@ class BydVehicleController(
             action = action,
             currentSeatVentLevel = afterSnapshot.seatVentLevel,
             currentSeatHeatLevel = afterSnapshot.seatHeatLevel,
+            currentPassSeatVentLevel = afterSnapshot.seatPassVentLevel,
+            currentPassSeatHeatLevel = afterSnapshot.seatPassHeatLevel,
             currentTrunkOpen = prevSnapshot.trunkOpen,
             previousWindowLevels = prevSnapshot.windowLevels,
-            previousLightsFlashing = prevSnapshot.lightsFlashing
+            previousLightsFlashing = prevSnapshot.lightsFlashing,
+            targetAcCycleInternal = afterSnapshot.acCycleMode == AcCycleMode.INTERNAL,
+            targetAcDualZone = afterSnapshot.acDualZone,
+            targetAcPurifierOn = afterSnapshot.acAirPurifier,
+            previousDriveMode = prevSnapshot.driveMode
         )
         if (writes.isNotEmpty()) {
             val batch = autoservice.executeWriteBatch(writes)
-            syncDriveModeGlobalSetting(action)
+            if (!batch.accepted) {
+                // Only fall back to key_eco_sport_state when autoservice did not confirm the drive mode write
+                val settingsFallback = driveModeGlobalSettingCmd(action)
+                if (settingsFallback.isNotBlank()) {
+                    val res = adb.shellPriority(settingsFallback, prefs.adbHost, prefs.adbPort)
+                    if (res.isSuccess) {
+                        val msg = "${action.label}: aplicado via key_eco_sport_state"
+                        stateStore.update { it.copy(lastActionStatus = msg) }
+                        return AutomationReport(success = true, summary = msg)
+                    }
+                }
+            }
             val msg = if (batch.accepted) {
-                "${action.label}: aceito (${batch.summary})"
+                "${action.label}: aplicado (${batch.summary})"
             } else {
-                "${action.label}: recusado/erro (${batch.summary})"
+                "${action.label}: sem confirmação (${batch.summary})"
             }
             stateStore.update { it.copy(lastActionStatus = msg) }
             return AutomationReport(success = batch.accepted, summary = msg)
@@ -322,7 +340,7 @@ class BydVehicleController(
         // Tier 3: verified DiLink 3.0 13.1.32.2608 global settings fallback for drive modes
         val settingsFallback = driveModeGlobalSettingCmd(action)
         if (settingsFallback.isNotBlank()) {
-            val res = adb.shell(settingsFallback, prefs.adbHost, prefs.adbPort)
+            val res = adb.shellPriority(settingsFallback, prefs.adbHost, prefs.adbPort)
             val msg = if (res.isSuccess) {
                 "${action.label}: aplicado via key_eco_sport_state"
             } else {
@@ -340,17 +358,18 @@ class BydVehicleController(
     /**
      * Executes any granular climate or seat command ([ClimateCommand]) with optimistic UI state,
      * automatic SYNC/DUAL zone coupling, mutual exclusion between heating/ventilation, custom
-     * command override support, and honest `autoservice` binder reply reporting.
+     * command override support, and read-back-verified `autoservice` binder reply reporting.
      */
     suspend fun executeClimateCommand(cmd: ClimateCommand): AutomationReport {
-        val syncMode = !stateStore.current.acDualZone
+        val wasDualZone = stateStore.current.acDualZone
+        val syncMode = !wasDualZone
         applyOptimisticClimateState(cmd)
 
         val customCmd = prefs.getCommand(cmd.prefKey)
         if (customCmd.isNotBlank()) {
-            val res = adb.shell(customCmd, prefs.adbHost, prefs.adbPort)
+            val res = adb.shellPriority(customCmd, prefs.adbHost, prefs.adbPort)
             val msg = if (res.isSuccess) {
-                "${cmd.label}: enviado via ADB (${res.output.ifBlank { "ok" }})"
+                "${cmd.label}: aplicado (${res.output.ifBlank { "ok" }})"
             } else {
                 "${cmd.label}: erro ADB (${res.error.ifBlank { res.output }})"
             }
@@ -358,13 +377,17 @@ class BydVehicleController(
             return AutomationReport(success = res.isSuccess, summary = msg)
         }
 
-        val writes = autoservice.resolveClimateCommand(cmd = cmd, syncMode = syncMode)
+        val writes = autoservice.resolveClimateCommand(
+            cmd = cmd,
+            syncMode = syncMode,
+            alreadyDualZone = wasDualZone
+        )
         if (writes.isNotEmpty()) {
             val batch = autoservice.executeWriteBatch(writes)
             val msg = if (batch.accepted) {
-                "${cmd.label}: aceito (${batch.summary})"
+                "${cmd.label}: aplicado"
             } else {
-                "${cmd.label}: recusado/erro (${batch.summary})"
+                "${cmd.label}: sem confirmação (${batch.summary})"
             }
             stateStore.update { it.copy(lastActionStatus = msg) }
             return AutomationReport(success = batch.accepted, summary = msg)
@@ -470,11 +493,6 @@ class BydVehicleController(
         VehicleAction.DRIVE_MODE_NORMAL -> "settings put global key_eco_sport_state 0"
         VehicleAction.DRIVE_MODE_SPORT -> "settings put global key_eco_sport_state 2"
         else -> ""
-    }
-
-    private suspend fun syncDriveModeGlobalSetting(action: VehicleAction) {
-        val cmd = driveModeGlobalSettingCmd(action)
-        if (cmd.isNotBlank()) adb.shell(cmd, prefs.adbHost, prefs.adbPort)
     }
 
     private fun applyOptimisticState(action: VehicleAction) {
@@ -736,6 +754,8 @@ class BydVehicleController(
         val live = autoservice.readLiveTelemetry()
         sb.appendLine("Marcha: ${live.gear ?: "(n/d)"} | SoC: ${live.socPercent ?: "(n/d)"}% | EV: ${live.evRangeKm ?: "(n/d)"} km | Combustível: ${live.fuelRangeKm ?: "(n/d)"} km (${live.fuelPercent ?: "(n/d)"}%)")
         sb.appendLine("Modo: ${live.driveMode ?: "(n/d)"} | Energia: ${live.evHevMode ?: "(n/d)"} | Meta SOC: ${live.socTargetPercent ?: "(n/d)"}% | Potência: ${live.powerKw ?: "(n/d)"} kW")
+        sb.appendLine("Regen Alta: ${live.highRegen ?: "(n/d)"} | Direção: ${live.steeringFeel ?: "(n/d)"} | Freio: ${live.brakeFeel ?: "(n/d)"} | Faixa: ${live.laneAssistMode ?: "(n/d)"} (${live.laneAssistFeel ?: "(n/d)"})")
+        sb.appendLine("A/C: ${live.acOn ?: "(n/d)"} | Temp Mot: ${live.acTargetTempC ?: "(n/d)"}°C | Pass: ${live.acPassengerTempC ?: "(n/d)"}°C | Vent: ${live.acFanLevel ?: "(n/d)"} | Dual: ${live.acDualZone ?: "(n/d)"}")
         sb.appendLine("12V: ${live.battery12vVolts ?: "(n/d)"}V | Temp Ext: ${live.outsideTempC ?: "(n/d)"}°C | TPMS bar: ${live.tpmsBar?.joinToString("·") { "%.2f".format(it) } ?: "(n/d)"}")
         sb.appendLine("Consumo Inst: ${live.instantFuelLPer100Km ?: "(n/d)"} L/100km | 50km: ${live.avgFuel50KmLPer100Km ?: "(n/d)"} L/100km | Eléc: ${live.instantElecKwhPer100Km ?: "(n/d)"} kWh/100km")
         sb.appendLine("Carregando: ${live.isCharging ?: "(n/d)"} | Vel: ${live.speedKmh ?: "(n/d)"} km/h | key_eco_sport_state: ${live.ecoSportSetting ?: "(n/d)"}")

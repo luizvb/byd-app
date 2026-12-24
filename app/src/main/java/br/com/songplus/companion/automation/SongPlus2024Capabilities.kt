@@ -63,7 +63,7 @@ object SongPlus2024Capabilities {
                 VehicleAction.DRIVE_MODE_SPORT,
                 VehicleAction.DRIVE_MODE_SNOW
             ),
-            notes = "dev 1006, fid 734003229 (1=Eco, 2=Sport, 3=Normal, 4=Neve)."
+            notes = "dev 1006, fid 734003229 (escrita: 1=Normal, 2=Eco, 3=Sport, 4=Neve; leitura fid 555745294: 1=Eco, 2=Sport, 3=Normal, 4=Neve)."
         ),
         VehicleCapability(
             id = "energy_mode",
@@ -97,7 +97,8 @@ object SongPlus2024Capabilities {
             actions = setOf(
                 VehicleAction.REGEN_STANDARD,
                 VehicleAction.REGEN_HIGH
-            )
+            ),
+            notes = "dev 1023, SET_DR_ENERGY_FB_SET (fid 1311768613)."
         ),
         VehicleCapability(
             id = "steering_feel",
@@ -107,7 +108,8 @@ object SongPlus2024Capabilities {
             actions = setOf(
                 VehicleAction.STEERING_COMFORT,
                 VehicleAction.STEERING_SPORT
-            )
+            ),
+            notes = "dev 1023, SET_DR_ST_ASSIS_SET (fid 1311768610; 1=Conforto, 2=Desportivo)."
         ),
         VehicleCapability(
             id = "brake_feel",
@@ -117,7 +119,8 @@ object SongPlus2024Capabilities {
             actions = setOf(
                 VehicleAction.BRAKE_COMFORT,
                 VehicleAction.BRAKE_SPORT
-            )
+            ),
+            notes = "dev 1038 (ADAS), ADAS_CMD_BRAKE_FOOT_SENSE_SET (fid 944766988; 2=Normal, 1=Sport)."
         ),
 
         // --- Carroceria & Conforto ---
@@ -155,7 +158,8 @@ object SongPlus2024Capabilities {
             namePt = "Porta-malas elétrico",
             category = CapabilityCategory.BODY_COMFORT,
             status = VerificationStatus.VEHICLE_SPEC_REFLECTED,
-            actions = setOf(VehicleAction.TRUNK_TOGGLE)
+            actions = setOf(VehicleAction.TRUNK_TOGGLE),
+            notes = "dev 1023, SET_VOICE_CTRL_BACK_DOOR_SET (fid 1125122080)."
         ),
         VehicleCapability(
             id = "door_locks",
@@ -165,14 +169,16 @@ object SongPlus2024Capabilities {
             actions = setOf(
                 VehicleAction.DOORS_LOCK,
                 VehicleAction.DOORS_UNLOCK
-            )
+            ),
+            notes = "dev 1023, SET_CAR_DOOR_LOCK_SET (fid 515647; 1=travar, 0=destravar)."
         ),
         VehicleCapability(
             id = "lights_find",
             namePt = "Faróis / localizar veículo",
             category = CapabilityCategory.BODY_COMFORT,
             status = VerificationStatus.VEHICLE_SPEC_REFLECTED,
-            actions = setOf(VehicleAction.LIGHTS_FLASH_HORN)
+            actions = setOf(VehicleAction.LIGHTS_FLASH_HORN),
+            notes = "dev 1004, LIGHT_CMD_DOUBLE_FLASH_STATE (fid 960495667)."
         ),
 
         // --- Clima (Ar-Condicionado Digital Dual Zone) ---
@@ -201,7 +207,7 @@ object SongPlus2024Capabilities {
                 VehicleAction.AC_DEFROST_REAR,
                 VehicleAction.AC_PURIFIER_TOGGLE
             ),
-            notes = "Temperatura passageiro (17–33°C) com SYNC/DUAL, compressor A/C, recirculação interna/externa, desembaçador traseiro e purificador PM2.5."
+            notes = "Temperatura passageiro (17–33°C) com SYNC/DUAL (fid 501219346), compressor (501219344), recirculação (501219355), desembaçador traseiro (501219357) e purificador PM2.5 (1330642960)."
         ),
 
         // --- Bancos Dianteiros ---
@@ -217,7 +223,7 @@ object SongPlus2024Capabilities {
                 VehicleAction.SEAT_HEAT_PASSENGER,
                 VehicleAction.SEAT_ALL_OFF
             ),
-            notes = "Motorista validado em hardware (dev 1023); passageiro via reflexão SDK. Sem memória de posição e sem bancos traseiros aquecidos."
+            notes = "Motorista (1125122064/1125122068) e passageiro (1125122072/1125122076) em dev 1023. Sem memória de posição e sem bancos traseiros aquecidos."
         ),
 
         // --- ADAS ---
@@ -232,14 +238,16 @@ object SongPlus2024Capabilities {
                 VehicleAction.LANE_ASSIST_KEEP,
                 VehicleAction.LANE_ASSIST_NORMAL,
                 VehicleAction.LANE_ASSIST_SPORT
-            )
+            ),
+            notes = "dev 1038, ADAS_LKS_MODE_SET (944767016) e ADAS_LKS_SENSITIVITY_SET (944767012; 0=Normal, 1=Sport)."
         ),
         VehicleCapability(
             id = "speed_limit_alert",
             namePt = "Alerta de limite de velocidade (SLW / TSR)",
             category = CapabilityCategory.ADAS,
             status = VerificationStatus.VEHICLE_SPEC_REFLECTED,
-            actions = setOf(VehicleAction.SPEED_LIMIT_OFF)
+            actions = setOf(VehicleAction.SPEED_LIMIT_OFF),
+            notes = "dev 1038, ADAS_SLW_FUNC_SWITCH_STATE_SET (850452531; 1=Off, 2=On)."
         ),
         VehicleCapability(
             id = "bsd_parking_prefs",

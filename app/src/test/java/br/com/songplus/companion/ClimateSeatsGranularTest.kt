@@ -104,18 +104,45 @@ class ClimateSeatsGranularTest {
         assertEquals(21, syncDriverTemp[0].value)
         assertEquals(1001, syncDriverTemp[1].featureId)
         assertEquals(21, syncDriverTemp[1].value)
+        assertTrue(syncDriverTemp[1].optional)
 
         val passTemp = bridge.resolveClimateCommand(ClimateCommand.SetPassengerTemp(24), reflected)
         assertEquals(2, passTemp.size)
         assertEquals(1002, passTemp[0].featureId) // enables DUAL
         assertEquals(1, passTemp[0].value)
+        assertTrue(passTemp[0].optional)
         assertEquals(1001, passTemp[1].featureId)
         assertEquals(24, passTemp[1].value)
+
+        // When already in DUAL zone, SetPassengerTemp skips redundant SEPARATE=1 write
+        val passTempAlreadyDual = bridge.resolveClimateCommand(
+            ClimateCommand.SetPassengerTemp(25),
+            reflected,
+            alreadyDualZone = true
+        )
+        assertEquals(1, passTempAlreadyDual.size)
+        assertEquals(1001, passTempAlreadyDual[0].featureId)
+        assertEquals(25, passTempAlreadyDual[0].value)
 
         assertEquals(1004, bridge.resolveClimateCommand(ClimateCommand.SetCycleMode(AcCycleMode.EXTERNAL), reflected).single().featureId)
         assertEquals(1005, bridge.resolveClimateCommand(ClimateCommand.SetCompressor(false), reflected).single().featureId)
         assertEquals(1006, bridge.resolveClimateCommand(ClimateCommand.SetRearDefrost(true), reflected).single().featureId)
         assertEquals(1007, bridge.resolveClimateCommand(ClimateCommand.SetAirPurifier(true), reflected).single().featureId)
+
+        // Guaranteed hardware-verified fallbacks even when reflection table is empty
+        assertEquals(BydAutoserviceBridge.FID_AC_COMPRESSOR_MODE_SET, bridge.resolveClimateCommand(ClimateCommand.SetCompressor(true), emptyMap()).single().featureId)
+        assertEquals(BydAutoserviceBridge.FID_AC_TEMPCTRL_SEPARATE_STATE_SET, bridge.resolveClimateCommand(ClimateCommand.SetDualZone(true), emptyMap()).single().featureId)
+        assertEquals(BydAutoserviceBridge.FID_AC_CYCLE_MODE_SET, bridge.resolveClimateCommand(ClimateCommand.SetCycleMode(AcCycleMode.INTERNAL), emptyMap()).single().featureId)
+        assertEquals(BydAutoserviceBridge.FID_AC_DEFROST_REAR_STATE_SET, bridge.resolveClimateCommand(ClimateCommand.SetRearDefrost(true), emptyMap()).single().featureId)
+        assertEquals(BydAutoserviceBridge.FID_AC_QUICK_CLEAN_AIR_SET, bridge.resolveClimateCommand(ClimateCommand.SetAirPurifier(true), emptyMap()).single().featureId)
+        assertEquals(BydAutoserviceBridge.FID_SEAT_VENT_PASSENGER_SET, bridge.resolveClimateCommand(ClimateCommand.SetSeatVent(SeatPosition.PASSENGER, 1), emptyMap()).last().featureId)
+
+        // Purifier must NEVER match BYD's UI prompt typo AC_PURIFICATION_FUNCTION_PEOMPT_SET
+        val decoyTable = mapOf("Ac.AC_PURIFICATION_FUNCTION_PEOMPT_SET" to 1311768591)
+        assertEquals(
+            BydAutoserviceBridge.FID_AC_QUICK_CLEAN_AIR_SET,
+            bridge.resolveClimateCommand(ClimateCommand.SetAirPurifier(true), decoyTable).single().featureId
+        )
 
         val passHeat1 = bridge.resolveClimateCommand(ClimateCommand.SetSeatHeat(SeatPosition.PASSENGER, 1), reflected)
         assertEquals(2, passHeat1.size)
@@ -183,6 +210,7 @@ class ClimateSeatsGranularTest {
     fun commandKeyParser_andVoiceRouter_supportGranularClimateAndSeats() {
         assertEquals(ClimateCommand.SetDriverTemp(19), ClimateCommand.fromCommandKey("AC_TEMP_DRIVER_19"))
         assertEquals(ClimateCommand.SetPassengerTemp(23), ClimateCommand.fromCommandKey("AC_TEMP_PASS_23"))
+        assertEquals(ClimateCommand.SetPassengerTemp(24), ClimateCommand.fromCommandKey("AC_TEMP_PASSENGER_24"))
         assertEquals(ClimateCommand.SetFanLevel(6), ClimateCommand.fromCommandKey("AC_FAN_6"))
         assertEquals(ClimateCommand.SetCycleMode(AcCycleMode.EXTERNAL), ClimateCommand.fromCommandKey("AC_CYCLE_EXTERNAL"))
         assertEquals(ClimateCommand.SetSeatVent(SeatPosition.PASSENGER, 2), ClimateCommand.fromCommandKey("SEAT_VENT_PASSENGER_2"))

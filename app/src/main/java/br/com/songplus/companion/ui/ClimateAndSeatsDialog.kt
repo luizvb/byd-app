@@ -23,6 +23,8 @@ import br.com.songplus.companion.automation.SeatPosition
 import br.com.songplus.companion.data.VehicleSnapshot
 import br.com.songplus.companion.data.VehicleStateStore
 import br.com.songplus.companion.databinding.DialogClimateSeatsBinding
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -43,6 +45,14 @@ class ClimateAndSeatsDialog(
 
     private var activeTab: Tab = Tab.AC
     private var updatingSeek = false
+    private var driverTempDebounceJob: Job? = null
+    private var passengerTempDebounceJob: Job? = null
+    private var passengerTempStartedFromSync = false
+    private var fanDebounceJob: Job? = null
+
+    companion object {
+        private const val STEP_DEBOUNCE_MS = 160L
+    }
 
     fun show(initialTab: Tab = Tab.AC) {
         activeTab = initialTab
@@ -54,10 +64,10 @@ class ClimateAndSeatsDialog(
         }
 
         val fanButtons = buildFanButtons(binding)
-        val driverVentButtons = buildSeatLevelButtons(binding.rowDriverVent, SeatPosition.DRIVER, isVent = true)
-        val driverHeatButtons = buildSeatLevelButtons(binding.rowDriverHeat, SeatPosition.DRIVER, isVent = false)
-        val passVentButtons = buildSeatLevelButtons(binding.rowPassVent, SeatPosition.PASSENGER, isVent = true)
-        val passHeatButtons = buildSeatLevelButtons(binding.rowPassHeat, SeatPosition.PASSENGER, isVent = false)
+        val driverVentButtons = buildSeatLevelButtons(binding, binding.rowDriverVent, SeatPosition.DRIVER, isVent = true)
+        val driverHeatButtons = buildSeatLevelButtons(binding, binding.rowDriverHeat, SeatPosition.DRIVER, isVent = false)
+        val passVentButtons = buildSeatLevelButtons(binding, binding.rowPassVent, SeatPosition.PASSENGER, isVent = true)
+        val passHeatButtons = buildSeatLevelButtons(binding, binding.rowPassHeat, SeatPosition.PASSENGER, isVent = false)
 
         fun applyTab() {
             binding.sectionAcControls.visibility =
@@ -135,22 +145,14 @@ class ClimateAndSeatsDialog(
             scope.launch { binding.tvClimateStatusFooter.text = onHotDayStart() }
         }
 
-        // Wire Dual-Zone temps
+        // Wire Dual-Zone temps (rapid +/- taps update UI instantly and coalesce into 1 ADB write)
         binding.btnAcSyncDual.setOnClickListener {
             dispatch(binding, ClimateCommand.SetDualZone(!stateStore.current.acDualZone))
         }
-        binding.btnDriverTempMinus.setOnClickListener {
-            dispatch(binding, ClimateCommand.SetDriverTemp(stateStore.current.acTargetTempC - 1))
-        }
-        binding.btnDriverTempPlus.setOnClickListener {
-            dispatch(binding, ClimateCommand.SetDriverTemp(stateStore.current.acTargetTempC + 1))
-        }
-        binding.btnPassTempMinus.setOnClickListener {
-            dispatch(binding, ClimateCommand.SetPassengerTemp(stateStore.current.acPassengerTempC - 1))
-        }
-        binding.btnPassTempPlus.setOnClickListener {
-            dispatch(binding, ClimateCommand.SetPassengerTemp(stateStore.current.acPassengerTempC + 1))
-        }
+        binding.btnDriverTempMinus.setOnClickListener { stepDriverTemp(binding, -1) }
+        binding.btnDriverTempPlus.setOnClickListener { stepDriverTemp(binding, +1) }
+        binding.btnPassTempMinus.setOnClickListener { stepPassengerTemp(binding, -1) }
+        binding.btnPassTempPlus.setOnClickListener { stepPassengerTemp(binding, +1) }
 
         binding.seekDriverTemp.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -160,6 +162,7 @@ class ClimateAndSeatsDialog(
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                driverTempDebounceJob?.cancel()
                 val target = ClimateCommand.MIN_TEMP_C + (seekBar?.progress ?: 5)
                 dispatch(binding, ClimateCommand.SetDriverTemp(target))
             }
@@ -173,25 +176,22 @@ class ClimateAndSeatsDialog(
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                passengerTempDebounceJob?.cancel()
                 val target = ClimateCommand.MIN_TEMP_C + (seekBar?.progress ?: 5)
                 dispatch(binding, ClimateCommand.SetPassengerTemp(target))
             }
         })
 
         // Temp quick presets
-        binding.btnTempPreset17.setOnClickListener { dispatch(binding, ClimateCommand.SetDriverTemp(17)) }
-        binding.btnTempPreset20.setOnClickListener { dispatch(binding, ClimateCommand.SetDriverTemp(20)) }
-        binding.btnTempPreset22.setOnClickListener { dispatch(binding, ClimateCommand.SetDriverTemp(22)) }
-        binding.btnTempPreset24.setOnClickListener { dispatch(binding, ClimateCommand.SetDriverTemp(24)) }
-        binding.btnTempPreset33.setOnClickListener { dispatch(binding, ClimateCommand.SetDriverTemp(33)) }
+        binding.btnTempPreset17.setOnClickListener { driverTempDebounceJob?.cancel(); dispatch(binding, ClimateCommand.SetDriverTemp(17)) }
+        binding.btnTempPreset20.setOnClickListener { driverTempDebounceJob?.cancel(); dispatch(binding, ClimateCommand.SetDriverTemp(20)) }
+        binding.btnTempPreset22.setOnClickListener { driverTempDebounceJob?.cancel(); dispatch(binding, ClimateCommand.SetDriverTemp(22)) }
+        binding.btnTempPreset24.setOnClickListener { driverTempDebounceJob?.cancel(); dispatch(binding, ClimateCommand.SetDriverTemp(24)) }
+        binding.btnTempPreset33.setOnClickListener { driverTempDebounceJob?.cancel(); dispatch(binding, ClimateCommand.SetDriverTemp(33)) }
 
-        // Fan +/-
-        binding.btnFanMinus.setOnClickListener {
-            dispatch(binding, ClimateCommand.SetFanLevel(stateStore.current.acFanLevel - 1))
-        }
-        binding.btnFanPlus.setOnClickListener {
-            dispatch(binding, ClimateCommand.SetFanLevel(stateStore.current.acFanLevel + 1))
-        }
+        // Fan +/- (debounced for rapid tapping)
+        binding.btnFanMinus.setOnClickListener { stepFanLevel(binding, -1) }
+        binding.btnFanPlus.setOnClickListener { stepFanLevel(binding, +1) }
 
         // Circulation / Compressor / Defrosters / Air Quality
         binding.btnCycleInternal.setOnClickListener { dispatch(binding, ClimateCommand.SetCycleMode(AcCycleMode.INTERNAL)) }
@@ -221,6 +221,65 @@ class ClimateAndSeatsDialog(
         }
     }
 
+    private fun stepDriverTemp(binding: DialogClimateSeatsBinding, delta: Int) {
+        val next = (stateStore.current.acTargetTempC + delta)
+            .coerceIn(ClimateCommand.MIN_TEMP_C, ClimateCommand.MAX_TEMP_C)
+        stateStore.update { s ->
+            s.copy(
+                acTargetTempC = next,
+                acPassengerTempC = if (!s.acDualZone) next else s.acPassengerTempC,
+                acMaxCool = if (next > ClimateCommand.MIN_TEMP_C) false else s.acMaxCool
+            )
+        }
+        driverTempDebounceJob?.cancel()
+        driverTempDebounceJob = scope.launch {
+            delay(STEP_DEBOUNCE_MS)
+            binding.tvClimateStatusFooter.text = onClimateCommand(ClimateCommand.SetDriverTemp(next))
+        }
+    }
+
+    private fun stepPassengerTemp(binding: DialogClimateSeatsBinding, delta: Int) {
+        if (passengerTempDebounceJob?.isActive != true) {
+            passengerTempStartedFromSync = !stateStore.current.acDualZone
+        }
+        val next = (stateStore.current.acPassengerTempC + delta)
+            .coerceIn(ClimateCommand.MIN_TEMP_C, ClimateCommand.MAX_TEMP_C)
+        stateStore.update { s ->
+            s.copy(
+                acPassengerTempC = next,
+                acDualZone = true,
+                acMaxCool = false
+            )
+        }
+        passengerTempDebounceJob?.cancel()
+        passengerTempDebounceJob = scope.launch {
+            delay(STEP_DEBOUNCE_MS)
+            val needsDualEnable = passengerTempStartedFromSync
+            passengerTempStartedFromSync = false
+            if (needsDualEnable) {
+                stateStore.update { it.copy(acDualZone = false) }
+            }
+            binding.tvClimateStatusFooter.text = onClimateCommand(ClimateCommand.SetPassengerTemp(next))
+        }
+    }
+
+    private fun stepFanLevel(binding: DialogClimateSeatsBinding, delta: Int) {
+        val next = (stateStore.current.acFanLevel + delta).coerceIn(0, ClimateCommand.MAX_FAN_LEVEL)
+        stateStore.update { s ->
+            s.copy(
+                acFanLevel = next,
+                acAutoMode = false,
+                acOn = next > 0,
+                acMaxCool = if (next < ClimateCommand.MAX_FAN_LEVEL) false else s.acMaxCool
+            )
+        }
+        fanDebounceJob?.cancel()
+        fanDebounceJob = scope.launch {
+            delay(STEP_DEBOUNCE_MS)
+            binding.tvClimateStatusFooter.text = onClimateCommand(ClimateCommand.SetFanLevel(next))
+        }
+    }
+
     private fun dispatch(binding: DialogClimateSeatsBinding, cmd: ClimateCommand) {
         scope.launch {
             binding.tvClimateStatusFooter.text = onClimateCommand(cmd)
@@ -235,7 +294,10 @@ class ClimateAndSeatsDialog(
                 gravity = Gravity.CENTER
                 textSize = 12.5f
                 setTypeface(typeface, Typeface.BOLD)
-                setOnClickListener { dispatch(binding, ClimateCommand.SetFanLevel(lvl)) }
+                setOnClickListener {
+                    fanDebounceJob?.cancel()
+                    dispatch(binding, ClimateCommand.SetFanLevel(lvl))
+                }
             }.also { tv ->
                 val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
                     if (lvl < ClimateCommand.MAX_FAN_LEVEL) marginEnd = dp(3)
@@ -245,7 +307,12 @@ class ClimateAndSeatsDialog(
         }
     }
 
-    private fun buildSeatLevelButtons(row: LinearLayout, seat: SeatPosition, isVent: Boolean): List<TextView> {
+    private fun buildSeatLevelButtons(
+        binding: DialogClimateSeatsBinding,
+        row: LinearLayout,
+        seat: SeatPosition,
+        isVent: Boolean
+    ): List<TextView> {
         row.removeAllViews()
         val labels = listOf("OFF", "Nível 1", "Nível 2")
         return labels.mapIndexed { lvl, label ->
@@ -256,7 +323,7 @@ class ClimateAndSeatsDialog(
                 setTypeface(typeface, Typeface.BOLD)
                 setOnClickListener {
                     val cmd = if (isVent) ClimateCommand.SetSeatVent(seat, lvl) else ClimateCommand.SetSeatHeat(seat, lvl)
-                    scope.launch { onClimateCommand(cmd) }
+                    dispatch(binding, cmd)
                 }
             }.also { tv ->
                 val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {

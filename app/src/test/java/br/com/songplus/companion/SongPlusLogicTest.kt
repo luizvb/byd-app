@@ -249,11 +249,17 @@ class SongPlusLogicTest {
         val fakeAdb = FakeAdbClient(context) { ShellResult(0, "ok") }
         val bridge = br.com.songplus.companion.automation.BydAutoserviceBridge(fakeAdb, prefs)
 
-        // Drive modes (1=ECO, 2=SPORT, 3=NORMAL, 4=SNOW on dev 1006, fid 734003229)
-        assertEquals(1, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.DRIVE_MODE_ECO).single().value)
-        assertEquals(2, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.DRIVE_MODE_SPORT).single().value)
-        assertEquals(3, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.DRIVE_MODE_NORMAL).single().value)
+        // Drive modes WRITE axis (1=NORMAL, 2=ECO, 3=SPORT, 4=SNOW on dev 1006, fid 734003229)
+        assertEquals(1, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.DRIVE_MODE_NORMAL).single().value)
+        assertEquals(2, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.DRIVE_MODE_ECO).single().value)
+        assertEquals(3, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.DRIVE_MODE_SPORT).single().value)
         assertEquals(4, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.DRIVE_MODE_SNOW).single().value)
+
+        // Drive modes READ axis (1=Eco, 2=Sport, 3=Normal, 4=Neve on fid 555745294)
+        assertEquals("Eco", br.com.songplus.companion.automation.BydAutoserviceBridge.decodeDriveMode(1))
+        assertEquals("Sport", br.com.songplus.companion.automation.BydAutoserviceBridge.decodeDriveMode(2))
+        assertEquals("Normal", br.com.songplus.companion.automation.BydAutoserviceBridge.decodeDriveMode(3))
+        assertEquals("Neve", br.com.songplus.companion.automation.BydAutoserviceBridge.decodeDriveMode(4))
 
         // Energy modes (1=EV, 3=HEV on dev 1006, fid 734003254)
         assertEquals(1, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.EV_MODE).single().value)
@@ -288,6 +294,253 @@ class SongPlusLogicTest {
         val errReply = br.com.songplus.companion.automation.BydAutoserviceBridge.parseWriteReply("Result: Parcel(00000000 ffffd8e5   '........')")
         assertFalse(errReply.first)
         assertEquals(-10011, errReply.second)
+    }
+
+    @Test
+    fun bydAutoserviceBridge_resolvesExactSongPlus2024LogFidsWithZeroPending() {
+        val fakeAdb = FakeAdbClient(context) { ShellResult(0, "ok") }
+        // Exact FIDs captured from user's BYD Song Plus DM-i 2024 (DiLink 3.0 13.1.32.2608),
+        // including decoy fields that previously caused false matches!
+        val carLogFids = mapOf(
+            "Energy.ENERGY_OPERATION_MODE_SET" to 734003229,
+            "Energy.ENERGY_MODE_SET" to 734003254,
+            "Setting.SET_DR_SOC_TARGET_SET" to 1311768632,
+            "Setting.SET_DR_ENERGY_FB_SET" to 1311768613,
+            "Setting.SET_STEERING_WHEEL_HEAT_STATE_SET" to 944767029, // Decoy: must NEVER match steering feel!
+            "Setting.SET_CAR_DOOR_LOCK_SET" to 515647,
+            "Setting.SET_VOICE_CTRL_BACK_DOOR_SET" to 1125122080,
+            "Setting.SET_DRIVER_SEAT_VENTILATING_STATE_SET" to 1125122064,
+            "Setting.SET_DRIVER_SEAT_HEATING_STATE_SET" to 1125122068,
+            "Adas.ADAS_CMD_BRAKE_FOOT_SENSE_SET" to 944766988,
+            "Adas.ADAS_LKS_MODE_SET" to 944767016,
+            "Adas.ADAS_LKS_SENSITIVITY_SET" to 944767012,
+            "Adas.ADAS_SLW_FUNC_SWITCH_STATE_SET" to 850452531,
+            "Light.LIGHT_CMD_DOUBLE_FLASH_STATE" to 960495667,
+            "Ac.AC_PURIFICATION_FUNCTION_PEOMPT_SET" to 1311768591, // Decoy: must NEVER match purifier!
+            "Ac.AC_QUICK_CLEAN_AIR_SET" to 1330642960,
+            "Ac.AC_COMPRESSOR_MODE_SET" to 501219344,
+            "Ac.AC_CYCLE_MODE_SET" to 501219355,
+            "Ac.AC_DEFROST_REAR_STATE_SET" to 501219357,
+            "Ac.AC_POWER_STATE_SET" to 501219364,
+            "Ac.AC_MAX_COOLING_STATE_SET" to 1337983004
+        )
+        val bridge = br.com.songplus.companion.automation.BydAutoserviceBridge(fakeAdb, prefs, carLogFids)
+
+        // Steering must resolve SET_DR_ST_ASSIS_SET (1311768610), never steering wheel heater (944767029)
+        val steerComfort = bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.STEERING_COMFORT).single()
+        assertEquals(1023, steerComfort.deviceType)
+        assertEquals(1311768610, steerComfort.featureId)
+        assertEquals(1, steerComfort.value)
+
+        // Regen must resolve SET_DR_ENERGY_FB_SET (1311768613)
+        val regenHigh = bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.REGEN_HIGH).single()
+        assertEquals(1023, regenHigh.deviceType)
+        assertEquals(1311768613, regenHigh.featureId)
+        assertEquals(2, regenHigh.value)
+        assertEquals(1, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.REGEN_STANDARD).single().value)
+
+        // Brake IPB must use DEV_ADAS (1038) + ADAS_CMD_BRAKE_FOOT_SENSE_SET (944766988) with 2=Normal, 1=Sport
+        val brakeComfort = bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.BRAKE_COMFORT).single()
+        assertEquals(1038, brakeComfort.deviceType)
+        assertEquals(944766988, brakeComfort.featureId)
+        assertEquals(2, brakeComfort.value)
+        val brakeSport = bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.BRAKE_SPORT).single()
+        assertEquals(1038, brakeSport.deviceType)
+        assertEquals(944766988, brakeSport.featureId)
+        assertEquals(1, brakeSport.value)
+
+        // Door locks must use DEV_SETTING (1023) + 1=lock, 0=unlock
+        val lock = bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.DOORS_LOCK).single()
+        assertEquals(1023, lock.deviceType)
+        assertEquals(515647, lock.featureId)
+        assertEquals(1, lock.value)
+        val unlock = bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.DOORS_UNLOCK).single()
+        assertEquals(1023, unlock.deviceType)
+        assertEquals(515647, unlock.featureId)
+        assertEquals(0, unlock.value)
+
+        // SLW OFF must send 1 (not 0), LKS sensitivity must send 0=Normal / 1=Sport
+        val slwOff = bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.SPEED_LIMIT_OFF).single()
+        assertEquals(1038, slwOff.deviceType)
+        assertEquals(850452531, slwOff.featureId)
+        assertEquals(1, slwOff.value)
+        assertEquals(0, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.LANE_ASSIST_NORMAL).single().value)
+        assertEquals(1, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.LANE_ASSIST_SPORT).single().value)
+
+        // Purifier must resolve AC_QUICK_CLEAN_AIR_SET (1330642960), never PEOMPT (1311768591)
+        val purifier = bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.AC_PURIFIER_TOGGLE, targetAcPurifierOn = true).single()
+        assertEquals(1000, purifier.deviceType)
+        assertEquals(1330642960, purifier.featureId)
+        assertEquals(1, purifier.value)
+
+        // Lights must prefer LIGHT_CMD_DOUBLE_FLASH_STATE (960495667)
+        val flash = bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.LIGHTS_FLASH_HORN, previousLightsFlashing = false).single()
+        assertEquals(1004, flash.deviceType)
+        assertEquals(960495667, flash.featureId)
+        assertEquals(1, flash.value)
+
+        // Self-audit must report 0 pending buttons!
+        val audit = bridge.auditButtonMappings()
+        assertFalse("Audit should have 0 pending buttons:\n$audit", audit.contains("Pendentes"))
+    }
+
+    @Test
+    fun bydAutoserviceBridge_verifiesAmbiguousAcRepliesViaReadbackAndRejectsHardErrors() = runTest {
+        // Case 1: A/C temp write returns -1 (0xffffffff), but read-back confirms 21°C (0x15) -> ACCEPTED!
+        val confirmAdb = FakeAdbClient(context) { cmd ->
+            when {
+                cmd.contains("autoservice 6") -> ShellResult(0, "Result: Parcel(00000000 ffffffff   '........')")
+                cmd.contains("autoservice 5 i32 1000 i32 1077936168") -> ShellResult(0, "Result: Parcel(00000000 00000015   '........')")
+                else -> ShellResult(0, "Result: Parcel(00000000 00000000   '........')")
+            }
+        }
+        val confirmBridge = br.com.songplus.companion.automation.BydAutoserviceBridge(confirmAdb, prefs)
+        val tempWrites = confirmBridge.resolveClimateCommand(
+            br.com.songplus.companion.automation.ClimateCommand.SetDriverTemp(21),
+            emptyMap()
+        )
+        val confirmed = confirmBridge.executeWriteBatch(tempWrites)
+        assertTrue(confirmed.accepted)
+        assertTrue(confirmed.summary.contains("confirmado"))
+
+        // Case 2: A/C temp write returns AC_COMMAND_TIMEOUT (0x800003ea), read-back still shows 24°C -> NOT accepted
+        val mismatchAdb = FakeAdbClient(context) { cmd ->
+            when {
+                cmd.contains("autoservice 6") -> ShellResult(0, "Result: Parcel(00000000 800003ea   '........')")
+                cmd.contains("autoservice 5 i32 1000 i32 1077936168") -> ShellResult(0, "Result: Parcel(00000000 00000018   '........')")
+                else -> ShellResult(0, "Result: Parcel(00000000 00000000   '........')")
+            }
+        }
+        val mismatchBridge = br.com.songplus.companion.automation.BydAutoserviceBridge(mismatchAdb, prefs)
+        assertFalse(mismatchBridge.executeWriteBatch(tempWrites).accepted)
+
+        // Case 3: Hard rejection (-10011 = ffffd8e5) never triggers read-back and returns rejected
+        val hardRejectAdb = FakeAdbClient(context) { ShellResult(0, "Result: Parcel(00000000 ffffd8e5   '........')") }
+        val hardRejectBridge = br.com.songplus.companion.automation.BydAutoserviceBridge(hardRejectAdb, prefs)
+        assertFalse(hardRejectBridge.executeWriteBatch(tempWrites).accepted)
+        assertEquals(1, hardRejectAdb.commands.size)
+
+        // Case 4: Batched multi-write where optional step fails (-10011) but primary succeeds -> ACCEPTED!
+        val optFailAdb = FakeAdbClient(context) {
+            ShellResult(
+                0,
+                "@@W0\nResult: Parcel(00000000 ffffd8e5   '........')\n@@W1\nResult: Parcel(00000000 00000001   '........')"
+            )
+        }
+        val optFailBridge = br.com.songplus.companion.automation.BydAutoserviceBridge(optFailAdb, prefs)
+        val maxCoolWrites = optFailBridge.resolveClimateCommand(
+            br.com.songplus.companion.automation.ClimateCommand.SetMaxCool(true),
+            emptyMap()
+        )
+        val batchRes = optFailBridge.executeWriteBatch(maxCoolWrites)
+        assertTrue(batchRes.accepted)
+        assertEquals(1, optFailAdb.commands.size) // Both writes sent in 1 shell call!
+    }
+
+    @Test
+    fun bydAutoserviceBridge_parsesBatchedTelemetryAndRejectsFloatSentinels() = runTest {
+        // 65535 (0x0000ffff) must NOT decode as subnormal float 9.18e-41!
+        assertEquals(
+            null,
+            br.com.songplus.companion.automation.BydAutoserviceBridge.parseParcelNumber(
+                "Result: Parcel(00000000 0000ffff   '........')"
+            )
+        )
+        assertEquals(
+            null,
+            br.com.songplus.companion.automation.BydAutoserviceBridge.parseParcelNumber(
+                "Result: Parcel(00000000 ffffd8e5   '........')"
+            )
+        )
+
+        val batchAdb = FakeAdbClient(context) { cmd ->
+            when {
+                cmd.contains("@@gear") -> ShellResult(
+                    0,
+                    """
+                    @@gear
+                    Result: Parcel(00000000 00000001   '........')
+                    @@soc
+                    Result: Parcel(00000000 00000000 40532000   '............')
+                    @@evRange
+                    Result: Parcel(00000000 00000034   '........')
+                    @@fuelRange
+                    Result: Parcel(00000000 00000371   '........')
+                    @@fuelPct
+                    Result: Parcel(00000000 00000050   '........')
+                    @@tpmsFl
+                    Result: Parcel(00000000 000000ff   '........')
+                    @@tpmsFr
+                    Result: Parcel(00000000 000000f5   '........')
+                    @@tpmsRl
+                    Result: Parcel(00000000 000000f0   '........')
+                    @@tpmsRr
+                    Result: Parcel(00000000 000000f2   '........')
+                    """.trimIndent()
+                )
+                cmd.contains("@@acPower") -> ShellResult(
+                    0,
+                    """
+                    @@acPower
+                    Result: Parcel(00000000 00000001   '........')
+                    @@acTempMain
+                    Result: Parcel(00000000 00000016   '........')
+                    @@acFan
+                    Result: Parcel(00000000 00000004   '........')
+                    """.trimIndent()
+                )
+                cmd.contains("@@driveMode") -> ShellResult(
+                    0,
+                    """
+                    @@driveMode
+                    Result: Parcel(00000000 00000001   '........')
+                    @@evHev
+                    Result: Parcel(00000000 00000003   '........')
+                    @@regen
+                    Result: Parcel(00000000 00000002   '........')
+                    @@steer
+                    Result: Parcel(00000000 00000002   '........')
+                    @@brake
+                    Result: Parcel(00000000 00000000   '........')
+                    @@lksMode
+                    Result: Parcel(00000000 00000002   '........')
+                    @@lksSens
+                    Result: Parcel(00000000 00000000   '........')
+                    """.trimIndent()
+                )
+                else -> ShellResult(
+                    0,
+                    """
+                    @@ecoSet
+                    1
+                    @@proto
+                    CANFD
+                    """.trimIndent()
+                )
+            }
+        }
+        val bridge = br.com.songplus.companion.automation.BydAutoserviceBridge(batchAdb, prefs)
+        val live = bridge.readLiveTelemetry()
+
+        assertEquals(4, batchAdb.commands.size) // 4 batched calls instead of 55+!
+        assertEquals("P", live.gear)
+        assertEquals(76, live.socPercent)
+        assertEquals(52, live.evRangeKm)
+        assertEquals(881, live.fuelRangeKm)
+        assertEquals(80, live.fuelPercent)
+        assertEquals(4, live.tpmsBar?.size) // 255 kPa (2.55 bar) is preserved!
+        assertEquals(2.55f, live.tpmsBar!![0], 0.01f)
+        assertEquals(true, live.acOn)
+        assertEquals(22, live.acTargetTempC)
+        assertEquals(4, live.acFanLevel)
+        assertEquals("Eco", live.driveMode)
+        assertEquals("HEV", live.evHevMode)
+        assertEquals(true, live.highRegen)
+        assertEquals("Sport", live.steeringFeel)
+        assertEquals("Normal", live.brakeFeel)
+        assertEquals("Manutencao", live.laneAssistMode)
+        assertEquals("Normal", live.laneAssistFeel)
+        assertEquals("CANFD", live.protocol)
     }
 
     @Test

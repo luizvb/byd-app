@@ -4,6 +4,7 @@ import android.content.Context
 import dadb.AdbKeyPair
 import dadb.Dadb
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,6 +15,7 @@ import java.io.File
 import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicInteger
 
 data class ShellResult(
     val exitCode: Int,
@@ -57,6 +59,10 @@ sealed class AdbConnectionState {
  *
  * Exposes [connectionState] as a realtime [StateFlow] updated on every connect, health check,
  * shell call, drop, or explicit close.
+ *
+ * Serializes shell execution through [shellMutex] and gives user-triggered vehicle commands
+ * ([shellPriority]) priority over background telemetry polling ([shellBackground]) so rapid
+ * cockpit/climate button taps never contend with polling or drop the ADB socket.
  */
 open class LocalAdbClient(context: Context) {
 
@@ -66,6 +72,8 @@ open class LocalAdbClient(context: Context) {
     private val publicKeyFile = File(keyDir, "adbkey.pub")
 
     private val connectMutex = Mutex()
+    private val shellMutex = Mutex()
+    private val pendingPriorityCount = AtomicInteger(0)
     private val _connectionState = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Disconnected())
     val connectionState: StateFlow<AdbConnectionState> = _connectionState.asStateFlow()
 
@@ -84,12 +92,30 @@ open class LocalAdbClient(context: Context) {
     @Volatile
     private var lastPort: Int = 5555
 
+    @Volatile
+    private var lastSuccessAtMs: Long = 0L
+
+    @Volatile
+    private var pauseBackgroundUntilMs: Long = 0L
+
     private fun getOrCreateKeyPair(): AdbKeyPair {
         if (!privateKeyFile.exists() || !publicKeyFile.exists()) {
             AdbKeyPair.generate(privateKeyFile, publicKeyFile)
         }
         return AdbKeyPair.read(privateKeyFile, publicKeyFile)
     }
+
+    /** Signals active user button interaction so background telemetry polling yields briefly. */
+    fun notifyUserActivity(pauseBackgroundMs: Long = 1_800L) {
+        val until = System.currentTimeMillis() + pauseBackgroundMs.coerceAtLeast(0L)
+        if (until > pauseBackgroundUntilMs) {
+            pauseBackgroundUntilMs = until
+        }
+    }
+
+    /** True while a user button command is running or recently finished. */
+    fun isUserActivityRecent(): Boolean =
+        pendingPriorityCount.get() > 0 || System.currentTimeMillis() < pauseBackgroundUntilMs
 
     open suspend fun isPortReachable(
         host: String = "127.0.0.1",
@@ -128,10 +154,12 @@ open class LocalAdbClient(context: Context) {
                         _connectionState.value = AdbConnectionState.Error(host, port, msg)
                         return@withLock Result.failure(IllegalStateException(msg))
                     }
+                    val now = System.currentTimeMillis()
                     dadb = client
                     connectedHost = host
                     connectedPort = port
-                    _connectionState.value = AdbConnectionState.Connected(host, port, System.currentTimeMillis())
+                    lastSuccessAtMs = now
+                    _connectionState.value = AdbConnectionState.Connected(host, port, now)
                     Result.success(Unit)
                 } catch (e: Exception) {
                     val isRefused = e is ConnectException ||
@@ -160,18 +188,34 @@ open class LocalAdbClient(context: Context) {
             if (client == null || connectedHost != host || connectedPort != port) {
                 return@withContext false
             }
-            try {
-                val resp = client.shell("echo ok")
-                if (resp.exitCode == 0) {
-                    _connectionState.value = AdbConnectionState.Connected(host, port, System.currentTimeMillis())
-                    true
-                } else {
-                    clearClientIfSame(client, host, port, "handshake inválido")
+            val now = System.currentTimeMillis()
+            // Skip redundant `echo ok` probe when recent ADB traffic already proved the link alive
+            if (now - lastSuccessAtMs in 0L..6_000L) {
+                return@withContext true
+            }
+            if (isUserActivityRecent()) {
+                return@withContext true
+            }
+            shellMutex.withLock {
+                val activeClient = dadb
+                if (activeClient == null || connectedHost != host || connectedPort != port) {
+                    return@withLock false
+                }
+                try {
+                    val resp = activeClient.shell("echo ok")
+                    if (resp.exitCode == 0) {
+                        val ts = System.currentTimeMillis()
+                        lastSuccessAtMs = ts
+                        _connectionState.value = AdbConnectionState.Connected(host, port, ts)
+                        true
+                    } else {
+                        clearClientIfSame(activeClient, host, port, "handshake inválido")
+                        false
+                    }
+                } catch (e: Exception) {
+                    clearClientIfSame(activeClient, host, port, e.message ?: "conexão perdida")
                     false
                 }
-            } catch (e: Exception) {
-                clearClientIfSame(client, host, port, e.message ?: "conexão perdida")
-                false
             }
         }
 
@@ -208,16 +252,70 @@ open class LocalAdbClient(context: Context) {
         }
     }
 
+    /**
+     * High-priority shell execution for interactive vehicle button writes.
+     * Pauses background telemetry polling briefly and routes through [shell].
+     */
+    open suspend fun shellPriority(
+        command: String,
+        host: String = "127.0.0.1",
+        port: Int = 5555
+    ): ShellResult {
+        notifyUserActivity()
+        pendingPriorityCount.incrementAndGet()
+        return try {
+            shell(command, host, port)
+        } finally {
+            pendingPriorityCount.decrementAndGet()
+            notifyUserActivity(1_500L)
+        }
+    }
+
+    /**
+     * Background shell execution for periodic telemetry polling.
+     * Yields while high-priority user commands are queued so buttons stay responsive.
+     */
+    open suspend fun shellBackground(
+        command: String,
+        host: String = "127.0.0.1",
+        port: Int = 5555
+    ): ShellResult {
+        var waitedMs = 0L
+        while (pendingPriorityCount.get() > 0 && waitedMs < 1_000L) {
+            delay(40L)
+            waitedMs += 40L
+        }
+        return shell(command, host, port)
+    }
+
     open suspend fun shell(
         command: String,
         host: String = "127.0.0.1",
         port: Int = 5555
     ): ShellResult = withContext(Dispatchers.IO) {
+        shellMutex.withLock {
+            val firstAttempt = executeShellLocked(command, host, port)
+            if (firstAttempt.isSuccess) return@withLock firstAttempt
+
+            // Retry once on transient broken-pipe / dropped-socket error when adbd is reachable
+            if (dadb == null && isPortReachable(host, port)) {
+                val retry = executeShellLocked(command, host, port)
+                if (retry.isSuccess) return@withLock retry
+            }
+            firstAttempt
+        }
+    }
+
+    private suspend fun executeShellLocked(
+        command: String,
+        host: String,
+        port: Int
+    ): ShellResult {
         var currentClient = dadb
         if (currentClient == null || connectedHost != host || connectedPort != port) {
             if (!isPortReachable(host, port)) {
                 markDisconnected(host, port, "ADB desativado")
-                return@withContext ShellResult(
+                return ShellResult(
                     exitCode = -1,
                     output = "",
                     error = "ADB desativado em $host:$port"
@@ -225,7 +323,7 @@ open class LocalAdbClient(context: Context) {
             }
             val res = connect(host, port)
             if (res.isFailure) {
-                return@withContext ShellResult(
+                return ShellResult(
                     exitCode = -1,
                     output = "",
                     error = res.exceptionOrNull()?.message ?: "Falha ao conectar via ADB"
@@ -233,14 +331,16 @@ open class LocalAdbClient(context: Context) {
             }
             currentClient = dadb
         }
-        val client = currentClient ?: return@withContext ShellResult(
+        val client = currentClient ?: return ShellResult(
             exitCode = -1,
             output = "",
             error = "Falha ao conectar via ADB"
         )
-        try {
+        return try {
             val resp = client.shell(command)
-            _connectionState.value = AdbConnectionState.Connected(host, port, System.currentTimeMillis())
+            val ts = System.currentTimeMillis()
+            lastSuccessAtMs = ts
+            _connectionState.value = AdbConnectionState.Connected(host, port, ts)
             ShellResult(
                 exitCode = resp.exitCode,
                 output = resp.output.trim(),
@@ -260,6 +360,7 @@ open class LocalAdbClient(context: Context) {
         dadb = null
         connectedHost = ""
         connectedPort = 0
+        lastSuccessAtMs = 0L
         runCatching { old?.close() }
         _connectionState.value = AdbConnectionState.Disconnected(lastHost, lastPort)
     }

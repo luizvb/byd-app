@@ -365,12 +365,18 @@ class CompanionService : Service() {
             var lastGear: String? = null
             while (isActive) {
                 if (adbClient.isConnected()) {
+                    // Yield immediately while the driver is tapping cockpit / A/C buttons
+                    if (adbClient.isUserActivityRecent()) {
+                        delay(500L)
+                        continue
+                    }
                     val now = System.currentTimeMillis()
                     val gear = vehicleController.autoservice.readGearQuick()
                     val gearChanged = gear != null && gear != lastGear
                     val routeActive = routeTracker.isRecording.value
-                    val fullPollIntervalMs = if (routeActive) 3_000L else 6_000L
-                    val shouldFullPoll = gearChanged || (now - lastFullPollMs >= fullPollIntervalMs)
+                    val fullPollIntervalMs = if (routeActive) 5_000L else 10_000L
+                    val shouldFullPoll = !adbClient.isUserActivityRecent() &&
+                        (gearChanged || (now - lastFullPollMs >= fullPollIntervalMs))
                     if (shouldFullPoll) {
                         val reading = vehicleController.refreshLiveTelemetry()
                         tripTracker.onLiveTelemetry(reading)
@@ -382,7 +388,7 @@ class CompanionService : Service() {
                         stateStore.update { if (it.gear != gear) it.copy(gear = gear) else it }
                         lastGear = gear
                     }
-                    delay(if (routeActive) 2_000L else 2_500L)
+                    delay(if (routeActive) 2_500L else 4_000L)
                 } else {
                     delay(3_000L)
                 }
@@ -431,7 +437,7 @@ class CompanionService : Service() {
                     }
                     wasPortOpen = portOpen
                 }
-                val intervalMs = if (adbClient.isConnected()) 3_000L else 2_500L
+                val intervalMs = if (adbClient.isConnected()) 6_000L else 2_500L
                 withTimeoutOrNull(intervalMs) {
                     adbCheckTrigger.receive()
                 }
