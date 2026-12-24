@@ -34,7 +34,7 @@
         android:id="@+id/btnOceanNavSentry"
         style="@style/Widget.SongPlus.Ocean.NavTab"
         android:layout_marginStart="2dp"
-        android:text="Sentry" />
+        android:text="Câmeras" />
 
     <TextView
         android:id="@+id/btnOceanNavSettings"

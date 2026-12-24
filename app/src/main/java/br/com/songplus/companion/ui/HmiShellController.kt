@@ -137,19 +137,15 @@ object HmiShellController {
             styleOceanTab(pill.btnOceanNavMap, mapActive)
         }
 
-        val sentryActive = active == HmiNavDestination.SENTRY
-        if ((snapshot.sentryArmed || snapshot.dashcamRecording) && !sentryActive) {
-            pill.btnOceanNavSentry.text = "● Sentry"
-            pill.btnOceanNavSentry.setBackgroundResource(
-                if (snapshot.dashcamRecording) R.drawable.bg_ocean_pill_mint else R.drawable.bg_seg_warm_active
-            )
-            pill.btnOceanNavSentry.setTextColor(
-                if (snapshot.dashcamRecording) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.ON_SECONDARY
-            )
+        val camerasActive = active == HmiNavDestination.SENTRY
+        if (snapshot.dashcamRecording && !camerasActive) {
+            pill.btnOceanNavSentry.text = "● REC"
+            pill.btnOceanNavSentry.setBackgroundResource(R.drawable.bg_ocean_pill_mint)
+            pill.btnOceanNavSentry.setTextColor(ObsidianTokens.OCEAN_DEEP)
             pill.btnOceanNavSentry.typeface = HmiFonts.SANS_BOLD
         } else {
-            pill.btnOceanNavSentry.text = "Sentry"
-            styleOceanTab(pill.btnOceanNavSentry, sentryActive)
+            pill.btnOceanNavSentry.text = "Câmeras"
+            styleOceanTab(pill.btnOceanNavSentry, camerasActive)
         }
     }
 
@@ -357,18 +353,16 @@ object HmiShellController {
             styleObsidianTab(topBar.btnOpenRouteMap, mapActive)
         }
 
-        val sentryActive = active == HmiNavDestination.SENTRY
-        if ((snapshot.sentryArmed || snapshot.dashcamRecording) && !sentryActive) {
-            topBar.btnNavSentry.text = "● Sentry"
-            topBar.btnNavSentry.setBackgroundResource(
-                if (snapshot.dashcamRecording) R.drawable.bg_seg_active else R.drawable.bg_seg_warm_active
-            )
-            val fg = if (snapshot.dashcamRecording) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SECONDARY
+        val camerasActive = active == HmiNavDestination.SENTRY
+        if (snapshot.dashcamRecording && !camerasActive) {
+            topBar.btnNavSentry.text = "● REC"
+            topBar.btnNavSentry.setBackgroundResource(R.drawable.bg_seg_active)
+            val fg = ObsidianTokens.ON_PRIMARY
             topBar.btnNavSentry.setTextColor(fg)
             HmiUiUtils.setCompoundTint(topBar.btnNavSentry, fg)
         } else {
-            topBar.btnNavSentry.text = "Sentry"
-            styleObsidianTab(topBar.btnNavSentry, sentryActive)
+            topBar.btnNavSentry.text = "Câmeras"
+            styleObsidianTab(topBar.btnNavSentry, camerasActive)
         }
     }
 

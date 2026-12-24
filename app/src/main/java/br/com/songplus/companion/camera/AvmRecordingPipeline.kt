@@ -11,28 +11,39 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Dashcam + Sentry + live snapshot pipeline on top of [AvmCameraBackend] (BYD 360° cameras).
+ * Low-latency live preview + driving loop MP4 recording pipeline on top of [AvmCameraBackend]
+ * (BYD 360° surround cameras).
  *
- * View selection ([AppPrefs.dashcamCameraId]): `avm:grid` (default, all 4 cameras in a 2×2 clip),
- * or `avm:1`..`avm:4` for a single camera (Frontal, Traseira, Esquerda, Direita).
+ * Live preview path:
+ *   - Incoming raw NV21 frames are forwarded immediately to [rawFrameListener] (OpenGL ES 2.0
+ *     direct YUV shader) at native camera FPS with zero JPEG encoding and zero UI-thread decoding.
  *
- * All heavy work runs on a dedicated [HandlerThread]; the vendor callback only copies the latest frame.
+ * Recording path (active ONLY while driving, D → P):
+ *   - Runs decoupled on a dedicated [HandlerThread] at [TARGET_FPS], building the 2×2 grid (or
+ *     selected single camera) only when an MP4 frame is actually due so recording never stalls
+ *     the live preview.
  */
 class AvmRecordingPipeline(
     private val prefs: AppPrefs,
     private val manager: DashcamSentryManager,
-    private val getSocPercent: () -> Int,
     private val callbacks: Callbacks
 ) {
+    fun interface RawFrameListener {
+        fun onRawNv21Frame(
+            data: ByteArray,
+            size: Int,
+            stripW: Int,
+            height: Int,
+            camCount: Int,
+            timestampMs: Long
+        )
+    }
+
     interface Callbacks {
         fun onStatus(message: String)
         fun onRecording(recording: Boolean)
-        fun onMonitoring(monitoring: Boolean)
         fun onSnapshot(jpeg: ByteArray, timestampMs: Long, cameraId: String)
-        fun onAlert(message: String)
-        fun onCameraSnapshot(cameraIndex1Based: Int, jpeg: ByteArray, timestampMs: Long) {}
         fun onTelemetry(telemetry: CameraLiveTelemetry) {}
-        fun onMotionEvent(event: SentryMotionEvent) {}
     }
 
     private val backend = AvmCameraBackend()
@@ -46,48 +57,47 @@ class AvmRecordingPipeline(
     private var pendingH = 0
     private val processing = AtomicBoolean(false)
 
-    // worker-thread state
+    // Producer-side (camera callback) counters for true incoming camera FPS
+    @Volatile private var rawFrameListener: RawFrameListener? = null
+    @Volatile private var incomingFps = 0f
+    @Volatile private var totalFrames = 0L
+    private var fpsWindowStartMs = 0L
+    private var fpsWindowFrames = 0
+    private var lastWorkerDispatchMs = 0L
+    private var lastTelemetryDispatchMs = 0L
+    private var lastRemoteSnapshotDispatchMs = 0L
+
+    // Worker-thread state (MP4 recording & optional remote web/cloud JPEG snapshot)
     private var writer: AvmMp4Writer? = null
     private var writerFile: File? = null
-    private var writerIsSentry = false
+    private var writerIsProtected = false
+    @Volatile private var writerActive = false
     private var writerStartMs = 0L
     private var writerMaxMs = 0L
     private var lastWriteMs = 0L
     private var lastSnapshotMs = 0L
-    private var lastPerCamSnapshotMs = 0L
-    private var lastAnalysisMs = 0L
-    private var lastMotionMs = 0L
-    private var lastTelemetryMs = 0L
-    private var fpsWindowStartMs = 0L
-    private var fpsWindowFrames = 0
-    private var currentFps = 0f
-    private var prevLuma: ByteArray? = null
-    private val prevCameraLumas = arrayOfNulls<ByteArray>(4)
-    private val lastCameraMotion = FloatArray(4)
-    private var lastMotionTimestampMs = 0L
-    private var lastMotionCameraLabel = ""
-    private var lastMotionPercent = 0f
-    private var lastAlertMessage = ""
     private var viewBuf: ByteArray? = null
-    private var camBuf: ByteArray? = null
     private var lastViewW = 0
     private var lastViewH = 0
-    private var lastNv21: ByteArray? = null
+    @Volatile private var lastGeoStripW = 0
+    @Volatile private var lastGeoH = 0
+    @Volatile private var lastGeoCamCount = 0
     private var segmentCounter = 0
-    private var firstFrameSeen = false
-    private var frames = 0L
+    @Volatile private var firstFrameSeen = false
 
-    @Volatile var wantDashcam = false
-    @Volatile var wantSentry = false
+    @Volatile var wantRecordLoop = false
     @Volatile var wantLivePreview = false
     @Volatile private var started = false
 
     val isStarted: Boolean get() = started
 
+    fun setRawFrameListener(listener: RawFrameListener?) {
+        rawFrameListener = listener
+    }
+
     @Synchronized
-    fun start(dashcam: Boolean, sentry: Boolean, livePreview: Boolean = false) {
-        wantDashcam = dashcam
-        wantSentry = sentry
+    fun start(recordLoop: Boolean, livePreview: Boolean = false) {
+        wantRecordLoop = recordLoop
         wantLivePreview = livePreview
         if (started) return
         started = true
@@ -95,10 +105,13 @@ class AvmRecordingPipeline(
         thread = t
         handler = Handler(t.looper)
         firstFrameSeen = false
-        frames = 0L
+        totalFrames = 0L
         fpsWindowStartMs = System.currentTimeMillis()
         fpsWindowFrames = 0
-        currentFps = 0f
+        incomingFps = 0f
+        lastWorkerDispatchMs = 0L
+        lastTelemetryDispatchMs = 0L
+        lastRemoteSnapshotDispatchMs = 0L
         callbacks.onStatus("Abrindo câmeras AVM 360°…")
         backend.start(object : AvmCameraBackend.Listener {
             override fun onFrame(data: ByteArray, dataSize: Int, width: Int, height: Int, timestamp: Long) {
@@ -108,21 +121,18 @@ class AvmRecordingPipeline(
             override fun onState(message: String) {
                 if (!firstFrameSeen) callbacks.onStatus(message)
                 if (!backend.isRunning && started) {
-                    // Backend gave up (open failed); reflect it
                     callbacks.onRecording(false)
-                    callbacks.onMonitoring(false)
                     callbacks.onTelemetry(
                         CameraLiveTelemetry(
                             isAvm = true,
                             isStreaming = false,
-                            isPreviewOnly = wantLivePreview && !wantDashcam && !wantSentry,
+                            isPreviewOnly = wantLivePreview && !wantRecordLoop,
                             lastAlertMessage = message
                         )
                     )
                 }
             }
         })
-        // Watchdog: if no frame in 12s, report clear diagnostics
         handler?.postDelayed({
             if (started && !firstFrameSeen) {
                 callbacks.onStatus("AVM sem frames após 12s. ${backend.lastDiagnostics}")
@@ -130,16 +140,19 @@ class AvmRecordingPipeline(
         }, 12_000L)
     }
 
-    /** Update desired modes while running (e.g. user toggled dashcam/sentry/live preview). */
-    fun updateModes(dashcam: Boolean, sentry: Boolean, livePreview: Boolean = wantLivePreview) {
-        wantDashcam = dashcam
-        wantSentry = sentry
+    /** Updates desired modes while running (e.g. gear shifted D↔P or live preview opened/closed). */
+    fun updateModes(recordLoop: Boolean, livePreview: Boolean = wantLivePreview, stopNote: String? = null) {
+        wantRecordLoop = recordLoop
         wantLivePreview = livePreview
         handler?.post {
-            if (!dashcam && writer != null && !writerIsSentry) finishWriter("Dashcam desligada")
-            callbacks.onMonitoring(sentry || dashcam)
-            if (!dashcam && !sentry && livePreview && firstFrameSeen) {
-                callbacks.onStatus("Visualização ao vivo ativa (sem gravação em disco)")
+            if (!recordLoop && writer != null && !writerIsProtected) {
+                finishWriter(stopNote ?: "Gravação em loop encerrada")
+            }
+            if (!recordLoop && livePreview && firstFrameSeen) {
+                callbacks.onStatus(
+                    if (prefs.dashcamEnabled) "Ao vivo · gravação em loop inicia em D"
+                    else "Visualização ao vivo (sem gravação em disco)"
+                )
             }
         }
     }
@@ -157,22 +170,84 @@ class AvmRecordingPipeline(
             val done = java.util.concurrent.CountDownLatch(1)
             h.post {
                 finishWriter(null)
-                prevLuma = null
-                for (i in prevCameraLumas.indices) prevCameraLumas[i] = null
-                lastCameraMotion.fill(0f)
-                lastNv21 = null
+                viewBuf = null
                 done.countDown()
             }
             runCatching { done.await(3, java.util.concurrent.TimeUnit.SECONDS) }
             t.quitSafely()
         }
         callbacks.onRecording(false)
-        callbacks.onMonitoring(false)
         callbacks.onTelemetry(CameraLiveTelemetry(isAvm = true, isStreaming = false))
         callbacks.onStatus(reason)
     }
 
     private fun submit(data: ByteArray, size: Int, w: Int, h: Int) {
+        if (!started) return
+        val geo = geometryOf(size, w, h) ?: return
+        val now = System.currentTimeMillis()
+        lastGeoStripW = geo.stripW
+        lastGeoH = geo.h
+        lastGeoCamCount = geo.camCount
+
+        // Measure true incoming camera FPS on arrival (independent of recording cadence)
+        totalFrames++
+        fpsWindowFrames++
+        if (fpsWindowStartMs == 0L) fpsWindowStartMs = now
+        val elapsedFps = now - fpsWindowStartMs
+        if (elapsedFps >= 1_000L) {
+            incomingFps = (fpsWindowFrames * 1000f) / elapsedFps.toFloat()
+            fpsWindowFrames = 0
+            fpsWindowStartMs = now
+        }
+
+        // 1. Direct zero-JPEG GPU preview path (runs every camera frame, zero stall!)
+        rawFrameListener?.onRawNv21Frame(data, size, geo.stripW, geo.h, geo.camCount, now)
+
+        // 2. First-frame status & lightweight periodic telemetry (no frame copy needed!)
+        if (!firstFrameSeen) {
+            firstFrameSeen = true
+            val hnd = handler
+            hnd?.post {
+                callbacks.onStatus(
+                    when {
+                        wantRecordLoop -> "AVM 360° gravando (${geo.stripW}×${geo.h}, ${geo.camCount} câm)"
+                        prefs.dashcamEnabled -> "Ao vivo · gravação em loop inicia em D"
+                        else -> "AVM 360° ao vivo (${geo.stripW}×${geo.h}, ${geo.camCount} câm)"
+                    }
+                )
+            }
+        }
+        if (now - lastTelemetryDispatchMs >= TELEMETRY_INTERVAL_MS) {
+            lastTelemetryDispatchMs = now
+            val snapFps = incomingFps
+            val snapFrames = totalFrames
+            val previewOnly = wantLivePreview && !wantRecordLoop && !writerActive
+            handler?.post {
+                callbacks.onTelemetry(
+                    CameraLiveTelemetry(
+                        isAvm = true,
+                        isStreaming = true,
+                        isPreviewOnly = previewOnly,
+                        frameWidth = geo.stripW,
+                        frameHeight = geo.h,
+                        cameraCount = geo.camCount,
+                        fps = snapFps,
+                        frameCount = snapFrames,
+                        lastFrameTimestampMs = now
+                    )
+                )
+            }
+        }
+
+        // 3. Only copy the 7MB strip to the worker thread when MP4 recording or remote JPEG is due!
+        val recordDue = (wantRecordLoop || writerActive) && (now - lastWorkerDispatchMs >= 1000L / TARGET_FPS)
+        val remoteSnapDue = (prefs.webServerEnabled || prefs.cloudSyncEnabled) &&
+            (now - lastRemoteSnapshotDispatchMs >= REMOTE_SNAPSHOT_INTERVAL_MS)
+        if (!recordDue && !remoteSnapDue) return
+
+        if (recordDue) lastWorkerDispatchMs = now
+        if (remoteSnapDue) lastRemoteSnapshotDispatchMs = now
+
         synchronized(frameLock) {
             val buf = pending?.takeIf { it.size >= size } ?: ByteArray(size)
             System.arraycopy(data, 0, buf, 0, size)
@@ -189,7 +264,7 @@ class AvmRecordingPipeline(
             }
             hnd.post {
                 try {
-                    processLatest()
+                    processWorkerFrame()
                 } catch (t: Throwable) {
                     callbacks.onStatus("Erro no pipeline AVM: ${t.message}")
                 } finally {
@@ -199,9 +274,9 @@ class AvmRecordingPipeline(
         }
     }
 
-    private data class Geometry(val stripW: Int, val h: Int, val camCount: Int)
+    internal data class Geometry(val stripW: Int, val h: Int, val camCount: Int)
 
-    private fun geometryOf(size: Int, w: Int, h: Int): Geometry? {
+    internal fun geometryOf(size: Int, w: Int, h: Int): Geometry? {
         if (size >= 5120 * 960 * 3 / 2) return Geometry(5120, 960, 4)
         if (w > 0 && h > 0 && size >= w * h * 3 / 2) {
             return if (w >= h * 5 / 2 && w % 8 == 0) Geometry(w, h, 4) else Geometry(w, h, 1)
@@ -210,7 +285,7 @@ class AvmRecordingPipeline(
         return null
     }
 
-    private fun processLatest() {
+    private fun processWorkerFrame() {
         val frame: ByteArray
         val geo: Geometry
         synchronized(frameLock) {
@@ -219,23 +294,11 @@ class AvmRecordingPipeline(
         }
         if (!started) return
         val now = System.currentTimeMillis()
-        if (!firstFrameSeen) {
-            firstFrameSeen = true
-            callbacks.onMonitoring(wantSentry || wantDashcam)
-            callbacks.onStatus(
-                if (wantDashcam || wantSentry) "AVM 360° ativa (${geo.stripW}×${geo.h}, ${geo.camCount} câm)"
-                else "AVM 360° ao vivo (${geo.stripW}×${geo.h}, ${geo.camCount} câm)"
-            )
-        }
-        frames++
-        fpsWindowFrames++
-        if (fpsWindowStartMs == 0L) fpsWindowStartMs = now
-        val elapsedFps = now - fpsWindowStartMs
-        if (elapsedFps >= 1_000L) {
-            currentFps = (fpsWindowFrames * 1000f) / elapsedFps.toFloat()
-            fpsWindowFrames = 0
-            fpsWindowStartMs = now
-        }
+
+        val needRemoteSnap = (prefs.webServerEnabled || prefs.cloudSyncEnabled) &&
+            (now - lastSnapshotMs >= REMOTE_SNAPSHOT_INTERVAL_MS)
+        val needEncode = wantRecordLoop || writer != null
+        if (!needEncode && !needRemoteSnap) return
 
         val viewId = prefs.dashcamCameraId.takeIf { AvmFrameCropper.parseViewId(it) != null } ?: AvmFrameCropper.VIEW_GRID
         val view = AvmFrameCropper.parseViewId(viewId) ?: 0
@@ -250,148 +313,31 @@ class AvmRecordingPipeline(
             viewBuf = out
             Triple(geo.stripW / geo.camCount, geo.h, out)
         }
-        lastNv21 = nv21
         lastViewW = vw
         lastViewH = vh
 
-        // Live snapshot (~4 fps) for in-car viewer / web dashboard / phone app
-        if (now - lastSnapshotMs >= SNAPSHOT_INTERVAL_MS) {
+        // Optional low-frequency JPEG snapshot ONLY when Web Dashboard or Cloud Sync is enabled
+        if (needRemoteSnap) {
             lastSnapshotMs = now
-            encodeJpeg(nv21, vw, vh)?.let { callbacks.onSnapshot(it, now, viewId) }
+            encodeJpeg(nv21, vw, vh, quality = 65)?.let { callbacks.onSnapshot(it, now, viewId) }
         }
 
-        // Individual 4-camera live snapshots when the Sentry tab is open
-        if (wantLivePreview && now - lastPerCamSnapshotMs >= PER_CAM_SNAPSHOT_INTERVAL_MS) {
-            lastPerCamSnapshotMs = now
-            val count = minOf(4, geo.camCount)
-            val camW = geo.stripW / geo.camCount
-            for (camIdx in 0 until count) {
-                val extracted = AvmFrameCropper.extractCamera(frame, geo.stripW, geo.h, geo.camCount, camIdx, camBuf)
-                camBuf = extracted
-                encodeJpeg(extracted, camW, geo.h, quality = 62)?.let { jpeg ->
-                    callbacks.onCameraSnapshot(camIdx + 1, jpeg, now)
-                }
-            }
-        }
-
-        val soc = getSocPercent()
-        val sentryPaused = !wantDashcam && manager.shouldPauseForLowBattery(soc)
-        if (wantSentry && sentryPaused) {
-            val pauseMsg = "Sentinela pausado: bateria em $soc% (limite ${prefs.sentryMinBatteryPercent}%)."
-            lastAlertMessage = pauseMsg
-            callbacks.onAlert(pauseMsg)
-            callbacks.onMonitoring(false)
-            finishWriter("Sentinela pausado (bateria baixa)")
-            if (!wantLivePreview) return
-        }
-
-        // Segment rotation / sentry clip end
+        // Segment rotation / protected manual clip completion
         writer?.let {
             if (now - writerStartMs >= writerMaxMs) {
                 finishWriter(null)
             }
         }
 
-        // Start loop recording
-        if (wantDashcam && writer == null) {
-            startWriter(vw, vh, isSentry = false, now)
+        // Start loop recording automatically while driving (D → P)
+        if (wantRecordLoop && writer == null) {
+            startWriter(vw, vh, isProtected = false, now)
+        } else if (!wantRecordLoop && writer != null && !writerIsProtected) {
+            finishWriter("Gravação encerrada (marcha P)")
+            return
         }
 
-        // Per-camera motion analysis (for Sentry recording AND real-time live analysis)
-        if ((wantSentry || wantLivePreview) && now - lastAnalysisMs >= ANALYSIS_INTERVAL_MS) {
-            lastAnalysisMs = now
-            val count = minOf(4, geo.camCount)
-            var maxDiff = 0f
-            var maxCamIdx = 0
-            for (camIdx in 0 until count) {
-                val sample = AvmFrameCropper.sampleCameraLuma(frame, geo.stripW, geo.h, geo.camCount, camIdx, step = 16)
-                val prev = prevCameraLumas[camIdx]
-                prevCameraLumas[camIdx] = sample
-                if (prev != null) {
-                    val diff = MotionDetector.computeFrameDiffPercent(prev, sample)
-                    lastCameraMotion[camIdx] = diff
-                    if (diff >= maxDiff) {
-                        maxDiff = diff
-                        maxCamIdx = camIdx
-                    }
-                }
-            }
-            // Keep overall fallback sample in sync for single-cam setups
-            if (count == 1) {
-                val sample = AvmFrameCropper.sampleLuma(nv21, vw, vh, 16)
-                val prev = prevLuma
-                prevLuma = sample
-                if (prev != null) {
-                    maxDiff = MotionDetector.computeFrameDiffPercent(prev, sample)
-                    lastCameraMotion[0] = maxDiff
-                }
-            }
-
-            if (MotionDetector.isMotionTriggered(maxDiff, prefs.sentryMotionThresholdPercent) &&
-                now - lastMotionMs >= if (wantSentry && !sentryPaused) 25_000L else 4_000L
-            ) {
-                lastMotionMs = now
-                val label = AvmFrameCropper.DEFAULT_CAMERA_LABELS.getOrElse(maxCamIdx) { "Câm ${maxCamIdx + 1}" }
-                val diffStr = "%.1f".format(java.util.Locale("pt", "BR"), maxDiff)
-                lastMotionTimestampMs = now
-                lastMotionCameraLabel = label
-                lastMotionPercent = maxDiff
-                val msg = if (wantSentry && !sentryPaused) {
-                    "Sentinela: movimento em $label ($diffStr%)!"
-                } else {
-                    "Movimento detectado em $label ($diffStr%)"
-                }
-                lastAlertMessage = msg
-                var clipName: String? = null
-                if (wantSentry && !sentryPaused) {
-                    callbacks.onAlert(msg)
-                    if (wantDashcam) {
-                        clipName = manager.latestLoopClip()?.let { manager.promoteClipToSentry(it, "motion") }?.name
-                    } else if (writer == null || !writerIsSentry) {
-                        finishWriter(null)
-                        startWriter(vw, vh, isSentry = true, now)
-                        clipName = writerFile?.name
-                    }
-                }
-                callbacks.onMotionEvent(
-                    SentryMotionEvent(
-                        timestampMs = now,
-                        cameraIndex = maxCamIdx + 1,
-                        cameraLabel = label,
-                        diffPercent = maxDiff,
-                        message = msg,
-                        clipName = clipName
-                    )
-                )
-            }
-        }
-
-        // Emit periodic telemetry snapshot for the Sentry tab
-        if (now - lastTelemetryMs >= TELEMETRY_INTERVAL_MS) {
-            lastTelemetryMs = now
-            val motionSnapshot = List(4) { idx -> if (idx < geo.camCount) lastCameraMotion[idx] else 0f }
-            callbacks.onTelemetry(
-                CameraLiveTelemetry(
-                    isAvm = true,
-                    isStreaming = true,
-                    isPreviewOnly = wantLivePreview && !wantDashcam && !wantSentry,
-                    frameWidth = geo.stripW,
-                    frameHeight = geo.h,
-                    cameraCount = geo.camCount,
-                    fps = currentFps,
-                    frameCount = frames,
-                    lastFrameTimestampMs = now,
-                    perCameraMotionPercent = motionSnapshot,
-                    overallMotionPercent = motionSnapshot.maxOrNull() ?: 0f,
-                    lastMotionTimestampMs = lastMotionTimestampMs,
-                    lastMotionCameraLabel = lastMotionCameraLabel,
-                    lastMotionPercent = lastMotionPercent,
-                    lastAlertMessage = lastAlertMessage
-                )
-            )
-        }
-
-        // Feed the encoder at ≤ TARGET_FPS
+        // Feed the H.264 encoder at <= TARGET_FPS
         val w = writer
         if (w != null && now - lastWriteMs >= 1000L / TARGET_FPS) {
             lastWriteMs = now
@@ -402,30 +348,30 @@ class AvmRecordingPipeline(
         }
     }
 
-    private fun startWriter(w: Int, h: Int, isSentry: Boolean, now: Long) {
-        val label = if (isSentry) "avm_motion" else "avm"
-        val file = manager.allocateClipFile(isSentry, label)
+    private fun startWriter(w: Int, h: Int, isProtected: Boolean, now: Long) {
+        val label = if (isProtected) "avm_saved" else "avm"
+        val file = manager.allocateClipFile(isProtected, label)
         val bitrate = if (w * h >= 1_000_000) 4_000_000 else 2_500_000
         val wr = AvmMp4Writer(file, w and 1.inv(), h and 1.inv(), TARGET_FPS, bitrate)
         val res = wr.start()
         if (res.isFailure) {
             callbacks.onStatus("Erro no encoder H.264: ${res.exceptionOrNull()?.message}")
             runCatching { file.delete() }
-            // avoid hammering the codec each frame
             lastWriteMs = now + 5_000L
             return
         }
         writer = wr
         writerFile = file
-        writerIsSentry = isSentry
+        writerIsProtected = isProtected
+        writerActive = true
         writerStartMs = now
-        writerMaxMs = if (isSentry) prefs.sentryClipSeconds * 1000L else prefs.dashcamSegmentMinutes * 60_000L
+        writerMaxMs = if (isProtected) prefs.sentryClipSeconds * 1000L else prefs.dashcamSegmentMinutes * 60_000L
         segmentCounter++
         lastWriteMs = 0L
         callbacks.onRecording(true)
         callbacks.onStatus(
-            if (isSentry) "SENTINELA gravando evento · AVM (${w}×${h})"
-            else "Gravando seg #$segmentCounter · AVM 360° (${w}×${h})"
+            if (isProtected) "Salvando clipe protegido · AVM (${w}×${h})"
+            else "Gravando loop (D → P) · seg #$segmentCounter (${w}×${h})"
         )
     }
 
@@ -434,6 +380,8 @@ class AvmRecordingPipeline(
         val file = writerFile
         writer = null
         writerFile = null
+        writerIsProtected = false
+        writerActive = false
         val ok = wr.finish()
         callbacks.onRecording(false)
         if (ok && file != null) {
@@ -445,14 +393,14 @@ class AvmRecordingPipeline(
         }
     }
 
-    /** Protects the clip being recorded (finalised first) or the latest loop clip as a Sentry event. */
+    /** Protects the clip being recorded (finalised first) or the latest loop clip from overwrite. */
     fun saveManualEvent(): File? {
         val h = handler ?: return manager.latestLoopClip()?.let { manager.promoteClipToSentry(it, "manual") }
         val latch = java.util.concurrent.CountDownLatch(1)
         var result: File? = null
         h.post {
             val current = writerFile
-            if (writer != null && !writerIsSentry && current != null) {
+            if (writer != null && !writerIsProtected && current != null) {
                 finishWriter(null)
                 result = current.takeIf { it.exists() && it.length() > 0 }?.let { manager.promoteClipToSentry(it, "manual") }
             } else {
@@ -464,31 +412,53 @@ class AvmRecordingPipeline(
         return result
     }
 
-    /** Starts an immediate manual Sentry MP4 event clip using the live stream. */
-    fun startManualSentryRecording(): Pair<Boolean, String> {
+    /** Protects the current driving clip or records an immediate protected clip from the live feed. */
+    fun startManualProtectedRecording(): Pair<Boolean, String> {
         val h = handler ?: return false to "Câmera AVM ainda não inicializada."
         val latch = java.util.concurrent.CountDownLatch(1)
         var result = false to "Aguardando frame da câmera AVM…"
         h.post {
             val now = System.currentTimeMillis()
-            if (writer != null && writerIsSentry) {
-                result = true to "Evento Sentinela já está gravando: ${writerFile?.name ?: ""}"
-            } else if (lastViewW > 0 && lastViewH > 0) {
-                if (writer != null && !writerIsSentry) {
-                    val current = writerFile
-                    finishWriter(null)
-                    val promoted = current?.takeIf { it.exists() && it.length() > 0 }?.let {
-                        manager.promoteClipToSentry(it, "manual")
-                    }
-                    result = if (promoted != null) {
-                        true to "Evento salvo em Sentinela: ${promoted.name}"
+            val targetDims: Pair<Int, Int>? = when {
+                lastViewW > 0 && lastViewH > 0 -> lastViewW to lastViewH
+                lastGeoStripW > 0 && lastGeoH > 0 && lastGeoCamCount > 0 -> {
+                    val viewId = prefs.dashcamCameraId.takeIf { AvmFrameCropper.parseViewId(it) != null } ?: AvmFrameCropper.VIEW_GRID
+                    val view = AvmFrameCropper.parseViewId(viewId) ?: 0
+                    if (view == 0 || lastGeoCamCount < 2) {
+                        AvmFrameCropper.gridSize(lastGeoStripW, lastGeoH, lastGeoCamCount)
                     } else {
-                        startWriter(lastViewW, lastViewH, isSentry = true, now)
-                        (writer != null) to (if (writer != null) "Gravando evento Sentinela (${prefs.sentryClipSeconds}s)" else "Falha ao iniciar gravação")
+                        (lastGeoStripW / lastGeoCamCount) to lastGeoH
                     }
+                }
+                else -> null
+            }
+            if (writer != null && writerIsProtected) {
+                result = true to "Clipe protegido já está gravando: ${writerFile?.name ?: ""}"
+            } else if (writer != null && !writerIsProtected) {
+                val current = writerFile
+                finishWriter(null)
+                val promoted = current?.takeIf { it.exists() && it.length() > 0 }?.let {
+                    manager.promoteClipToSentry(it, "manual")
+                }
+                result = if (promoted != null) {
+                    true to "Clipe protegido: ${promoted.name}"
+                } else if (targetDims != null) {
+                    startWriter(targetDims.first, targetDims.second, isProtected = true, now)
+                    (writer != null) to (if (writer != null) "Gravando clipe protegido (${prefs.sentryClipSeconds}s)" else "Falha ao iniciar gravação")
                 } else {
-                    startWriter(lastViewW, lastViewH, isSentry = true, now)
-                    result = (writer != null) to (if (writer != null) "Gravando evento Sentinela (${prefs.sentryClipSeconds}s)" else "Falha ao iniciar gravação")
+                    false to "Aguardando frame da câmera AVM…"
+                }
+            } else {
+                val latest = manager.latestLoopClip()
+                if (latest != null && !wantLivePreview) {
+                    val promoted = manager.promoteClipToSentry(latest, "manual")
+                    result = if (promoted != null) true to "Clipe protegido: ${promoted.name}" else false to "Falha ao proteger clipe."
+                } else if (targetDims != null) {
+                    startWriter(targetDims.first, targetDims.second, isProtected = true, now)
+                    result = (writer != null) to (if (writer != null) "Gravando clipe protegido (${prefs.sentryClipSeconds}s)" else "Falha ao iniciar gravação")
+                } else if (latest != null) {
+                    val promoted = manager.promoteClipToSentry(latest, "manual")
+                    result = if (promoted != null) true to "Clipe protegido: ${promoted.name}" else false to "Falha ao proteger clipe."
                 }
             }
             latch.countDown()
@@ -497,17 +467,15 @@ class AvmRecordingPipeline(
         return result
     }
 
-    private fun encodeJpeg(nv21: ByteArray, w: Int, h: Int, quality: Int = 70): ByteArray? = runCatching {
+    private fun encodeJpeg(nv21: ByteArray, w: Int, h: Int, quality: Int = 65): ByteArray? = runCatching {
         val out = ByteArrayOutputStream()
         YuvImage(nv21, ImageFormat.NV21, w, h, null).compressToJpeg(Rect(0, 0, w, h), quality, out)
         out.toByteArray()
     }.getOrNull()
 
     companion object {
-        const val TARGET_FPS = 15
-        const val SNAPSHOT_INTERVAL_MS = 250L
-        const val PER_CAM_SNAPSHOT_INTERVAL_MS = 333L
-        const val ANALYSIS_INTERVAL_MS = 600L
+        const val TARGET_FPS = 20
+        const val REMOTE_SNAPSHOT_INTERVAL_MS = 2_000L
         const val TELEMETRY_INTERVAL_MS = 500L
     }
 }

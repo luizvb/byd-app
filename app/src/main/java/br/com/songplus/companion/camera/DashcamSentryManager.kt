@@ -196,6 +196,27 @@ class DashcamSentryManager(
         return target.isFile && target.delete()
     }
 
+    /**
+     * Permanently deletes every recorded clip (loop and protected) inside [baseDir].
+     * Returns `(deletedFileCount, freedBytes)`.
+     */
+    fun deleteAllClips(): Pair<Int, Long> {
+        var deletedCount = 0
+        var freedBytes = 0L
+        listOf(loopDir, sentryDir).forEach { dir ->
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile) {
+                    val len = file.length().coerceAtLeast(0L)
+                    if (file.delete()) {
+                        deletedCount++
+                        freedBytes += len
+                    }
+                }
+            }
+        }
+        return deletedCount to freedBytes
+    }
+
     fun totalStorageBytes(): Long = listClips().sumOf { it.sizeBytes }
 
     fun listClips(): List<ClipItem> {

@@ -590,7 +590,6 @@ class MainActivity : AppCompatActivity() {
             binding.switchRouteTracking.isChecked = prefs.routeTrackingEnabled
 
             binding.switchDashcam.isChecked = prefs.dashcamEnabled
-            binding.switchSentry.isChecked = prefs.sentryEnabled
 
             binding.switchWebServer.isChecked = prefs.webServerEnabled
             binding.switchCloudSync.isChecked = prefs.cloudSyncEnabled
@@ -1332,13 +1331,6 @@ class MainActivity : AppCompatActivity() {
         binding.switchDashcam.setOnCheckedChangeListener { _, checked ->
             if (isSyncingUi) return@setOnCheckedChangeListener
             prefs.dashcamEnabled = checked
-            companionService?.stateStore?.update { it.copy(dashcamRecording = checked) }
-            reconcileCameraEngine()
-        }
-        binding.switchSentry.setOnCheckedChangeListener { _, checked ->
-            if (isSyncingUi) return@setOnCheckedChangeListener
-            prefs.sentryEnabled = checked
-            companionService?.stateStore?.update { it.copy(sentryArmed = checked) }
             reconcileCameraEngine()
         }
 
@@ -1374,14 +1366,14 @@ class MainActivity : AppCompatActivity() {
             ObsidianDialogs.showOptionList(
                 context = this,
                 title = "Selecionar Câmera",
-                subtitle = "Usada pela Dashcam e pelo Modo Sentinela",
+                subtitle = "Usada pela gravação em loop (D → P) e visualização ao vivo",
                 options = options,
                 cancelText = "Fechar"
             ) { which ->
                 prefs.dashcamCameraId = if (which == 0) "" else descs[which - 1].id
                 val chosen = svc.dashcamManager.resolvePreferredCamera(descs)
                 binding.tvCameraStatus.text = chosen?.let { "Selecionada: ${it.displayLabel()}" } ?: "Auto"
-                if (prefs.dashcamEnabled || prefs.sentryEnabled) {
+                if (prefs.dashcamEnabled) {
                     reconcileCameraEngine()
                 }
                 toast(if (which == 0) "Seleção automática de câmera ativada." else "Câmera ${descs[which - 1].id} selecionada.")
@@ -1395,7 +1387,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnSaveCameraEvent.setOnClickListener {
             val saved = companionService?.dashcamEngine?.saveManualEventClip()
             if (saved != null) {
-                toast("Evento protegido em Sentinela: ${saved.name}")
+                toast("Clipe protegido: ${saved.name}")
+                refreshCameraStatusLine()
             } else {
                 toast("Nenhum clipe gravado ainda para proteger.")
             }
@@ -1403,6 +1396,48 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnManageClips.setOnClickListener {
             showSavedClipsDialog()
+        }
+
+        binding.btnDeleteAllVideos.setOnClickListener {
+            confirmDeleteAllVideos()
+        }
+    }
+
+    private fun refreshCameraStatusLine(statusOverride: String? = null) {
+        val svc = companionService
+        val mgr = svc?.dashcamManager ?: br.com.songplus.companion.camera.DashcamSentryManager(this, prefs)
+        val status = statusOverride ?: svc?.dashcamEngine?.status?.value
+            ?: if (prefs.dashcamEnabled) "Loop armado · inicia ao colocar em D" else "Dashcam desligada"
+        val ptBr = java.util.Locale("pt", "BR")
+        val count = mgr.listClips().size
+        val mb = mgr.totalStorageBytes() / (1024.0 * 1024.0)
+        val quota = prefs.dashcamMaxStorageMb
+        val overFlag = if (mb > quota) " ⚠" else ""
+        binding.tvCameraStatus.text = "$status · $count clipe(s) (${"%.1f".format(ptBr, mb)} / $quota MB)$overFlag"
+    }
+
+    private fun confirmDeleteAllVideos() {
+        val svc = companionService
+        val mgr = svc?.dashcamManager ?: br.com.songplus.companion.camera.DashcamSentryManager(this, prefs)
+        val clips = mgr.listClips()
+        if (clips.isEmpty()) {
+            toast("Não há vídeos salvos para apagar.")
+            return
+        }
+        val ptBr = java.util.Locale("pt", "BR")
+        val usedMb = mgr.totalStorageBytes() / (1024.0 * 1024.0)
+        ObsidianDialogs.showConfirm(
+            context = this,
+            title = "Apagar todos os vídeos?",
+            message = "Remover permanentemente ${clips.size} vídeo(s) (${"%.1f".format(ptBr, usedMb)} MB) gravados pela Dashcam?",
+            positiveText = "Apagar tudo",
+            negativeText = "Cancelar",
+            destructive = true
+        ) {
+            val (deleted, freedBytes) = svc?.dashcamEngine?.deleteAllClipsSafely() ?: mgr.deleteAllClips()
+            val freedMb = freedBytes / (1024.0 * 1024.0)
+            refreshCameraStatusLine()
+            toast("$deleted vídeo(s) apagado(s) (${"%.1f".format(ptBr, freedMb)} MB liberados).")
         }
     }
 
@@ -1412,12 +1447,7 @@ class MainActivity : AppCompatActivity() {
         cameraStatusJob = lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 svc.dashcamEngine.status.collectLatest { status ->
-                    val ptBr = java.util.Locale("pt", "BR")
-                    val count = svc.dashcamManager.listClips().size
-                    val mb = svc.dashcamManager.totalStorageBytes() / (1024.0 * 1024.0)
-                    val quota = prefs.dashcamMaxStorageMb
-                    val overFlag = if (mb > quota) " ⚠" else ""
-                    binding.tvCameraStatus.text = "$status · $count clipe(s) (${"%.1f".format(ptBr, mb)} / $quota MB)$overFlag"
+                    refreshCameraStatusLine(status)
                 }
             }
         }
@@ -1425,66 +1455,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun reconcileCameraEngine() {
         val svc = companionService ?: return
-        if ((prefs.dashcamEnabled || prefs.sentryEnabled) &&
+        if (prefs.dashcamEnabled &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
         ) {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
             return
         }
         val (_, msg) = svc.dashcamEngine.syncFromPrefs()
-        binding.tvCameraStatus.text = msg
+        refreshCameraStatusLine(msg)
         toast(msg)
-    }
-
-    /** Real-time camera viewer: refreshes the engine's latest JPEG frame ~4×/s. */
-    private fun showLiveCameraDialog() {
-        val engine = companionService?.dashcamEngine
-        if (engine == null) {
-            toast("Serviço ainda iniciando…")
-            return
-        }
-        if (!prefs.dashcamEnabled && !prefs.sentryEnabled) {
-            toast("Ligue a Dashcam ou o Sentinela para ver as câmeras ao vivo.")
-            return
-        }
-        val image = android.widget.ImageView(this).apply {
-            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            setBackgroundColor(android.graphics.Color.BLACK)
-        }
-        val caption = TextView(this).apply {
-            setTextColor(android.graphics.Color.WHITE)
-            textSize = 12f
-            setPadding(24, 12, 24, 12)
-            setBackgroundColor(0xCC000000.toInt())
-            text = "Aguardando primeiro frame…"
-        }
-        val root = android.widget.FrameLayout(this).apply {
-            addView(image, android.widget.FrameLayout.LayoutParams(-1, -1))
-            addView(caption, android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM))
-        }
-        val dialog = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-        dialog.setContentView(root)
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        var lastTs = 0L
-        val tick = object : Runnable {
-            override fun run() {
-                if (!dialog.isShowing) return
-                val snap = engine.getLatestSnapshot()
-                if (snap != null && snap.second != lastTs) {
-                    lastTs = snap.second
-                    val bmp = android.graphics.BitmapFactory.decodeByteArray(snap.first, 0, snap.first.size)
-                    if (bmp != null) image.setImageBitmap(bmp)
-                    caption.text = "Ao vivo · ${snap.third ?: "câmera"} · toque para fechar"
-                } else if (snap == null) {
-                    caption.text = engine.status.value
-                }
-                handler.postDelayed(this, 200L)
-            }
-        }
-        root.setOnClickListener { dialog.dismiss() }
-        dialog.setOnDismissListener { handler.removeCallbacks(tick) }
-        dialog.show()
-        handler.post(tick)
     }
 
     private fun showSavedClipsDialog() {
@@ -1500,7 +1479,7 @@ class MainActivity : AppCompatActivity() {
             ObsidianDialogs.Option(
                 title = c.name,
                 subtitle = "$date · ${c.formattedSize()}",
-                badge = if (c.isSentry) "SENTINELA" else "LOOP",
+                badge = if (c.isSentry) "PROTEGIDO" else "LOOP",
                 badgeColor = if (c.isSentry) ObsidianTokens.SECONDARY else ObsidianTokens.EV_CYAN
             )
         }
@@ -1513,10 +1492,9 @@ class MainActivity : AppCompatActivity() {
             subtitle = "Uso: ${"%.1f".format(ptBr, usedMb)} / ${prefs.dashcamMaxStorageMb} MB · Toque para gerenciar",
             options = options,
             cancelText = "Fechar",
-            neutralText = "Limpar loop",
+            neutralText = "Apagar todos",
             onNeutral = {
-                val pruned = mgr.pruneOldClips()
-                toast(if (pruned > 0) "$pruned clipe(s) de loop removido(s) (Sentinela preservado)." else "Dentro da quota (${prefs.dashcamMaxStorageMb} MB).")
+                confirmDeleteAllVideos()
             }
         ) { which ->
             val clip = clips[which]
@@ -1526,8 +1504,8 @@ class MainActivity : AppCompatActivity() {
                 if (!clip.isSentry) {
                     add(
                         ObsidianDialogs.Option(
-                            title = "Proteger (Sentinela)",
-                            subtitle = "Evita sobrescrita no loop contínuo",
+                            title = "Proteger clipe",
+                            subtitle = "Evita sobrescrita no loop automático",
                             badge = "PROTEGER",
                             badgeColor = ObsidianTokens.SECONDARY
                         )
@@ -1574,10 +1552,15 @@ class MainActivity : AppCompatActivity() {
                     !clip.isSentry && act == 2 -> {
                         val promoted = mgr.promoteClipToSentry(file, label = "protected")
                         toast(if (promoted != null) "Protegido: ${promoted.name}" else "Erro ao proteger clipe.")
+                        refreshCameraStatusLine()
                     }
                     else -> {
-                        if (mgr.deleteClip(clip.path)) toast("Clipe excluído.")
-                        else toast("Erro ao excluir clipe.")
+                        if (mgr.deleteClip(clip.path)) {
+                            toast("Clipe excluído.")
+                            refreshCameraStatusLine()
+                        } else {
+                            toast("Erro ao excluir clipe.")
+                        }
                     }
                 }
             }
@@ -2743,6 +2726,8 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        binding.btnDeleteAllVideos.setTextColor(ObsidianTokens.ERROR)
+        binding.btnDeleteAllVideos.typeface = HmiFonts.SANS_BOLD
 
         cachedTextRoles.forEach { (tv, role) ->
             val color = when (role) {

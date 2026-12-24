@@ -59,8 +59,8 @@ android {
         // DiLink 3.0 (13.1.32.2608) runs Android 10 (API 29)
         minSdk = 29
         targetSdk = 29
-        versionCode = 16
-        versionName = "3.2.4"
+        versionCode = 17
+        versionName = "3.2.5"
         buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiApiKey\"")
     }
 

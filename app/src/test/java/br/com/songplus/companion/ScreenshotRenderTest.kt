@@ -123,6 +123,7 @@ class ScreenshotRenderTest {
 
         // Conectividade & Parear
         activity.findViewById<TextView>(R.id.tabConfigAdvanced).performClick()
+        assertTrue(activity.findViewById<View>(R.id.btnDeleteAllVideos).isEnabled)
         renderAndSave(activity, 1280, 720, "settings_ocean_conn.png")
         assertTrue(File(outDir, "settings_ocean_conn.png").length() > 4096)
 
@@ -246,10 +247,12 @@ class ScreenshotRenderTest {
             renderAndSave(obsidianSentry, 1280, 720, "sentry_obsidian_focus.png")
             assertTrue(File(outDir, "sentry_obsidian_focus.png").length() > 4096)
 
-            // Confirm no Park ("P") lock label / button is disabled
-            assertTrue(oceanSentry.findViewById<View>(R.id.switchSentryMode).isEnabled)
+            // Confirm live GPU view, D->P dashcam loop switch, protect clip, and delete-all controls are present and enabled in any gear
+            assertTrue(oceanSentry.findViewById<View>(R.id.avmLivePreview) != null)
             assertTrue(oceanSentry.findViewById<View>(R.id.switchDashcamLoop).isEnabled)
             assertTrue(oceanSentry.findViewById<View>(R.id.btnSentrySaveEvent).isEnabled)
+            assertTrue(oceanSentry.findViewById<View>(R.id.btnDeleteAllClipsLive).isEnabled)
+            assertTrue(oceanSentry.findViewById<View>(R.id.btnDeleteAllClipsLibrary).isEnabled)
             assertTrue(
                 oceanSentry.findViewById<TextView>(R.id.tvGearUnrestrictedBadge).text.toString()
                     .contains("Livre em qualquer marcha")

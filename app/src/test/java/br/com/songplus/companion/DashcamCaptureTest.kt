@@ -80,4 +80,115 @@ class DashcamCaptureTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun deleteAllClipsRemovesBothLoopAndProtectedFilesAndReportsFreedBytes() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = AppPrefs(ctx)
+        val tempDir: File = createTempDirectory("dashcam_delete_all").toFile()
+        try {
+            val mgr = DashcamSentryManager(ctx, prefs, tempDir)
+            mgr.createClip(isSentry = false, label = "loop1", payloadBytes = ByteArray(1024) { 1 })
+            mgr.createClip(isSentry = false, label = "loop2", payloadBytes = ByteArray(2048) { 2 })
+            mgr.createClip(isSentry = true, label = "saved1", payloadBytes = ByteArray(4096) { 3 })
+            assertEquals(3, mgr.listClips().size)
+            assertEquals(7168L, mgr.totalStorageBytes())
+
+            val (deletedCount, freedBytes) = mgr.deleteAllClips()
+            assertEquals(3, deletedCount)
+            assertEquals(7168L, freedBytes)
+            assertTrue(mgr.listClips().isEmpty())
+            assertEquals(0L, mgr.totalStorageBytes())
+
+            // Deleting again on empty directories is a safe no-op
+            assertEquals(0 to 0L, mgr.deleteAllClips())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun drivingLoopGateStartsOnDriveKeepsThroughManeuversAndStopsOnPark() {
+        val gate = br.com.songplus.companion.camera.DrivingLoopGate(initialGear = "P")
+        assertFalse(gate.isDrivingSessionActive)
+        assertFalse(gate.shouldRecord(dashcamLoopEnabled = true))
+
+        // Shifting P -> R (backing out) stays idle until D
+        assertFalse(gate.onGear("R"))
+        assertFalse(gate.isDrivingSessionActive)
+        assertFalse(gate.shouldRecord(dashcamLoopEnabled = true))
+
+        // Shifting into D starts driving recording session
+        assertTrue(gate.onGear("D"))
+        assertTrue(gate.isDrivingSessionActive)
+        assertTrue(gate.shouldRecord(dashcamLoopEnabled = true))
+        assertFalse(gate.shouldRecord(dashcamLoopEnabled = false))
+
+        // Mid-drive N / R preserves driving session until P
+        assertFalse(gate.onGear("N"))
+        assertTrue(gate.isDrivingSessionActive)
+        assertFalse(gate.onGear("R"))
+        assertTrue(gate.isDrivingSessionActive)
+        assertFalse(gate.onGear("D"))
+        assertTrue(gate.isDrivingSessionActive)
+
+        // Unknown/blank gear inputs are ignored without interrupting recording
+        assertFalse(gate.onGear(""))
+        assertFalse(gate.onGear("?"))
+        assertTrue(gate.isDrivingSessionActive)
+
+        // Shifting into P ends driving recording session
+        assertTrue(gate.onGear("P"))
+        assertFalse(gate.isDrivingSessionActive)
+        assertFalse(gate.shouldRecord(dashcamLoopEnabled = true))
+        assertFalse(gate.onGear("P"))
+    }
+
+    @Test
+    fun engineRetiresSentryModeAndArmsLoopUntilDriveGear() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = AppPrefs(ctx)
+        val tempDir: File = createTempDirectory("dashcam_engine_test").toFile()
+        try {
+            prefs.sentryEnabled = true
+            prefs.dashcamEnabled = true
+            var currentGear = "P"
+            val mgr = DashcamSentryManager(ctx, prefs, tempDir)
+            val engine = br.com.songplus.companion.camera.DashcamCaptureEngine(
+                context = ctx,
+                prefs = prefs,
+                manager = mgr,
+                getCurrentGear = { currentGear }
+            )
+
+            val (okPark, msgPark) = engine.syncFromPrefs()
+            assertTrue(okPark)
+            assertFalse("Sentry mode should be cleared and disabled", prefs.sentryEnabled)
+            assertFalse(engine.isSentryMonitoring.value)
+            assertFalse(engine.isRecording.value)
+            assertFalse(engine.isDrivingSessionActive)
+            assertTrue("Expected armed-for-D message, got: $msgPark", msgPark.contains("D"))
+
+            // Shifting to D marks driving session active; shifting back to P stops cleanly
+            currentGear = "D"
+            engine.onGearChanged("D")
+            assertTrue(engine.isDrivingSessionActive)
+
+            currentGear = "P"
+            val (_, msgStop) = engine.onGearChanged("P")
+            assertFalse(engine.isDrivingSessionActive)
+            assertFalse(engine.isRecording.value)
+            assertTrue("Expected Park stop status, got: $msgStop", msgStop.contains("P"))
+
+            // deleteAllClipsSafely clears stored clips cleanly
+            mgr.createClip(isSentry = false, label = "trip", payloadBytes = ByteArray(512) { 4 })
+            val (deleted, freed) = engine.deleteAllClipsSafely()
+            assertEquals(1, deleted)
+            assertEquals(512L, freed)
+            assertTrue(mgr.listClips().isEmpty())
+            engine.release()
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

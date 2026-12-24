@@ -1847,7 +1847,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Câmeras e Modo Sentinela"
+                                    android:text="Câmeras e Dashcam (D → P)"
                                     android:textColor="@color/ocean_ink"
                                     android:textSize="16sp"
                                     android:textStyle="bold" />
@@ -1858,19 +1858,7 @@
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="6dp"
-                                    android:text="Gravação contínua (Dashcam local)" />
-
-                                <View
-                                    android:layout_width="match_parent"
-                                    android:layout_height="1dp"
-                                    android:background="@color/ocean_border_subtle" />
-
-                                <com.google.android.material.switchmaterial.SwitchMaterial
-                                    android:id="@+id/switchSentry"
-                                    style="@style/Widget.SongPlus.Switch.Ocean"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:text="Sentinela (desliga se bateria ≤ 20%)" />
+                                    android:text="Gravação em loop ao dirigir (inicia em D, para em P)" />
 
                                 <TextView
                                     android:id="@+id/tvCameraStatus"
@@ -1924,7 +1912,7 @@
                                         android:layout_marginStart="8dp"
                                         android:maxLines="1"
                                         android:minHeight="40dp"
-                                        android:text="Salvar evento" />
+                                        android:text="Proteger clipe" />
 
                                     <com.google.android.material.button.MaterialButton
                                         android:id="@+id/btnManageClips"
@@ -1936,6 +1924,17 @@
                                         android:minHeight="40dp"
                                         android:text="Clipes" />
                                 </LinearLayout>
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnDeleteAllVideos"
+                                    style="@style/Widget.SongPlus.Button.Ocean.Ghost"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="40dp"
+                                    android:layout_marginTop="8dp"
+                                    android:maxLines="1"
+                                    android:minHeight="40dp"
+                                    android:text="Apagar todos os vídeos"
+                                    android:textColor="@color/obsidian_error" />
                             </LinearLayout>
                         </LinearLayout>
                     </LinearLayout>

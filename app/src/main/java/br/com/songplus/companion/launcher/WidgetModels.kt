@@ -67,10 +67,10 @@ enum class WidgetType(
         defaultAccentHex = "#4EDEA3"
     ),
     SENTRY_DASHCAM(
-        defaultTitle = "Dashcam & Sentinela",
-        description = "Gravação em loop, corte 20% e detecção de movimento",
+        defaultTitle = "Câmeras & Dashcam (D → P)",
+        description = "Gravação automática em loop ao dirigir (D → P) e biblioteca MP4",
         defaultSpan = 1,
-        defaultAccentHex = "#F43F5E"
+        defaultAccentHex = "#22D3EE"
     ),
     REMOTE_CONNECTED(
         defaultTitle = "Conectado (Web / MQTT / TG)",

@@ -137,14 +137,19 @@ class AvmCameraBackend {
                 avm.getMethod("setPreviewSize", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
                     .invoke(cam, previewW, previewH) as? Boolean
             }.getOrNull()
-            val fpsOk = runCatching {
-                avm.getMethod("setCameraFps", Int::class.javaPrimitiveType).invoke(cam, MAX_FPS) as? Boolean
-            }.getOrNull()
+            val fpsSet = runCatching {
+                val method = avm.getMethod("setCameraFps", Int::class.javaPrimitiveType)
+                when {
+                    (method.invoke(cam, TARGET_PREVIEW_FPS) as? Boolean) == true -> TARGET_PREVIEW_FPS.toString()
+                    (method.invoke(cam, FALLBACK_FPS) as? Boolean) == true -> FALLBACK_FPS.toString()
+                    else -> "native"
+                }
+            }.getOrDefault("native")
             val cbOk = runCatching {
                 avm.getMethod("enablePreviewCallback", Int::class.javaPrimitiveType).invoke(cam, 0) as? Boolean
             }.getOrNull()
             val started = runCatching { avm.getMethod("startPreview").invoke(cam) as? Boolean }.getOrNull()
-            state("AVM configurada: size=$sizeOk fps=$fpsOk callback=$cbOk preview=$started · aguardando frame…")
+            state("AVM configurada: size=$sizeOk fps=$fpsSet callback=$cbOk preview=$started · aguardando frame…")
         } catch (t: Throwable) {
             val cause = (t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t
             val msg = when {
@@ -170,7 +175,9 @@ class AvmCameraBackend {
         const val VENDOR_JAR = "/system/framework/bmmcamera.jar"
         const val PREVIEW_WIDTH = 1280
         const val PREVIEW_HEIGHT = 960
-        const val MAX_FPS = 30
+        const val TARGET_PREVIEW_FPS = 60
+        const val FALLBACK_FPS = 30
+        const val MAX_FPS = TARGET_PREVIEW_FPS
 
         val PERMISSIONS_TO_GRANT = listOf(
             "android.permission.BYDAUTO_PANORAMA_COMMON",

@@ -265,6 +265,9 @@ class CompanionService : Service() {
                 ttsManager.speakIfEnabled(phrase)
             }
         }
+        if (prefs.sentryEnabled) {
+            prefs.sentryEnabled = false
+        }
         dashcamManager = DashcamSentryManager(this, prefs)
         telegramNotifier = TelegramNotifier(prefs)
         dashcamEngine = DashcamCaptureEngine(
@@ -272,6 +275,7 @@ class CompanionService : Service() {
             prefs = prefs,
             manager = dashcamManager,
             getCurrentSocPercent = { stateStore.current.socPercent },
+            getCurrentGear = { stateStore.current.gear },
             onSentryAlert = { msg ->
                 stateStore.update { it.copy(lastActionStatus = msg) }
                 if (prefs.telegramAlertsEnabled) {
@@ -281,6 +285,14 @@ class CompanionService : Service() {
                 }
             }
         )
+        serviceScope.launch {
+            dashcamEngine.isRecording.collectLatest { recording ->
+                stateStore.update {
+                    if (it.dashcamRecording == recording && !it.sentryArmed) it
+                    else it.copy(dashcamRecording = recording, sentryArmed = false)
+                }
+            }
+        }
         overlayManager = FloatingOverlayManager(this)
         customNavBarOverlay = CustomNavBarOverlay(this, prefs, navBarRepo)
         splitManager.onSessionChanged = { session ->
@@ -429,8 +441,8 @@ class CompanionService : Service() {
                 laneAssistMode = prefs.laneAssistMode,
                 laneAssistFeel = prefs.laneAssistFeel,
                 socTargetPercent = prefs.socTargetPercent,
-                sentryArmed = prefs.sentryEnabled,
-                dashcamRecording = prefs.dashcamEnabled,
+                sentryArmed = false,
+                dashcamRecording = false,
                 telemetryLive = false
             )
         }
@@ -490,7 +502,7 @@ class CompanionService : Service() {
         if (prefs.routeTrackingEnabled && routeTracker.hasLocationPermission()) {
             routeTracker.startTracking()
         }
-        if ((prefs.dashcamEnabled || prefs.sentryEnabled) && dashcamEngine.hasCameraPermission()) {
+        if (prefs.dashcamEnabled && dashcamEngine.hasCameraPermission()) {
             dashcamEngine.syncFromPrefs()
         }
     }
@@ -526,7 +538,10 @@ class CompanionService : Service() {
         tripTracker.onLiveTelemetry(reading)
         val snap = stateStore.current
         withContext(Dispatchers.IO) { autonomyRepo.recordIfChanged(snap) }
-        reading.socPercent?.let { dashcamEngine.onBatterySocUpdated(it) }
+        reading.gear?.let { gear ->
+            dashcamEngine.onGearChanged(gear)
+            splitManager.onGearChanged(gear, SongPlusAccessibilityService.currentForegroundPackage)
+        }
         lastFullPollMs = System.currentTimeMillis()
         forceNextFullPoll = false
         return reading
@@ -597,9 +612,9 @@ class CompanionService : Service() {
                         tripTracker.onLiveTelemetry(reading)
                         val snap = stateStore.current
                         withContext(Dispatchers.IO) { autonomyRepo.recordIfChanged(snap) }
-                        reading.socPercent?.let { dashcamEngine.onBatterySocUpdated(it) }
                         lastFullPollMs = System.currentTimeMillis()
                         reading.gear?.let { gear ->
+                            dashcamEngine.onGearChanged(gear)
                             splitManager.onGearChanged(gear, SongPlusAccessibilityService.currentForegroundPackage)
                         }
                         lastGear = reading.gear ?: lastGear
@@ -607,9 +622,9 @@ class CompanionService : Service() {
                         // Fast 1-batch autonomy & gear refresh between full polls while UI is visible
                         val quick = vehicleController.refreshAutonomyQuick(priority = false)
                         tripTracker.onLiveTelemetry(quick)
-                        quick.socPercent?.let { dashcamEngine.onBatterySocUpdated(it) }
                         val gear = quick.gear
                         if (gear != null) {
+                            dashcamEngine.onGearChanged(gear)
                             splitManager.onGearChanged(gear, SongPlusAccessibilityService.currentForegroundPackage)
                         }
                         if (gear != null && lastGear != null && gear != lastGear) {
@@ -621,6 +636,7 @@ class CompanionService : Service() {
                     } else {
                         val gear = vehicleController.autoservice.readGearQuick()
                         if (gear != null) {
+                            dashcamEngine.onGearChanged(gear)
                             splitManager.onGearChanged(gear, SongPlusAccessibilityService.currentForegroundPackage)
                         }
                         if (gear != null && lastGear != null && gear != lastGear) {
@@ -635,7 +651,7 @@ class CompanionService : Service() {
                     }
 
                     val sleepMs = when {
-                        fg || routeActive -> 2_500L
+                        fg || routeActive || prefs.dashcamEnabled -> 2_500L
                         else -> 4_000L
                     }
                     withTimeoutOrNull(sleepMs) { telemetryTrigger.receive() }
@@ -661,6 +677,7 @@ class CompanionService : Service() {
                         val gear = runCatching { vehicleController.autoservice.readGearQuick() }.getOrNull()
                         if (gear != null) {
                             stateStore.update { if (it.gear != gear) it.copy(gear = gear) else it }
+                            dashcamEngine.onGearChanged(gear)
                             splitManager.onGearChanged(gear, fgPkg)
                         } else {
                             splitManager.checkPendingReverseRestore(fgPkg)
@@ -678,7 +695,7 @@ class CompanionService : Service() {
 
     /**
      * BYD AVM (360°) cameras need privileged `BYDAUTO_PANORAMA_*` permissions that can only be granted
-     * from the shell. Runs once per ADB connection, then (re)starts Dashcam/Sentry if they are enabled.
+     * from the shell. Runs once per ADB connection, then syncs the Dashcam engine if enabled.
      */
     private fun grantCameraPermissionsViaAdb() {
         serviceScope.launch(Dispatchers.IO) {
@@ -687,7 +704,7 @@ class CompanionService : Service() {
                 val r = runCatching { adbClient.shell(cmd) }.getOrNull()
                 if (r != null) granted++
             }
-            if (granted > 0 && (prefs.dashcamEnabled || prefs.sentryEnabled)) {
+            if (granted > 0 && prefs.dashcamEnabled) {
                 withContext(Dispatchers.Main) {
                     if (dashcamEngine.hasCameraPermission()) dashcamEngine.syncFromPrefs()
                 }
@@ -1312,11 +1329,11 @@ class CompanionService : Service() {
         when (mode.lowercase()) {
             "dashcam" -> {
                 prefs.dashcamEnabled = enabled
-                stateStore.update { it.copy(dashcamRecording = enabled) }
             }
             "sentry" -> {
-                prefs.sentryEnabled = enabled
-                stateStore.update { it.copy(sentryArmed = enabled) }
+                prefs.sentryEnabled = false
+                stateStore.update { it.copy(sentryArmed = false) }
+                return "Modo Sentinela desativado — use a gravação automática em loop ao dirigir (D → P)."
             }
             else -> return "Modo de câmera desconhecido: $mode"
         }

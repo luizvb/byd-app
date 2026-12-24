@@ -566,24 +566,29 @@ class LauncherWidgetAdapter(
         container.addView(kpiRow(p, "$clips clipes", if (overQuota) p.warning else p.onSurface, "· $storageTxt"))
         container.addView(
             infoText(
-                if (overQuota) "Acima da quota (${prefs.dashcamMaxStorageMb} MB) · Corte SoC ≤ ${prefs.sentryMinBatteryPercent}%"
-                else "Corte automático de segurança em SoC ≤ ${prefs.sentryMinBatteryPercent}%",
+                if (overQuota) "Acima da quota (${prefs.dashcamMaxStorageMb} MB) · Loop D → P"
+                else "Grava automaticamente em D e encerra ao voltar para P",
                 if (overQuota) p.warning else p.onSurfaceVariant
             )
         )
-        container.addView(switchRow(p, "Modo Sentinela", prefs.sentryEnabled) {
-            prefs.sentryEnabled = it
+        container.addView(switchRow(p, "Loop ao dirigir (D → P)", prefs.dashcamEnabled) {
+            prefs.dashcamEnabled = it
             applyBadge(
                 badgeView,
-                if (it) "ATIVO" else "STANDBY",
+                if (it) "ARMADA" else "OFF",
                 if (it) p.mint else p.secondary
             )
             callbacks.onToggleSentry(it)
         })
-        container.addView(compactOutlinedButton(p, "Abrir clipes") {
+        container.addView(compactOutlinedButton(p, "Abrir gravações") {
             callbacks.onOpenClips()
         })
-        return if (prefs.sentryEnabled) "ATIVO" to p.mint else "STANDBY" to p.secondary
+        val snap = callbacks.getSnapshot()
+        return when {
+            snap.dashcamRecording -> "GRAVANDO" to p.warning
+            prefs.dashcamEnabled -> "ARMADA" to p.mint
+            else -> "OFF" to p.secondary
+        }
     }
 
     private fun bindRemoteConnected(p: HmiPalette, container: LinearLayout, badgeView: TextView): Pair<String, Int> {

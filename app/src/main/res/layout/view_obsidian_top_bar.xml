@@ -117,7 +117,7 @@
             android:layout_marginStart="2dp"
             android:drawableStart="@drawable/ic_sentry"
             android:drawableTint="@color/obsidian_on_surface_variant"
-            android:text="Sentry" />
+            android:text="Câmeras" />
 
         <TextView
             android:id="@+id/btnOpenSettings"

@@ -5,8 +5,6 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.drawable.GradientDrawable
@@ -16,10 +14,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.view.View
 import android.view.ViewOutlineProvider
-import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,10 +26,10 @@ import br.com.songplus.companion.R
 import br.com.songplus.companion.automation.VehicleAction
 import br.com.songplus.companion.camera.AvmCameraBackend
 import br.com.songplus.companion.camera.AvmFrameCropper
+import br.com.songplus.companion.camera.AvmRecordingPipeline
 import br.com.songplus.companion.camera.CameraLiveTelemetry
 import br.com.songplus.companion.camera.ClipItem
 import br.com.songplus.companion.camera.DashcamSentryManager
-import br.com.songplus.companion.camera.SentryMotionEvent
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.CockpitTheme
 import br.com.songplus.companion.data.DriverProfileRepository
@@ -57,10 +52,10 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Dedicated top-level **Sentry** HMI tab for real-time 4-camera monitoring,
- * per-camera motion analysis, Dashcam/Sentry controls, and inline MP4 recording playback.
+ * Dedicated top-level **Câmeras & Dashcam** HMI tab for zero-latency OpenGL ES 2.0 4-camera
+ * live viewing, automatic D → P driving loop recording, and inline MP4 playback.
  *
- * Intentionally **never** gated on Park (P): works in P, R, N, and D.
+ * Intentionally **never** gated on Park (P): live cameras work in P, R, N, and D.
  */
 class SentryActivity : AppCompatActivity() {
 
@@ -79,26 +74,26 @@ class SentryActivity : AppCompatActivity() {
     private var focusedCameraIndex = 0 // 0 = 2x2 grid, 1..4 = single camera focus
     private var previewUserPaused = false
     private var previewHeldByActivity = false
-    private var clipFilter = 0 // 0 = All, 1 = Sentry, 2 = Loop
+    private var hasLiveVideo = false
+    private var clipFilter = 0 // 0 = All, 1 = Protected, 2 = Loop
     private var selectedClip: ClipItem? = null
     private var syncingSwitches = false
     private var isSeekingPlayer = false
     private var playerPrepared = false
     private var playerIsPlaying = false
 
-    private val lastCamFrameTs = LongArray(4)
-    private var lastFocusFrameTs = 0L
-
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ptBr = Locale("pt", "BR")
-    private val timeFmt = SimpleDateFormat("HH:mm:ss", ptBr)
     private val dateTimeFmt = SimpleDateFormat("dd/MM HH:mm", ptBr)
 
     private var vehicleStateJob: Job? = null
     private var cameraStatusJob: Job? = null
     private var cameraTelemetryJob: Job? = null
-    private var motionEventsJob: Job? = null
     private var recordingFlagJob: Job? = null
+
+    private val rawFrameListener = AvmRecordingPipeline.RawFrameListener { data, size, stripW, height, camCount, _ ->
+        binding.avmLivePreview.submitNv21Frame(data, size, stripW, height, camCount)
+    }
 
     private val cameraPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -124,15 +119,6 @@ class SentryActivity : AppCompatActivity() {
             }
         } else {
             AppToast.show(this, "Permissão de microfone necessária para voz.")
-        }
-    }
-
-    private val framePollRunnable = object : Runnable {
-        override fun run() {
-            if (!showingRecordings && !isFinishing && !isDestroyed) {
-                pollLiveFrames()
-            }
-            mainHandler.postDelayed(this, FRAME_POLL_MS)
         }
     }
 
@@ -193,16 +179,16 @@ class SentryActivity : AppCompatActivity() {
             showingRecordings = it
         }
 
+        setupLiveGpuView()
         roundCameraCards()
         setupShellControls()
-        setupSentryControls()
+        setupDashcamControls()
         setupPlayerControls()
         applyCockpitTheme()
         setViewMode(recordings = showingRecordings)
         renderShellChrome(activeStateStore().current)
         refreshStorageAndClips()
         syncControlsFromPrefs()
-        updateSensitivityButtons()
         updateCameraFocusUi()
 
         val svcIntent = Intent(this, CompanionService::class.java).apply {
@@ -230,39 +216,70 @@ class SentryActivity : AppCompatActivity() {
         }
         companionService?.onActivityForeground()
         syncControlsFromPrefs()
-        updateSensitivityButtons()
         renderShellChrome(activeStateStore().current)
         refreshStorageAndClips()
         if (!showingRecordings) {
+            binding.avmLivePreview.visibility = View.VISIBLE
+            binding.avmLivePreview.onHostResume()
             attachLivePreviewIfAllowed()
         }
-        mainHandler.removeCallbacks(framePollRunnable)
-        mainHandler.post(framePollRunnable)
         mainHandler.removeCallbacks(playerProgressRunnable)
         mainHandler.post(playerProgressRunnable)
     }
 
     override fun onPause() {
-        mainHandler.removeCallbacks(framePollRunnable)
         mainHandler.removeCallbacks(playerProgressRunnable)
         pausePlayerIfPlaying()
-        // Never stops Dashcam/Sentry recording; only frees preview-only hardware hold when leaving.
         releaseLivePreviewIfHeld()
+        binding.avmLivePreview.onHostPause()
         companionService?.onActivityBackground()
         super.onPause()
     }
 
     override fun onDestroy() {
-        mainHandler.removeCallbacks(framePollRunnable)
         mainHandler.removeCallbacks(playerProgressRunnable)
         runCatching { binding.vvClipPlayer.stopPlayback() }
         releaseLivePreviewIfHeld()
+        binding.avmLivePreview.release()
         cancelServiceJobs()
         if (bound) {
             runCatching { unbindService(connection) }
             bound = false
         }
         super.onDestroy()
+    }
+
+    private fun setupLiveGpuView() {
+        binding.avmLivePreview.setGridHalfGapPx(HmiUiUtils.dpF(this, 4f))
+        binding.avmLivePreview.onFirstFrameRendered = {
+            if (!isFinishing && !isDestroyed) {
+                setLiveVideoSurfaceActive(true)
+            }
+        }
+    }
+
+    private fun setLiveVideoSurfaceActive(live: Boolean) {
+        hasLiveVideo = live
+        val empties = listOf(binding.camEmpty1, binding.camEmpty2, binding.camEmpty3, binding.camEmpty4)
+        val cards = listOf(binding.camCard1, binding.camCard2, binding.camCard3, binding.camCard4)
+        if (live) {
+            empties.forEach { it.visibility = View.GONE }
+            binding.tvCamFocusEmpty.visibility = View.GONE
+            cards.forEach { it.background = transparentCameraBorder() }
+            binding.cameraFocusContainer.background = transparentCameraBorder()
+        } else {
+            empties.forEach { it.visibility = View.VISIBLE }
+            binding.tvCamFocusEmpty.visibility = View.VISIBLE
+            cards.forEach { it.setBackgroundResource(R.drawable.bg_sentry_viewport) }
+            binding.cameraFocusContainer.setBackgroundResource(R.drawable.bg_sentry_viewport)
+        }
+    }
+
+    private fun transparentCameraBorder(): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = HmiUiUtils.dpF(this@SentryActivity, 12f)
+        setColor(Color.TRANSPARENT)
+        setStroke(HmiUiUtils.dp(this@SentryActivity, 1), 0x3394D2FF)
     }
 
     private fun activeStateStore(): VehicleStateStore = companionService?.stateStore ?: localStateStore
@@ -276,7 +293,6 @@ class SentryActivity : AppCompatActivity() {
         vehicleStateJob?.cancel()
         cameraStatusJob?.cancel()
         cameraTelemetryJob?.cancel()
-        motionEventsJob?.cancel()
         recordingFlagJob?.cancel()
     }
 
@@ -291,7 +307,7 @@ class SentryActivity : AppCompatActivity() {
             svc.dashcamEngine.status.collectLatest { status ->
                 binding.tvSentryStatusStrip.text = status
                 binding.tvStageDiagnostics.text = status
-                updateSentryStateBadge()
+                updateDashcamStateBadge()
             }
         }
         cameraTelemetryJob = lifecycleScope.launch {
@@ -299,14 +315,9 @@ class SentryActivity : AppCompatActivity() {
                 renderTelemetry(tel)
             }
         }
-        motionEventsJob = lifecycleScope.launch {
-            svc.dashcamEngine.motionEvents.collectLatest { events ->
-                renderMotionEvents(events)
-            }
-        }
         recordingFlagJob = lifecycleScope.launch {
             svc.dashcamEngine.isRecording.collectLatest {
-                updateSentryStateBadge()
+                updateDashcamStateBadge()
                 refreshStorageAndClips()
             }
         }
@@ -324,6 +335,7 @@ class SentryActivity : AppCompatActivity() {
         }
         binding.cameraPermissionBanner.visibility = View.GONE
         val engine = companionService?.dashcamEngine ?: return
+        engine.setRawFrameListener(rawFrameListener)
         if (!previewHeldByActivity) {
             previewHeldByActivity = true
             val (_, msg) = engine.setLivePreviewActive(true)
@@ -333,6 +345,7 @@ class SentryActivity : AppCompatActivity() {
     }
 
     private fun releaseLivePreviewIfHeld() {
+        companionService?.dashcamEngine?.setRawFrameListener(null)
         if (previewHeldByActivity) {
             previewHeldByActivity = false
             companionService?.dashcamEngine?.setLivePreviewActive(false)
@@ -431,8 +444,7 @@ class SentryActivity : AppCompatActivity() {
         listOf(
             binding.cameraStageCard,
             binding.cardSentryModes,
-            binding.cardMotionAnalysis,
-            binding.cardMotionEvents,
+            binding.cardDashcamConfig,
             binding.cardClipPlayer,
             binding.cardClipsLibrary
         ).forEach { card ->
@@ -460,8 +472,10 @@ class SentryActivity : AppCompatActivity() {
             binding.btnCamSource,
             binding.btnTogglePreviewStream,
             binding.btnSentryQuickClips,
-            binding.btnSentryMinSoc,
-            binding.btnSentryClipDuration,
+            binding.btnSegmentMinutes,
+            binding.btnStorageQuota,
+            binding.btnDeleteAllClipsLive,
+            binding.btnDeleteAllClipsLibrary,
             binding.btnPlayerRewind,
             binding.btnPlayerForward,
             binding.btnClipProtect,
@@ -476,7 +490,6 @@ class SentryActivity : AppCompatActivity() {
 
         styleViewSwitch()
         styleCameraModeButtons()
-        updateSensitivityButtons()
         updateFilterPills()
     }
 
@@ -494,13 +507,12 @@ class SentryActivity : AppCompatActivity() {
         HmiShellController.renderOceanFloatingDock(binding.oceanBottomDock, snapshot, prefs)
         HmiShellController.renderObsidianFooterBar(binding.obsidianFooterBar, prefs)
 
-        // Highlight live gear — explicitly unrestricted in P, R, N, D!
         val gearLabel = snapshot.gear.ifBlank { "P" }
         binding.tvGearUnrestrictedBadge.text = "$gearLabel · Livre em qualquer marcha"
-        binding.obsidianTopBar.tvGreeting.text = "Sentry & Câmeras 360°"
-        binding.obsidianTopBar.tvLiveMotionStatus.text = "$gearLabel · SEM TRAVA EM P · MONITORAMENTO AO VIVO"
+        binding.obsidianTopBar.tvGreeting.text = "Câmeras 360° & Dashcam"
+        binding.obsidianTopBar.tvLiveMotionStatus.text = "$gearLabel · GRAVAÇÃO LOOP EM D → P"
 
-        updateSentryStateBadge()
+        updateDashcamStateBadge()
     }
 
     private fun setViewMode(recordings: Boolean) {
@@ -509,9 +521,15 @@ class SentryActivity : AppCompatActivity() {
         binding.sentryRecordingsArea.visibility = if (recordings) View.VISIBLE else View.GONE
         styleViewSwitch()
         if (recordings) {
+            // Pause & hide GLSurfaceView so it never z-fights with VideoView's SurfaceView
+            releaseLivePreviewIfHeld()
+            binding.avmLivePreview.onHostPause()
+            binding.avmLivePreview.visibility = View.GONE
             refreshStorageAndClips()
         } else {
             pausePlayerIfPlaying()
+            binding.avmLivePreview.visibility = View.VISIBLE
+            binding.avmLivePreview.onHostResume()
             attachLivePreviewIfAllowed()
         }
     }
@@ -535,10 +553,10 @@ class SentryActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------------
-    // Live Cameras & Motion Analysis Controls
+    // Live Cameras & Driving Dashcam (D → P) Controls
     // ------------------------------------------------------------------
 
-    private fun setupSentryControls() {
+    private fun setupDashcamControls() {
         binding.btnViewLive.setOnClickListener { setViewMode(recordings = false) }
         binding.btnViewRecordings.setOnClickListener { setViewMode(recordings = true) }
 
@@ -564,6 +582,8 @@ class SentryActivity : AppCompatActivity() {
             previewUserPaused = !previewUserPaused
             if (previewUserPaused) {
                 releaseLivePreviewIfHeld()
+                binding.avmLivePreview.resetFrameState()
+                setLiveVideoSurfaceActive(false)
                 AppToast.show(this, "Visualização ao vivo pausada.")
             } else {
                 attachLivePreviewIfAllowed()
@@ -575,16 +595,9 @@ class SentryActivity : AppCompatActivity() {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
 
-        binding.switchSentryMode.setOnCheckedChangeListener { _, checked ->
-            if (syncingSwitches) return@setOnCheckedChangeListener
-            prefs.sentryEnabled = checked
-            activeStateStore().update { it.copy(sentryArmed = checked) }
-            reconcileEngineAfterToggle()
-        }
         binding.switchDashcamLoop.setOnCheckedChangeListener { _, checked ->
             if (syncingSwitches) return@setOnCheckedChangeListener
             prefs.dashcamEnabled = checked
-            activeStateStore().update { it.copy(dashcamRecording = checked) }
             reconcileEngineAfterToggle()
         }
 
@@ -600,39 +613,21 @@ class SentryActivity : AppCompatActivity() {
         }
         binding.btnSentryQuickClips.setOnClickListener { setViewMode(recordings = true) }
 
-        binding.btnSensHigh.setOnClickListener {
-            prefs.sentryMotionThresholdPercent = 1.5f
-            updateSensitivityButtons()
-            AppToast.show(this, "Sensibilidade: Alta (limite 1,5%)")
-        }
-        binding.btnSensMedium.setOnClickListener {
-            prefs.sentryMotionThresholdPercent = 3.5f
-            updateSensitivityButtons()
-            AppToast.show(this, "Sensibilidade: Média (limite 3,5%)")
-        }
-        binding.btnSensLow.setOnClickListener {
-            prefs.sentryMotionThresholdPercent = 7.0f
-            updateSensitivityButtons()
-            AppToast.show(this, "Sensibilidade: Baixa (limite 7,0%)")
-        }
-
-        binding.btnSentryMinSoc.setOnClickListener { showMinSocDialog() }
-        binding.btnSentryClipDuration.setOnClickListener { showClipDurationDialog() }
-        binding.btnClearEvents.setOnClickListener {
-            companionService?.dashcamEngine?.clearMotionEvents()
-            renderMotionEvents(emptyList())
-        }
+        binding.btnSegmentMinutes.setOnClickListener { showSegmentDurationDialog() }
+        binding.btnStorageQuota.setOnClickListener { showStorageQuotaDialog() }
+        binding.btnDeleteAllClipsLive.setOnClickListener { confirmDeleteAllClips() }
+        binding.btnDeleteAllClipsLibrary.setOnClickListener { confirmDeleteAllClips() }
     }
 
     private fun reconcileEngineAfterToggle() {
         val svc = companionService ?: return
-        if ((prefs.dashcamEnabled || prefs.sentryEnabled) && !hasCameraPermission()) {
+        if (prefs.dashcamEnabled && !hasCameraPermission()) {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
             return
         }
         val (_, msg) = svc.dashcamEngine.syncFromPrefs()
         binding.tvSentryStatusStrip.text = msg
-        updateSentryStateBadge()
+        updateDashcamStateBadge()
         renderShellChrome(svc.stateStore.current)
         AppToast.show(this, msg)
     }
@@ -640,23 +635,22 @@ class SentryActivity : AppCompatActivity() {
     private fun syncControlsFromPrefs() {
         syncingSwitches = true
         try {
-            binding.switchSentryMode.isChecked = prefs.sentryEnabled
             binding.switchDashcamLoop.isChecked = prefs.dashcamEnabled
         } finally {
             syncingSwitches = false
         }
-        binding.btnSentryMinSoc.text = "Corte SoC ≤ ${prefs.sentryMinBatteryPercent}%"
-        binding.btnSentryClipDuration.text = "Evento: ${prefs.sentryClipSeconds}s"
+        binding.btnSegmentMinutes.text = "Segmento: ${prefs.dashcamSegmentMinutes} min"
+        binding.btnStorageQuota.text = "Limite: ${formatQuotaLabel(prefs.dashcamMaxStorageMb)}"
     }
+
+    private fun formatQuotaLabel(mb: Int): String =
+        if (mb >= 1024 && mb % 1024 == 0) "${mb / 1024} GB" else "$mb MB"
 
     private fun setFocusedCamera(index: Int) {
         focusedCameraIndex = index.coerceIn(0, 4)
+        binding.avmLivePreview.setFocusedCamera(focusedCameraIndex)
         updateCameraFocusUi()
         styleCameraModeButtons()
-        if (focusedCameraIndex in 1..4) {
-            lastFocusFrameTs = 0L
-            pollLiveFrames()
-        }
     }
 
     private fun updateCameraFocusUi() {
@@ -666,6 +660,7 @@ class SentryActivity : AppCompatActivity() {
         if (isFocus) {
             val label = AvmFrameCropper.DEFAULT_CAMERA_LABELS.getOrElse(focusedCameraIndex - 1) { "Câmera $focusedCameraIndex" }
             binding.tvCamFocusLabel.text = "● ${label.uppercase(ptBr)}"
+            binding.tvCamFocusEmpty.visibility = if (hasLiveVideo) View.GONE else View.VISIBLE
         }
     }
 
@@ -693,36 +688,15 @@ class SentryActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateSensitivityButtons() {
-        val th = prefs.sentryMotionThresholdPercent
-        binding.tvMotionThresholdLabel.text = "Limite ${"%.1f".format(ptBr, th)}%"
-        val selectedIdx = when {
-            th <= 2.2f -> 0
-            th <= 5.0f -> 1
-            else -> 2
-        }
-        val isOcean = isOceanTheme()
-        val p = ObsidianTokens.palette(activeTheme)
-        listOf(binding.btnSensHigh, binding.btnSensMedium, binding.btnSensLow).forEachIndexed { idx, tv ->
-            val active = idx == selectedIdx
-            if (active) {
-                tv.setBackgroundResource(if (isOcean) R.drawable.bg_ocean_pill_mint else R.drawable.bg_seg_active)
-                tv.setTextColor(if (isOcean) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.ON_PRIMARY)
-            } else {
-                tv.setBackgroundResource(p.secondaryBtnDrawableRes)
-                tv.setTextColor(p.onSurfaceVariant)
-            }
-        }
-    }
-
-    private fun updateSentryStateBadge() {
+    private fun updateDashcamStateBadge() {
         val engine = companionService?.dashcamEngine
         val recording = engine?.isRecording?.value == true
-        val monitoring = engine?.isSentryMonitoring?.value == true || prefs.sentryEnabled
         val streaming = engine?.telemetry?.value?.isStreaming == true
+        val armed = prefs.dashcamEnabled
+        val gear = activeStateStore().current.gear.ifBlank { "P" }
         val (label, bgRes, fgColor) = when {
-            recording -> Triple("GRAVANDO", R.drawable.bg_seg_warm_active, ObsidianTokens.ON_SECONDARY)
-            monitoring -> Triple("SENTINELA ON", if (isOceanTheme()) R.drawable.bg_ocean_pill_mint else R.drawable.bg_seg_active, if (isOceanTheme()) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.ON_PRIMARY)
+            recording -> Triple("GRAVANDO ($gear)", R.drawable.bg_seg_warm_active, ObsidianTokens.ON_SECONDARY)
+            armed -> Triple("ARMADA ($gear → D)", if (isOceanTheme()) R.drawable.bg_ocean_pill_mint else R.drawable.bg_seg_active, if (isOceanTheme()) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.ON_PRIMARY)
             streaming -> Triple("AO VIVO", if (isOceanTheme()) R.drawable.bg_ocean_pill_cyan else R.drawable.bg_shortcut_tile_active, if (isOceanTheme()) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.PRIMARY)
             else -> Triple("STANDBY", if (isOceanTheme()) R.drawable.bg_ocean_pill_ghost else R.drawable.bg_seg_container, ObsidianTokens.palette(activeTheme).onSurfaceVariant)
         }
@@ -731,128 +705,23 @@ class SentryActivity : AppCompatActivity() {
         binding.tvSentryStateBadge.setTextColor(fgColor)
     }
 
-    private fun pollLiveFrames() {
-        val engine = companionService?.dashcamEngine ?: return
-        val imageViews = listOf(binding.ivCam1, binding.ivCam2, binding.ivCam3, binding.ivCam4)
-        val empties = listOf(binding.camEmpty1, binding.camEmpty2, binding.camEmpty3, binding.camEmpty4)
-
-        if (focusedCameraIndex in 1..4) {
-            val snap = engine.getLatestCameraSnapshot(focusedCameraIndex)
-            if (snap != null && snap.second != lastFocusFrameTs) {
-                lastFocusFrameTs = snap.second
-                val bmp = BitmapFactory.decodeByteArray(snap.first, 0, snap.first.size)
-                if (bmp != null) {
-                    binding.ivCamFocus.setImageBitmap(bmp)
-                    binding.tvCamFocusEmpty.visibility = View.GONE
-                }
-            }
-            val tel = engine.telemetry.value
-            val pct = tel.perCameraMotionPercent.getOrElse(focusedCameraIndex - 1) { 0f }
-            val tsText = if (lastFocusFrameTs > 0L) timeFmt.format(Date(lastFocusFrameTs)) else "--:--:--"
-            binding.tvCamFocusTelemetry.text =
-                "Movimento: ${"%.1f".format(ptBr, pct)}% · $tsText · toque na imagem para voltar"
-            return
-        }
-
-        for (i in 0 until 4) {
-            val snap = engine.getLatestCameraSnapshot(i + 1)
-            if (snap != null && snap.second != lastCamFrameTs[i]) {
-                lastCamFrameTs[i] = snap.second
-                val bmp = BitmapFactory.decodeByteArray(snap.first, 0, snap.first.size)
-                if (bmp != null) {
-                    imageViews[i].setImageBitmap(bmp)
-                    empties[i].visibility = View.GONE
-                }
-            }
-        }
-    }
-
     private fun renderTelemetry(tel: CameraLiveTelemetry) {
-        binding.tvStageFps.text = "${"%.1f".format(ptBr, tel.fps)} fps"
-        val threshold = prefs.sentryMotionThresholdPercent
-        val bars = listOf(binding.pbMotion1, binding.pbMotion2, binding.pbMotion3, binding.pbMotion4)
-        val pctViews = listOf(binding.tvMotionPct1, binding.tvMotionPct2, binding.tvMotionPct3, binding.tvMotionPct4)
-        val badgeViews = listOf(binding.tvCamMotion1, binding.tvCamMotion2, binding.tvCamMotion3, binding.tvCamMotion4)
-        val cards = listOf(binding.camCard1, binding.camCard2, binding.camCard3, binding.camCard4)
-
-        for (i in 0 until 4) {
-            val pct = tel.perCameraMotionPercent.getOrElse(i) { 0f }.coerceIn(0f, 100f)
-            val pctText = "${"%.1f".format(ptBr, pct)}%"
-            val triggered = pct >= threshold
-            bars[i].progress = (pct * 3f).roundToInt().coerceIn(0, 100)
-            bars[i].progressTintList = ColorStateList.valueOf(
-                when {
-                    triggered -> ObsidianTokens.SECONDARY
-                    pct >= threshold * 0.6f -> ObsidianTokens.EV_CYAN
-                    else -> ObsidianTokens.PRIMARY
-                }
-            )
-            pctViews[i].text = pctText
-            pctViews[i].setTextColor(if (triggered) ObsidianTokens.SECONDARY else ObsidianTokens.palette(activeTheme).onSurfaceVariant)
-            badgeViews[i].text = if (triggered) "▲ $pctText" else pctText
-            badgeViews[i].setTextColor(if (triggered) ObsidianTokens.SECONDARY else ObsidianTokens.palette(activeTheme).onSurfaceVariant)
-
-            // Crisp highlight border when motion exceeds threshold on that camera
-            val strokeColor = if (triggered) ObsidianTokens.SECONDARY else Color.TRANSPARENT
-            cards[i].foreground = if (triggered) {
-                GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = HmiUiUtils.dpF(this@SentryActivity, 12f)
-                    setColor(Color.TRANSPARENT)
-                    setStroke(HmiUiUtils.dp(this@SentryActivity, 2), strokeColor)
-                }
+        val renderFps = binding.avmLivePreview.renderedFps
+        val shownFps = if (renderFps > 0.5f) renderFps else tel.fps
+        binding.tvStageFps.text = "${"%.1f".format(ptBr, shownFps)} fps"
+        if (focusedCameraIndex in 1..4) {
+            val resTxt = if (tel.frameWidth > 0 && tel.cameraCount > 0) {
+                "${tel.frameWidth / tel.cameraCount}×${tel.frameHeight}"
             } else {
-                null
+                "AVM"
             }
+            binding.tvCamFocusTelemetry.text =
+                "$resTxt · ${"%.1f".format(ptBr, shownFps)} fps · toque na imagem para voltar"
         }
-        updateSentryStateBadge()
-    }
-
-    private fun renderMotionEvents(events: List<SentryMotionEvent>) {
-        val list = binding.motionEventsList
-        list.removeAllViews()
-        if (events.isEmpty()) {
-            list.addView(TextView(this).apply {
-                text = "Nenhum movimento detectado nesta sessão."
-                setTextColor(ObsidianTokens.palette(activeTheme).onSurfaceVariant)
-                textSize = 11.5f
-                setPadding(0, HmiUiUtils.dp(this@SentryActivity, 4), 0, HmiUiUtils.dp(this@SentryActivity, 4))
-            })
-            return
+        if (!tel.isStreaming && hasLiveVideo) {
+            setLiveVideoSurfaceActive(false)
         }
-        val p = ObsidianTokens.palette(activeTheme)
-        events.take(8).forEach { ev ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = android.view.Gravity.CENTER_VERTICAL
-                setPadding(0, HmiUiUtils.dp(this@SentryActivity, 5), 0, HmiUiUtils.dp(this@SentryActivity, 5))
-            }
-            val dot = TextView(this).apply {
-                text = "●"
-                setTextColor(ObsidianTokens.SECONDARY)
-                textSize = 10f
-                setPadding(0, 0, HmiUiUtils.dp(this@SentryActivity, 6), 0)
-            }
-            val label = TextView(this).apply {
-                text = "${timeFmt.format(Date(ev.timestampMs))} · ${ev.cameraLabel} (${"%.1f".format(ptBr, ev.diffPercent)}%)" +
-                    if (!ev.clipName.isNullOrBlank()) " · SALVO" else ""
-                setTextColor(p.onSurface)
-                textSize = 11.5f
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-            }
-            row.addView(dot)
-            row.addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            if (!ev.clipName.isNullOrBlank()) {
-                row.isClickable = true
-                row.setOnClickListener {
-                    setViewMode(recordings = true)
-                    val match = activeManager().listClips().firstOrNull { it.name == ev.clipName }
-                    if (match != null) selectAndLoadClip(match, autoPlay = true)
-                }
-            }
-            list.addView(row)
-        }
+        updateDashcamStateBadge()
     }
 
     private fun showCameraSourceDialog() {
@@ -886,7 +755,7 @@ class SentryActivity : AppCompatActivity() {
         ObsidianDialogs.showOptionList(
             context = this,
             title = "Fonte de Câmera",
-            subtitle = "Usada pela gravação e visualização ao vivo",
+            subtitle = "Usada pela gravação em loop e visualização ao vivo",
             options = options,
             cancelText = "Fechar"
         ) { which ->
@@ -896,43 +765,70 @@ class SentryActivity : AppCompatActivity() {
         }
     }
 
-    private fun showMinSocDialog() {
-        val values = listOf(10, 15, 20, 25, 30, 40)
+    private fun showSegmentDurationDialog() {
+        val values = listOf(1, 2, 3, 5)
         ObsidianDialogs.showOptionList(
             context = this,
-            title = "Corte de segurança da bateria",
-            subtitle = "Pausa o Sentinela (sem Dashcam) se SoC ≤ limite",
-            options = values.map { v ->
+            title = "Duração de cada vídeo (loop)",
+            subtitle = "Tamanho de cada segmento MP4 gravado ao dirigir",
+            options = values.map { min ->
                 ObsidianDialogs.Option(
-                    title = "SoC ≤ $v%",
-                    subtitle = if (v == 20) "Recomendado" else "Pausa gravação automática abaixo de $v%",
-                    selected = prefs.sentryMinBatteryPercent == v
+                    title = "$min minuto${if (min > 1) "s" else ""}",
+                    subtitle = if (min == 3) "Recomendado" else "Rotaciona a cada $min min em D",
+                    selected = prefs.dashcamSegmentMinutes == min
                 )
             },
             cancelText = "Fechar"
         ) { idx ->
-            prefs.sentryMinBatteryPercent = values[idx]
+            prefs.dashcamSegmentMinutes = values[idx]
             syncControlsFromPrefs()
             refreshStorageAndClips()
         }
     }
 
-    private fun showClipDurationDialog() {
-        val values = listOf(15, 30, 60, 90, 120)
+    private fun showStorageQuotaDialog() {
+        val values = listOf(512, 1024, 2048, 4096, 8192)
         ObsidianDialogs.showOptionList(
             context = this,
-            title = "Duração do evento Sentinela",
-            subtitle = "Tempo gravado ao detectar movimento",
-            options = values.map { v ->
+            title = "Limite de armazenamento do loop",
+            subtitle = "Apaga os vídeos de loop mais antigos automaticamente ao atingir o limite",
+            options = values.map { mb ->
                 ObsidianDialogs.Option(
-                    title = "${v} segundos",
-                    selected = prefs.sentryClipSeconds == v
+                    title = formatQuotaLabel(mb),
+                    subtitle = if (mb == 2048) "Padrão recomendado" else "Máximo reservado para a Dashcam",
+                    selected = prefs.dashcamMaxStorageMb == mb
                 )
             },
             cancelText = "Fechar"
         ) { idx ->
-            prefs.sentryClipSeconds = values[idx]
+            prefs.dashcamMaxStorageMb = values[idx]
             syncControlsFromPrefs()
+            refreshStorageAndClips()
+        }
+    }
+
+    private fun confirmDeleteAllClips() {
+        val mgr = activeManager()
+        val clips = mgr.listClips()
+        if (clips.isEmpty()) {
+            AppToast.show(this, "Não há vídeos salvos para apagar.")
+            return
+        }
+        val usedMb = mgr.totalStorageBytes() / (1024.0 * 1024.0)
+        ObsidianDialogs.showConfirm(
+            context = this,
+            title = "Apagar todos os vídeos?",
+            message = "Remover permanentemente ${clips.size} vídeo(s) (${"%.1f".format(ptBr, usedMb)} MB), incluindo clipes de loop e protegidos?",
+            positiveText = "Apagar tudo",
+            negativeText = "Cancelar",
+            destructive = true
+        ) {
+            clearPlayer()
+            val (deleted, freedBytes) = companionService?.dashcamEngine?.deleteAllClipsSafely()
+                ?: mgr.deleteAllClips()
+            val freedMb = freedBytes / (1024.0 * 1024.0)
+            refreshStorageAndClips()
+            AppToast.show(this, "$deleted vídeo(s) apagado(s) (${"%.1f".format(ptBr, freedMb)} MB liberados).")
         }
     }
 
@@ -954,8 +850,8 @@ class SentryActivity : AppCompatActivity() {
             refreshStorageAndClips()
             AppToast.show(
                 this,
-                if (pruned > 0) "$pruned clipe(s) de loop removido(s) (Sentinela preservado)."
-                else "Dentro da quota (${prefs.dashcamMaxStorageMb} MB)."
+                if (pruned > 0) "$pruned clipe(s) de loop removido(s) (protegidos mantidos)."
+                else "Dentro da quota (${formatQuotaLabel(prefs.dashcamMaxStorageMb)})."
             )
         }
 
@@ -1010,7 +906,7 @@ class SentryActivity : AppCompatActivity() {
         binding.btnClipProtect.setOnClickListener {
             val clip = selectedClip ?: return@setOnClickListener
             if (clip.isSentry) {
-                AppToast.show(this, "Este clipe já está protegido (Sentinela).")
+                AppToast.show(this, "Este clipe já está protegido.")
                 return@setOnClickListener
             }
             val promoted = activeManager().promoteClipToSentry(File(clip.path), label = "protected")
@@ -1085,7 +981,7 @@ class SentryActivity : AppCompatActivity() {
 
         binding.pbStorageUsage.progress = pct
         binding.tvStorageSummary.text =
-            "${"%.1f".format(ptBr, usedMb)} / $quota MB$overFlag · Corte SoC ≤ ${prefs.sentryMinBatteryPercent}%"
+            "${"%.1f".format(ptBr, usedMb)} / $quota MB$overFlag · Seg. ${prefs.dashcamSegmentMinutes} min"
         binding.btnSentryQuickClips.text = "Clipes (${clips.size})"
         binding.tvLibraryHeader.text = "Gravações (${clips.size})"
         binding.tvLibraryStorage.text = "Uso: ${"%.1f".format(ptBr, usedMb)} / $quota MB$overFlag"
@@ -1121,9 +1017,9 @@ class SentryActivity : AppCompatActivity() {
         if (filtered.isEmpty()) {
             container.addView(TextView(this).apply {
                 text = when (clipFilter) {
-                    1 -> "Nenhum evento Sentinela salvo ainda."
+                    1 -> "Nenhum clipe protegido salvo ainda."
                     2 -> "Nenhum clipe de loop gravado ainda."
-                    else -> "Nenhuma gravação ainda. Ative o Modo Sentinela ou Dashcam, ou toque em 'Salvar evento'."
+                    else -> "Nenhuma gravação ainda. Ative 'Gravar ao dirigir (D → P)' e dirija, ou toque em 'Proteger clipe'."
                 }
                 setTextColor(p.onSurfaceVariant)
                 textSize = 12.5f
@@ -1134,7 +1030,7 @@ class SentryActivity : AppCompatActivity() {
 
         filtered.forEach { clip ->
             val isSelected = selectedClip?.path == clip.path
-            val badge = if (clip.isSentry) "SENTINELA" else "LOOP"
+            val badge = if (clip.isSentry) "PROTEGIDO" else "LOOP"
             val badgeColor = if (clip.isSentry) ObsidianTokens.SECONDARY else if (isOceanTheme()) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.EV_CYAN
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -1206,7 +1102,7 @@ class SentryActivity : AppCompatActivity() {
         playerIsPlaying = false
         binding.tvPlayerClipTitle.text = clip.name
         binding.tvPlayerClipMeta.text = "${dateTimeFmt.format(Date(clip.timestampMs))} · ${clip.formattedSize()}"
-        binding.tvPlayerBadge.text = if (clip.isSentry) "SENTINELA" else "LOOP"
+        binding.tvPlayerBadge.text = if (clip.isSentry) "PROTEGIDO" else "LOOP"
         binding.tvPlayerBadge.setTextColor(
             if (clip.isSentry) ObsidianTokens.SECONDARY else if (isOceanTheme()) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.EV_CYAN
         )
@@ -1466,12 +1362,12 @@ class SentryActivity : AppCompatActivity() {
                         companionService?.ttsManager?.speakIfEnabled(result.spokenConfirmation)
                     }
                     is VoiceCommandResult.SentryToggle -> {
-                        prefs.sentryEnabled = result.enabled
-                        activeStateStore().update { it.copy(sentryArmed = result.enabled) }
+                        prefs.dashcamEnabled = result.enabled
                         syncControlsFromPrefs()
                         reconcileEngineAfterToggle()
-                        AppToast.show(this, result.spokenConfirmation)
-                        companionService?.ttsManager?.speakIfEnabled(result.spokenConfirmation)
+                        val msg = if (result.enabled) "Dashcam armada para gravar ao dirigir (D → P)." else "Dashcam desligada."
+                        AppToast.show(this, msg)
+                        companionService?.ttsManager?.speakIfEnabled(msg)
                     }
                     is VoiceCommandResult.Unknown -> AppToast.show(this, "Comando não reconhecido: '${result.rawText}'")
                 }
@@ -1482,6 +1378,5 @@ class SentryActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_VIEW_RECORDINGS = "extra_view_recordings"
-        private const val FRAME_POLL_MS = 220L
     }
 }

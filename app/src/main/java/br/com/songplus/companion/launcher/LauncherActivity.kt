@@ -274,8 +274,8 @@ class LauncherActivity : AppCompatActivity() {
         activeStateStore().update { s ->
             if (s.telemetryLive) {
                 s.copy(
-                    sentryArmed = prefs.sentryEnabled,
-                    dashcamRecording = prefs.dashcamEnabled
+                    sentryArmed = false,
+                    dashcamRecording = companionService?.dashcamEngine?.isRecording?.value ?: s.dashcamRecording
                 )
             } else {
                 s.copy(
@@ -287,8 +287,8 @@ class LauncherActivity : AppCompatActivity() {
                     laneAssistMode = prefs.laneAssistMode,
                     laneAssistFeel = prefs.laneAssistFeel,
                     socTargetPercent = prefs.socTargetPercent,
-                    sentryArmed = prefs.sentryEnabled,
-                    dashcamRecording = prefs.dashcamEnabled
+                    sentryArmed = false,
+                    dashcamRecording = companionService?.dashcamEngine?.isRecording?.value ?: false
                 )
             }
         }
@@ -1826,8 +1826,11 @@ class LauncherActivity : AppCompatActivity() {
                 override fun onOpenClimatePanel() = openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.ALL)
 
                 override fun onToggleSentry(enabled: Boolean) {
-                    activeStateStore().update { it.copy(sentryArmed = enabled) }
+                    prefs.dashcamEnabled = enabled
+                    val msg = companionService?.dashcamEngine?.syncFromPrefs()?.second
+                        ?: if (enabled) "Loop armado · grava ao colocar em D" else "Dashcam desligada"
                     renderHeroSnapshot(activeStateStore().current)
+                    toast(msg)
                 }
 
                 override fun onToggleWebServer(enabled: Boolean) {
@@ -1870,7 +1873,11 @@ class LauncherActivity : AppCompatActivity() {
                 override fun getClipsStorageMb(): Double =
                     (companionService?.dashcamManager?.totalStorageBytes() ?: 0L) / (1024.0 * 1024.0)
                 override fun onOpenClips() {
-                    startActivity(Intent(this@LauncherActivity, MainActivity::class.java))
+                    startActivity(
+                        Intent(this@LauncherActivity, br.com.songplus.companion.ui.SentryActivity::class.java).apply {
+                            putExtra(br.com.songplus.companion.ui.SentryActivity.EXTRA_VIEW_RECORDINGS, true)
+                        }
+                    )
                 }
             }
         )
@@ -2072,11 +2079,12 @@ class LauncherActivity : AppCompatActivity() {
                         companionService?.ttsManager?.speakIfEnabled(result.spokenConfirmation)
                     }
                     is VoiceCommandResult.SentryToggle -> {
-                        prefs.sentryEnabled = result.enabled
-                        activeStateStore().update { it.copy(sentryArmed = result.enabled) }
+                        prefs.dashcamEnabled = result.enabled
+                        val msg = companionService?.dashcamEngine?.syncFromPrefs()?.second
+                            ?: if (result.enabled) "Dashcam armada para gravar ao dirigir (D → P)." else "Dashcam desligada."
                         renderHeroSnapshot(activeStateStore().current)
-                        toast(result.spokenConfirmation)
-                        companionService?.ttsManager?.speakIfEnabled(result.spokenConfirmation)
+                        toast(msg)
+                        companionService?.ttsManager?.speakIfEnabled(msg)
                     }
                     is VoiceCommandResult.Unknown -> toast("Comando não reconhecido: '${result.rawText}'")
                 }

@@ -57,7 +57,7 @@
             android:visibility="gone" />
 
         <!-- ================================================================ -->
-        <!-- SENTRY VIEW SWITCH: Câmeras ao vivo | Gravações                  -->
+        <!-- CAMERAS VIEW SWITCH: Câmeras ao vivo | Gravações                 -->
         <!-- ================================================================ -->
         <LinearLayout
             android:id="@+id/sentryViewSwitchRow"
@@ -124,7 +124,7 @@
         </LinearLayout>
 
         <!-- ================================================================ -->
-        <!-- MODE 1: LIVE CAMERAS (2×2 Quad + Focus) & REAL-TIME ANALYZER     -->
+        <!-- MODE 1: LIVE CAMERAS (Direct GPU 2×2 Quad + Focus) & DASHCAM     -->
         <!-- ================================================================ -->
         <LinearLayout
             android:id="@+id/sentryLiveArea"
@@ -136,12 +136,12 @@
             android:paddingTop="10dp"
             android:paddingBottom="10dp">
 
-            <!-- LEFT: Camera Stage (68%) -->
+            <!-- LEFT: Camera Stage (72%) -->
             <LinearLayout
                 android:id="@+id/cameraStageCard"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="0.67"
+                android:layout_weight="0.72"
                 android:background="@drawable/bg_ocean_glass_card"
                 android:orientation="vertical"
                 android:padding="12dp">
@@ -283,13 +283,20 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- Camera Viewport (either 2×2 grid OR single camera focus) -->
+                <!-- Camera Viewport: Layer 0 = OpenGL ES 2.0 NV21 Surface, Layer 1 = Transparent touchable labels/placeholders -->
                 <FrameLayout
+                    android:id="@+id/cameraViewportContainer"
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
                     android:layout_weight="1">
 
-                    <!-- 2×2 Quad Camera Grid -->
+                    <!-- Direct GPU NV21 renderer (2×2 quad or single focus, native FPS, zero JPEG) -->
+                    <br.com.songplus.companion.camera.AvmLivePreviewView
+                        android:id="@+id/avmLivePreview"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent" />
+
+                    <!-- 2×2 Quad Camera Overlay (touch targets + labels + standby placeholders) -->
                     <LinearLayout
                         android:id="@+id/cameraGridContainer"
                         android:layout_width="match_parent"
@@ -314,13 +321,6 @@
                                 android:background="@drawable/bg_sentry_viewport"
                                 android:clickable="true"
                                 android:focusable="true">
-
-                                <ImageView
-                                    android:id="@+id/ivCam1"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="match_parent"
-                                    android:contentDescription="Câmera frontal"
-                                    android:scaleType="centerCrop" />
 
                                 <LinearLayout
                                     android:id="@+id/camEmpty1"
@@ -360,21 +360,6 @@
                                     android:textColor="@color/ocean_ink"
                                     android:textSize="10.5sp"
                                     android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/tvCamMotion1"
-                                    style="@style/TextAppearance.SongPlus.MonoTelemetry"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_gravity="top|end"
-                                    android:layout_margin="8dp"
-                                    android:background="@drawable/bg_ocean_deep_pill"
-                                    android:paddingHorizontal="8dp"
-                                    android:paddingVertical="3dp"
-                                    android:text="0,0%"
-                                    android:textColor="@color/ocean_muted"
-                                    android:textSize="10.5sp"
-                                    android:textStyle="bold" />
                             </FrameLayout>
 
                             <!-- Cam 2: Traseira -->
@@ -388,13 +373,6 @@
                                 android:background="@drawable/bg_sentry_viewport"
                                 android:clickable="true"
                                 android:focusable="true">
-
-                                <ImageView
-                                    android:id="@+id/ivCam2"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="match_parent"
-                                    android:contentDescription="Câmera traseira"
-                                    android:scaleType="centerCrop" />
 
                                 <LinearLayout
                                     android:id="@+id/camEmpty2"
@@ -434,21 +412,6 @@
                                     android:textColor="@color/ocean_ink"
                                     android:textSize="10.5sp"
                                     android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/tvCamMotion2"
-                                    style="@style/TextAppearance.SongPlus.MonoTelemetry"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_gravity="top|end"
-                                    android:layout_margin="8dp"
-                                    android:background="@drawable/bg_ocean_deep_pill"
-                                    android:paddingHorizontal="8dp"
-                                    android:paddingVertical="3dp"
-                                    android:text="0,0%"
-                                    android:textColor="@color/ocean_muted"
-                                    android:textSize="10.5sp"
-                                    android:textStyle="bold" />
                             </FrameLayout>
                         </LinearLayout>
 
@@ -470,13 +433,6 @@
                                 android:background="@drawable/bg_sentry_viewport"
                                 android:clickable="true"
                                 android:focusable="true">
-
-                                <ImageView
-                                    android:id="@+id/ivCam3"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="match_parent"
-                                    android:contentDescription="Câmera esquerda"
-                                    android:scaleType="centerCrop" />
 
                                 <LinearLayout
                                     android:id="@+id/camEmpty3"
@@ -516,21 +472,6 @@
                                     android:textColor="@color/ocean_ink"
                                     android:textSize="10.5sp"
                                     android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/tvCamMotion3"
-                                    style="@style/TextAppearance.SongPlus.MonoTelemetry"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_gravity="top|end"
-                                    android:layout_margin="8dp"
-                                    android:background="@drawable/bg_ocean_deep_pill"
-                                    android:paddingHorizontal="8dp"
-                                    android:paddingVertical="3dp"
-                                    android:text="0,0%"
-                                    android:textColor="@color/ocean_muted"
-                                    android:textSize="10.5sp"
-                                    android:textStyle="bold" />
                             </FrameLayout>
 
                             <!-- Cam 4: Direita -->
@@ -544,13 +485,6 @@
                                 android:background="@drawable/bg_sentry_viewport"
                                 android:clickable="true"
                                 android:focusable="true">
-
-                                <ImageView
-                                    android:id="@+id/ivCam4"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="match_parent"
-                                    android:contentDescription="Câmera direita"
-                                    android:scaleType="centerCrop" />
 
                                 <LinearLayout
                                     android:id="@+id/camEmpty4"
@@ -590,39 +524,19 @@
                                     android:textColor="@color/ocean_ink"
                                     android:textSize="10.5sp"
                                     android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/tvCamMotion4"
-                                    style="@style/TextAppearance.SongPlus.MonoTelemetry"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_gravity="top|end"
-                                    android:layout_margin="8dp"
-                                    android:background="@drawable/bg_ocean_deep_pill"
-                                    android:paddingHorizontal="8dp"
-                                    android:paddingVertical="3dp"
-                                    android:text="0,0%"
-                                    android:textColor="@color/ocean_muted"
-                                    android:textSize="10.5sp"
-                                    android:textStyle="bold" />
                             </FrameLayout>
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- Single Camera Focus Container -->
+                    <!-- Single Camera Focus Overlay -->
                     <FrameLayout
                         android:id="@+id/cameraFocusContainer"
                         android:layout_width="match_parent"
                         android:layout_height="match_parent"
                         android:background="@drawable/bg_sentry_viewport"
+                        android:clickable="true"
+                        android:focusable="true"
                         android:visibility="gone">
-
-                        <ImageView
-                            android:id="@+id/ivCamFocus"
-                            android:layout_width="match_parent"
-                            android:layout_height="match_parent"
-                            android:contentDescription="Câmera em foco"
-                            android:scaleType="fitCenter" />
 
                         <TextView
                             android:id="@+id/tvCamFocusEmpty"
@@ -673,7 +587,7 @@
                             android:background="@drawable/bg_ocean_deep_pill"
                             android:paddingHorizontal="12dp"
                             android:paddingVertical="5dp"
-                            android:text="Movimento: 0,0% · toque para alternar grade"
+                            android:text="GPU ao vivo · toque na imagem para voltar"
                             android:textColor="@color/ocean_ink"
                             android:textSize="11sp" />
                     </FrameLayout>
@@ -713,12 +627,12 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- RIGHT: Analyzer & Sentry Controls Rail (33%) -->
+            <!-- RIGHT: Driving Dashcam Controls Rail (28%) -->
             <ScrollView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_marginStart="12dp"
-                android:layout_weight="0.33"
+                android:layout_weight="0.28"
                 android:fillViewport="true"
                 android:scrollbars="none">
 
@@ -727,14 +641,14 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical">
 
-                    <!-- Card 1: Modes & Recording Controls -->
+                    <!-- Card 1: Driving Loop Dashcam (D → P) -->
                     <LinearLayout
                         android:id="@+id/cardSentryModes"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:background="@drawable/bg_ocean_glass_card"
                         android:orientation="vertical"
-                        android:padding="12dp">
+                        android:padding="14dp">
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -747,7 +661,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="SENTRY &amp; DASHCAM"
+                                android:text="DASHCAM · LOOP (D → P)"
                                 android:textColor="@color/ocean_cyan" />
 
                             <TextView
@@ -764,28 +678,28 @@
                         </LinearLayout>
 
                         <Switch
-                            android:id="@+id/switchSentryMode"
-                            style="@style/Widget.SongPlus.Switch.Ocean"
-                            android:layout_width="match_parent"
-                            android:layout_height="38dp"
-                            android:layout_marginTop="4dp"
-                            android:minHeight="36dp"
-                            android:text="Modo Sentinela (detecção)"
-                            android:textSize="12.5sp" />
-
-                        <Switch
                             android:id="@+id/switchDashcamLoop"
                             style="@style/Widget.SongPlus.Switch.Ocean"
                             android:layout_width="match_parent"
-                            android:layout_height="38dp"
-                            android:minHeight="36dp"
-                            android:text="Dashcam contínua (loop)"
-                            android:textSize="12.5sp" />
+                            android:layout_height="42dp"
+                            android:layout_marginTop="6dp"
+                            android:minHeight="40dp"
+                            android:text="Gravar ao dirigir (D → P)"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:id="@+id/tvDashcamLoopHint"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Inicia automaticamente ao colocar em D e encerra ao voltar para P."
+                            android:textColor="@color/ocean_muted"
+                            android:textSize="11sp" />
 
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
+                            android:layout_marginTop="12dp"
                             android:orientation="horizontal">
 
                             <TextView
@@ -797,7 +711,7 @@
                                 android:clickable="true"
                                 android:focusable="true"
                                 android:gravity="center"
-                                android:text="● Salvar evento"
+                                android:text="● Proteger clipe"
                                 android:textColor="@color/ocean_deep"
                                 android:textSize="12sp"
                                 android:textStyle="bold" />
@@ -823,7 +737,7 @@
                             style="?android:attr/progressBarStyleHorizontal"
                             android:layout_width="match_parent"
                             android:layout_height="5dp"
-                            android:layout_marginTop="8dp"
+                            android:layout_marginTop="12dp"
                             android:max="100"
                             android:progress="0"
                             android:progressDrawable="@drawable/bg_ocean_seg_track" />
@@ -834,187 +748,28 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
-                            android:text="0,0 / 2048 MB · Corte SoC ≤ 20%"
+                            android:text="0,0 / 2048 MB · Seg. 3 min"
                             android:textColor="@color/ocean_muted"
                             android:textSize="10.5sp" />
                     </LinearLayout>
 
-                    <!-- Card 2: Real-Time Motion Analysis -->
+                    <!-- Card 2: Dashcam Recording Settings & Cleanup -->
                     <LinearLayout
-                        android:id="@+id/cardMotionAnalysis"
+                        android:id="@+id/cardDashcamConfig"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
+                        android:layout_marginTop="10dp"
                         android:background="@drawable/bg_ocean_glass_card"
                         android:orientation="vertical"
-                        android:padding="12dp">
+                        android:padding="14dp">
 
-                        <LinearLayout
+                        <TextView
+                            style="@style/TextAppearance.SongPlus.Eyebrow"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
+                            android:text="GRAVAÇÃO &amp; ARMAZENAMENTO"
+                            android:textColor="@color/ocean_mint" />
 
-                            <TextView
-                                style="@style/TextAppearance.SongPlus.Eyebrow"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="ANÁLISE DE MOVIMENTO"
-                                android:textColor="@color/ocean_mint" />
-
-                            <TextView
-                                android:id="@+id/tvMotionThresholdLabel"
-                                style="@style/TextAppearance.SongPlus.MonoTelemetry"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Limite 3,5%"
-                                android:textColor="@color/ocean_muted"
-                                android:textSize="10.5sp" />
-                        </LinearLayout>
-
-                        <!-- 4 compact motion bars -->
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="64dp"
-                                android:layout_height="wrap_content"
-                                android:text="Frontal"
-                                android:textColor="@color/ocean_ink"
-                                android:textSize="11.5sp" />
-
-                            <ProgressBar
-                                android:id="@+id/pbMotion1"
-                                style="?android:attr/progressBarStyleHorizontal"
-                                android:layout_width="0dp"
-                                android:layout_height="7dp"
-                                android:layout_marginHorizontal="8dp"
-                                android:layout_weight="1"
-                                android:max="100"
-                                android:progress="0" />
-
-                            <TextView
-                                android:id="@+id/tvMotionPct1"
-                                style="@style/TextAppearance.SongPlus.MonoTelemetry"
-                                android:layout_width="42dp"
-                                android:layout_height="wrap_content"
-                                android:gravity="end"
-                                android:text="0,0%"
-                                android:textColor="@color/ocean_muted"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="64dp"
-                                android:layout_height="wrap_content"
-                                android:text="Traseira"
-                                android:textColor="@color/ocean_ink"
-                                android:textSize="11.5sp" />
-
-                            <ProgressBar
-                                android:id="@+id/pbMotion2"
-                                style="?android:attr/progressBarStyleHorizontal"
-                                android:layout_width="0dp"
-                                android:layout_height="7dp"
-                                android:layout_marginHorizontal="8dp"
-                                android:layout_weight="1"
-                                android:max="100"
-                                android:progress="0" />
-
-                            <TextView
-                                android:id="@+id/tvMotionPct2"
-                                style="@style/TextAppearance.SongPlus.MonoTelemetry"
-                                android:layout_width="42dp"
-                                android:layout_height="wrap_content"
-                                android:gravity="end"
-                                android:text="0,0%"
-                                android:textColor="@color/ocean_muted"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="64dp"
-                                android:layout_height="wrap_content"
-                                android:text="Esquerda"
-                                android:textColor="@color/ocean_ink"
-                                android:textSize="11.5sp" />
-
-                            <ProgressBar
-                                android:id="@+id/pbMotion3"
-                                style="?android:attr/progressBarStyleHorizontal"
-                                android:layout_width="0dp"
-                                android:layout_height="7dp"
-                                android:layout_marginHorizontal="8dp"
-                                android:layout_weight="1"
-                                android:max="100"
-                                android:progress="0" />
-
-                            <TextView
-                                android:id="@+id/tvMotionPct3"
-                                style="@style/TextAppearance.SongPlus.MonoTelemetry"
-                                android:layout_width="42dp"
-                                android:layout_height="wrap_content"
-                                android:gravity="end"
-                                android:text="0,0%"
-                                android:textColor="@color/ocean_muted"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="64dp"
-                                android:layout_height="wrap_content"
-                                android:text="Direita"
-                                android:textColor="@color/ocean_ink"
-                                android:textSize="11.5sp" />
-
-                            <ProgressBar
-                                android:id="@+id/pbMotion4"
-                                style="?android:attr/progressBarStyleHorizontal"
-                                android:layout_width="0dp"
-                                android:layout_height="7dp"
-                                android:layout_marginHorizontal="8dp"
-                                android:layout_weight="1"
-                                android:max="100"
-                                android:progress="0" />
-
-                            <TextView
-                                android:id="@+id/tvMotionPct4"
-                                style="@style/TextAppearance.SongPlus.MonoTelemetry"
-                                android:layout_width="42dp"
-                                android:layout_height="wrap_content"
-                                android:gravity="end"
-                                android:text="0,0%"
-                                android:textColor="@color/ocean_muted"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <!-- Sensitivity presets -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -1022,133 +777,48 @@
                             android:orientation="horizontal">
 
                             <TextView
-                                android:id="@+id/btnSensHigh"
+                                android:id="@+id/btnSegmentMinutes"
                                 android:layout_width="0dp"
-                                android:layout_height="30dp"
-                                android:layout_weight="1"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:text="Alta"
-                                android:textSize="11sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnSensMedium"
-                                android:layout_width="0dp"
-                                android:layout_height="30dp"
-                                android:layout_marginStart="6dp"
-                                android:layout_weight="1"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:text="Média"
-                                android:textSize="11sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnSensLow"
-                                android:layout_width="0dp"
-                                android:layout_height="30dp"
-                                android:layout_marginStart="6dp"
-                                android:layout_weight="1"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:text="Baixa"
-                                android:textSize="11sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
-
-                        <!-- Min SoC & Clip duration chips -->
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:id="@+id/btnSentryMinSoc"
-                                android:layout_width="0dp"
-                                android:layout_height="30dp"
+                                android:layout_height="34dp"
                                 android:layout_weight="1"
                                 android:background="@drawable/bg_ocean_pill_ghost"
                                 android:clickable="true"
                                 android:focusable="true"
                                 android:gravity="center"
-                                android:text="Corte SoC ≤ 20%"
+                                android:text="Segmento: 3 min"
                                 android:textColor="@color/ocean_ink"
-                                android:textSize="10.5sp" />
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
 
                             <TextView
-                                android:id="@+id/btnSentryClipDuration"
+                                android:id="@+id/btnStorageQuota"
                                 android:layout_width="0dp"
-                                android:layout_height="30dp"
+                                android:layout_height="34dp"
                                 android:layout_marginStart="6dp"
                                 android:layout_weight="1"
                                 android:background="@drawable/bg_ocean_pill_ghost"
                                 android:clickable="true"
                                 android:focusable="true"
                                 android:gravity="center"
-                                android:text="Evento: 30s"
+                                android:text="Limite: 2 GB"
                                 android:textColor="@color/ocean_ink"
-                                android:textSize="10.5sp" />
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
                         </LinearLayout>
-                    </LinearLayout>
 
-                    <!-- Card 3: Live Events Log -->
-                    <LinearLayout
-                        android:id="@+id/cardMotionEvents"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:background="@drawable/bg_ocean_glass_card"
-                        android:orientation="vertical"
-                        android:padding="12dp">
-
-                        <LinearLayout
+                        <TextView
+                            android:id="@+id/btnDeleteAllClipsLive"
                             android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                style="@style/TextAppearance.SongPlus.Eyebrow"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="ALERTAS RECENTES"
-                                android:textColor="@color/obsidian_secondary" />
-
-                            <TextView
-                                android:id="@+id/btnClearEvents"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:paddingHorizontal="6dp"
-                                android:paddingVertical="2dp"
-                                android:text="Limpar"
-                                android:textColor="@color/ocean_muted"
-                                android:textSize="10.5sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:id="@+id/motionEventsList"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:id="@+id/tvNoMotionEvents"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:paddingVertical="6dp"
-                                android:text="Nenhum movimento detectado nesta sessão."
-                                android:textColor="@color/ocean_muted"
-                                android:textSize="11.5sp" />
-                        </LinearLayout>
+                            android:layout_height="36dp"
+                            android:layout_marginTop="10dp"
+                            android:background="@drawable/bg_ocean_pill_ghost"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="Apagar todos os vídeos"
+                            android:textColor="@color/obsidian_error"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
                 </LinearLayout>
             </ScrollView>
@@ -1361,7 +1031,8 @@
                         android:clickable="true"
                         android:focusable="true"
                         android:gravity="center"
-                        android:paddingHorizontal="12dp"
+                        android:maxLines="1"
+                        android:paddingHorizontal="14dp"
                         android:text="Proteger"
                         android:textColor="@color/obsidian_secondary"
                         android:textSize="11.5sp"
@@ -1376,7 +1047,8 @@
                         android:clickable="true"
                         android:focusable="true"
                         android:gravity="center"
-                        android:paddingHorizontal="12dp"
+                        android:maxLines="1"
+                        android:paddingHorizontal="13dp"
                         android:text="Enviar"
                         android:textColor="@color/ocean_ink"
                         android:textSize="11.5sp" />
@@ -1390,7 +1062,8 @@
                         android:clickable="true"
                         android:focusable="true"
                         android:gravity="center"
-                        android:paddingHorizontal="12dp"
+                        android:maxLines="1"
+                        android:paddingHorizontal="13dp"
                         android:text="Externo"
                         android:textColor="@color/ocean_ink"
                         android:textSize="11.5sp" />
@@ -1404,7 +1077,8 @@
                         android:clickable="true"
                         android:focusable="true"
                         android:gravity="center"
-                        android:paddingHorizontal="12dp"
+                        android:maxLines="1"
+                        android:paddingHorizontal="14dp"
                         android:text="Excluir"
                         android:textColor="@color/obsidian_error"
                         android:textSize="11.5sp"
@@ -1434,20 +1108,38 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:maxLines="1"
                         android:text="Gravações (0)"
                         android:textColor="@color/ocean_ink"
-                        android:textSize="14sp"
+                        android:textSize="13.5sp"
                         android:textStyle="bold" />
 
                     <TextView
-                        android:id="@+id/btnPruneLoops"
+                        android:id="@+id/btnDeleteAllClipsLibrary"
                         android:layout_width="wrap_content"
                         android:layout_height="30dp"
                         android:background="@drawable/bg_ocean_pill_ghost"
                         android:clickable="true"
                         android:focusable="true"
                         android:gravity="center"
-                        android:paddingHorizontal="11dp"
+                        android:maxLines="1"
+                        android:paddingHorizontal="13dp"
+                        android:text="Apagar tudo"
+                        android:textColor="@color/obsidian_error"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnPruneLoops"
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
+                        android:layout_marginStart="6dp"
+                        android:background="@drawable/bg_ocean_pill_ghost"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:paddingHorizontal="12dp"
                         android:text="Limpar loop"
                         android:textColor="@color/ocean_muted"
                         android:textSize="11sp"
@@ -1462,7 +1154,8 @@
                         android:clickable="true"
                         android:focusable="true"
                         android:gravity="center"
-                        android:paddingHorizontal="11dp"
+                        android:maxLines="1"
+                        android:paddingHorizontal="12dp"
                         android:text="Atualizar"
                         android:textColor="@color/ocean_cyan"
                         android:textSize="11sp"
@@ -1479,7 +1172,7 @@
                     android:textColor="@color/ocean_muted"
                     android:textSize="11sp" />
 
-                <!-- Filter pills: Todas | Sentinela | Loop -->
+                <!-- Filter pills: Todas | Protegidos | Loop -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -1507,7 +1200,7 @@
                         android:clickable="true"
                         android:focusable="true"
                         android:gravity="center"
-                        android:text="Sentinela"
+                        android:text="Protegidos"
                         android:textSize="11.5sp"
                         android:textStyle="bold" />
 
