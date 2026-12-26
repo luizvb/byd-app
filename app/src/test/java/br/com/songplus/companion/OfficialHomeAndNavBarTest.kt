@@ -171,6 +171,9 @@ class OfficialHomeAndNavBarTest {
         prefs.pauseHomeInterceptUntilMs = 0L
         assertTrue(SongPlusAccessibilityService.shouldLaunchOnServiceConnect(prefs, "", 10_000L))
         assertTrue(
+            SongPlusAccessibilityService.shouldLaunchOnServiceConnect(prefs, "com.android.systemui", 10_000L)
+        )
+        assertTrue(
             SongPlusAccessibilityService.shouldLaunchOnServiceConnect(prefs, "com.byd.wallpaperhome", 10_000L)
         )
         assertFalse(
@@ -178,6 +181,9 @@ class OfficialHomeAndNavBarTest {
         )
         prefs.autoLaunchSplitOnBoot = true
         assertFalse(SongPlusAccessibilityService.shouldLaunchOnServiceConnect(prefs, "", 10_000L))
+        assertFalse(
+            SongPlusAccessibilityService.shouldLaunchOnServiceConnect(prefs, "com.android.systemui", 10_000L)
+        )
         assertTrue(
             SongPlusAccessibilityService.shouldLaunchOnServiceConnect(prefs, "com.byd.wallpaperhome", 10_000L)
         )
@@ -186,6 +192,31 @@ class OfficialHomeAndNavBarTest {
             "am start -n br.com.songplus.companion/br.com.songplus.companion.launcher.LauncherActivity",
             OfficialHomeManager.buildLaunchCockpitAdbCommand()
         )
+        assertTrue(
+            OfficialHomeManager.isAdbLaunchSuccessful(
+                0,
+                "Starting: Intent { cmp=br.com.songplus.companion/.launcher.LauncherActivity }"
+            )
+        )
+        assertTrue(
+            OfficialHomeManager.isAdbLaunchSuccessful(
+                0,
+                "Warning: Activity not started, its current task has been brought to the front"
+            )
+        )
+        assertFalse(
+            OfficialHomeManager.isAdbLaunchSuccessful(
+                0,
+                "Error type 3: Activity class does not exist."
+            )
+        )
+        assertFalse(
+            OfficialHomeManager.isAdbLaunchSuccessful(
+                0,
+                "SecurityException: Permission Denial: starting Intent"
+            )
+        )
+        assertFalse(OfficialHomeManager.isAdbLaunchSuccessful(1, ""))
         val launchIntent = OfficialHomeManager.createLaunchCockpitIntent(context)
         assertEquals(LauncherActivity::class.java.name, launchIntent.component?.className)
     }
@@ -211,6 +242,28 @@ class OfficialHomeAndNavBarTest {
     }
 
     @Test
+    fun bootReceiver_restartsCompanionServiceOnPackageReplacedWithActionStart() {
+        val shadowApp = org.robolectric.Shadows.shadowOf(context as android.app.Application)
+        shadowApp.clearStartedServices()
+
+        val receiver = br.com.songplus.companion.receiver.BootReceiver()
+        receiver.onReceive(context, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+        assertEquals(null, shadowApp.nextStartedService)
+
+        prefs.autoOpenCockpitOnBoot = true
+        receiver.onReceive(context, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+        val started = shadowApp.nextStartedService
+        assertEquals(
+            br.com.songplus.companion.service.CompanionService::class.java.name,
+            started?.component?.className
+        )
+        assertEquals(
+            br.com.songplus.companion.service.CompanionService.ACTION_START,
+            started?.action
+        )
+    }
+
+    @Test
     fun settingsSwitch_autoOpenCockpitPersistsPreference() {
         prefs.autoOpenCockpitOnBoot = false
         val controller = Robolectric.buildActivity(br.com.songplus.companion.ui.MainActivity::class.java).setup()
@@ -223,6 +276,30 @@ class OfficialHomeAndNavBarTest {
         assertTrue(prefs.autoOpenCockpitOnBoot)
         toggle.performClick()
         assertFalse(prefs.autoOpenCockpitOnBoot)
+    }
+
+    @Test
+    fun settingsSwitch_homeInterceptorReEnablesAutoOpenAfterRestore() {
+        prefs.autoOpenCockpitOnBoot = false
+        prefs.homeButtonInterceptEnabled = false
+        prefs.pauseHomeInterceptUntilMs = System.currentTimeMillis() + 30_000L
+
+        val controller = Robolectric.buildActivity(br.com.songplus.companion.ui.MainActivity::class.java).setup()
+        val activity = controller.get()
+        val homeToggle = activity.findViewById<com.google.android.material.switchmaterial.SwitchMaterial>(
+            R.id.switchHomeInterceptor
+        )
+        val autoOpenToggle = activity.findViewById<com.google.android.material.switchmaterial.SwitchMaterial>(
+            R.id.switchAutoOpenCockpit
+        )
+
+        assertFalse(homeToggle.isChecked)
+        assertFalse(autoOpenToggle.isChecked)
+        homeToggle.performClick()
+        assertTrue(prefs.homeButtonInterceptEnabled)
+        assertTrue(prefs.autoOpenCockpitOnBoot)
+        assertTrue(autoOpenToggle.isChecked)
+        assertEquals(0L, prefs.pauseHomeInterceptUntilMs)
     }
 
     @Test

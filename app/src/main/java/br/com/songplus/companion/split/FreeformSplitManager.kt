@@ -159,6 +159,7 @@ class FreeformSplitManager(
         val YOUTUBE_CANDIDATES = listOf(
             "app.revanced.android.youtube",
             "app.rvx.android.youtube",
+            "app.morphe.android.youtube",
             "com.google.android.youtube",
             "com.vanced.android.youtube"
         )

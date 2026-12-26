@@ -126,24 +126,58 @@ class CockpitThemeTest {
     }
 
     @Test
-    fun oceanThemeSwitchesBetweenParkedAndRoadModeOnGearD() {
+    fun oceanThemeKeepsSamePageAndWidgetsForPAndD() {
         val oceanActivity = Robolectric.buildActivity(LauncherActivity::class.java).setup().get()
         val parkedOverlay = oceanActivity.findViewById<View>(R.id.oceanParkedOverlay)
         val roadOverlay = oceanActivity.findViewById<View>(R.id.oceanRoadOverlay)
+        val wazeCard = oceanActivity.findViewById<View>(R.id.cardOceanWazeWidget)
+        val ytCard = oceanActivity.findViewById<View>(R.id.cardOceanYouTubeWidget)
+        val gearBadge = oceanActivity.findViewById<TextView>(R.id.btnOceanParkedGearStatus)
 
-        // Starts in P -> Parked overlay visible, Road overlay hidden
+        // Starts in P -> Unified Cockpit visible, old Road overlay hidden, both home widgets visible
         assertEquals(View.VISIBLE, parkedOverlay.visibility)
         assertEquals(View.GONE, roadOverlay.visibility)
+        assertEquals(View.VISIBLE, wazeCard.visibility)
+        assertEquals(View.VISIBLE, ytCard.visibility)
+        assertEquals("P · Widgets", gearBadge.text.toString())
 
-        // Shift/toggle to D -> Road Mode overlay visible, Parked overlay hidden
-        oceanActivity.findViewById<View>(R.id.btnOceanParkedGearStatus).performClick()
-        assertEquals(View.GONE, parkedOverlay.visibility)
-        assertEquals(View.VISIBLE, roadOverlay.visibility)
+        // Shift to D via DRIVING context -> SAME page & widgets remain visible, gear badge reflects D
+        oceanActivity.findViewById<View>(R.id.btnOceanNavWidgets).performClick()
+        oceanActivity.findViewById<View>(R.id.tabDriving).performClick()
+        oceanActivity.findViewById<View>(R.id.btnOceanNavCockpit).performClick()
 
-        // Toggle back to P via Road gear badge -> Parked overlay restored
-        oceanActivity.findViewById<View>(R.id.btnOceanRoadGearBadge).performClick()
         assertEquals(View.VISIBLE, parkedOverlay.visibility)
         assertEquals(View.GONE, roadOverlay.visibility)
+        assertEquals(View.VISIBLE, wazeCard.visibility)
+        assertEquals(View.VISIBLE, ytCard.visibility)
+        assertEquals("D · Widgets", gearBadge.text.toString())
+
+        // Hiding widgets persists and updates visibility immediately on resume
+        prefs.oceanShowWazeWidget = false
+        prefs.oceanShowYouTubeWidget = false
+        val hiddenActivity = Robolectric.buildActivity(LauncherActivity::class.java).setup().get()
+        assertEquals(View.GONE, hiddenActivity.findViewById<View>(R.id.cardOceanWazeWidget).visibility)
+        assertEquals(View.GONE, hiddenActivity.findViewById<View>(R.id.cardOceanYouTubeWidget).visibility)
+
+        // Only Waze enabled
+        prefs.oceanShowWazeWidget = true
+        val wazeOnlyActivity = Robolectric.buildActivity(LauncherActivity::class.java).setup().get()
+        assertEquals(View.VISIBLE, wazeOnlyActivity.findViewById<View>(R.id.cardOceanWazeWidget).visibility)
+        assertEquals(View.GONE, wazeOnlyActivity.findViewById<View>(R.id.cardOceanYouTubeWidget).visibility)
+    }
+
+    @Test
+    fun backupExportImportPreservesOceanHomeWidgets() {
+        prefs.oceanShowWazeWidget = false
+        prefs.oceanShowYouTubeWidget = true
+        val exported = prefs.exportRawMap()
+
+        prefs.oceanShowWazeWidget = true
+        prefs.oceanShowYouTubeWidget = false
+        prefs.importRawMap(exported)
+
+        assertEquals(false, prefs.oceanShowWazeWidget)
+        assertEquals(true, prefs.oceanShowYouTubeWidget)
     }
 
     @Test

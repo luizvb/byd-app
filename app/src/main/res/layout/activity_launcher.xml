@@ -561,211 +561,645 @@
                         android:layout_height="1dp"
                         android:layout_weight="1" />
 
-                    <!-- Top-Right: Compact Drive Mode & Regen Pod -->
+                    <!-- Top-Right Column: Propulsion DM-i + Fast-Access Waze & YouTube Widgets -->
                     <LinearLayout
-                        android:id="@+id/cardOceanDrive"
+                        android:id="@+id/oceanRightColumn"
                         android:layout_width="304dp"
                         android:layout_height="wrap_content"
-                        android:background="@drawable/bg_ocean_glass_card"
-                        android:orientation="vertical"
-                        android:padding="16dp">
+                        android:orientation="vertical">
 
+                        <!-- Compact Drive Mode & Regen Pod -->
                         <LinearLayout
+                            android:id="@+id/cardOceanDrive"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:letterSpacing="0.08"
-                                android:maxLines="1"
-                                android:text="PROPULSÃO DM-I"
-                                android:textColor="@color/ocean_mint"
-                                android:textSize="10.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnOceanParkedGearStatus"
-                                android:layout_width="wrap_content"
-                                android:layout_height="24dp"
-                                android:layout_marginEnd="8dp"
-                                android:background="@drawable/bg_ocean_badge_cyan"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:fontFamily="monospace"
-                                android:fontFeatureSettings="tnum"
-                                android:gravity="center"
-                                android:maxLines="1"
-                                android:paddingHorizontal="8dp"
-                                android:text="P · Estrada"
-                                android:textColor="@color/ocean_cyan"
-                                android:textSize="10sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvOceanBattery12v"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:fontFamily="monospace"
-                                android:fontFeatureSettings="tnum"
-                                android:maxLines="1"
-                                android:text="12V: 13,7V"
-                                android:textColor="@color/ocean_muted"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:id="@+id/btnOceanEco"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_ocean_btn_cyan"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:maxLines="1"
-                                android:text="Eco"
-                                android:textColor="@color/ocean_deep"
-                                android:textSize="12sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnOceanNormal"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_ocean_btn_ghost"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:maxLines="1"
-                                android:text="Normal"
-                                android:textColor="@color/ocean_ink"
-                                android:textSize="12sp" />
-
-                            <TextView
-                                android:id="@+id/btnOceanSport"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_ocean_btn_ghost"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:maxLines="1"
-                                android:text="Sport"
-                                android:textColor="@color/ocean_ink"
-                                android:textSize="12sp" />
-
-                            <TextView
-                                android:id="@+id/btnOceanSnow"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_ocean_btn_ghost"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:maxLines="1"
-                                android:text="Neve"
-                                android:textColor="@color/ocean_ink"
-                                android:textSize="12sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:baselineAligned="false"
-                            android:orientation="horizontal">
+                            android:background="@drawable/bg_ocean_glass_card"
+                            android:orientation="vertical"
+                            android:padding="14dp">
 
                             <LinearLayout
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_ocean_seg_track"
-                                android:orientation="horizontal"
-                                android:padding="3dp">
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
 
                                 <TextView
-                                    android:id="@+id/btnOceanEv"
                                     android:layout_width="0dp"
-                                    android:layout_height="match_parent"
+                                    android:layout_height="wrap_content"
                                     android:layout_weight="1"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:gravity="center"
+                                    android:letterSpacing="0.08"
                                     android:maxLines="1"
-                                    android:text="EV"
-                                    android:textColor="@color/ocean_muted"
-                                    android:textSize="12sp" />
-
-                                <TextView
-                                    android:id="@+id/btnOceanHev"
-                                    android:layout_width="0dp"
-                                    android:layout_height="match_parent"
-                                    android:layout_weight="1"
-                                    android:background="@drawable/bg_ocean_btn_mint"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:gravity="center"
-                                    android:maxLines="1"
-                                    android:text="HEV"
-                                    android:textColor="@color/ocean_deep"
-                                    android:textSize="12sp"
+                                    android:text="PROPULSÃO DM-I"
+                                    android:textColor="@color/ocean_mint"
+                                    android:textSize="10.5sp"
                                     android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/btnOceanParkedGearStatus"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="24dp"
+                                    android:layout_marginEnd="6dp"
+                                    android:background="@drawable/bg_ocean_badge_cyan"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:fontFamily="monospace"
+                                    android:fontFeatureSettings="tnum"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:paddingHorizontal="8dp"
+                                    android:text="P · Widgets"
+                                    android:textColor="@color/ocean_cyan"
+                                    android:textSize="10sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvOceanBattery12v"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:fontFamily="monospace"
+                                    android:fontFeatureSettings="tnum"
+                                    android:maxLines="1"
+                                    android:text="12V: 13,7V"
+                                    android:textColor="@color/ocean_muted"
+                                    android:textSize="10.5sp" />
                             </LinearLayout>
 
                             <LinearLayout
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_ocean_seg_track"
-                                android:orientation="horizontal"
-                                android:padding="3dp">
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:orientation="horizontal">
 
                                 <TextView
-                                    android:id="@+id/btnOceanRegenStd"
+                                    android:id="@+id/btnOceanEco"
                                     android:layout_width="0dp"
-                                    android:layout_height="match_parent"
+                                    android:layout_height="36dp"
+                                    android:layout_marginEnd="6dp"
                                     android:layout_weight="1"
+                                    android:background="@drawable/bg_ocean_btn_cyan"
                                     android:clickable="true"
                                     android:focusable="true"
                                     android:gravity="center"
                                     android:maxLines="1"
-                                    android:text="Padrão"
-                                    android:textColor="@color/ocean_muted"
-                                    android:textSize="12sp" />
-
-                                <TextView
-                                    android:id="@+id/btnOceanRegenHigh"
-                                    android:layout_width="0dp"
-                                    android:layout_height="match_parent"
-                                    android:layout_weight="1"
-                                    android:background="@drawable/bg_ocean_btn_mint"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:gravity="center"
-                                    android:maxLines="1"
-                                    android:text="Alto"
+                                    android:text="Eco"
                                     android:textColor="@color/ocean_deep"
                                     android:textSize="12sp"
                                     android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/btnOceanNormal"
+                                    android:layout_width="0dp"
+                                    android:layout_height="36dp"
+                                    android:layout_marginEnd="6dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_ocean_btn_ghost"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:text="Normal"
+                                    android:textColor="@color/ocean_ink"
+                                    android:textSize="12sp" />
+
+                                <TextView
+                                    android:id="@+id/btnOceanSport"
+                                    android:layout_width="0dp"
+                                    android:layout_height="36dp"
+                                    android:layout_marginEnd="6dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_ocean_btn_ghost"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:text="Sport"
+                                    android:textColor="@color/ocean_ink"
+                                    android:textSize="12sp" />
+
+                                <TextView
+                                    android:id="@+id/btnOceanSnow"
+                                    android:layout_width="0dp"
+                                    android:layout_height="36dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_ocean_btn_ghost"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:text="Neve"
+                                    android:textColor="@color/ocean_ink"
+                                    android:textSize="12sp" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="7dp"
+                                android:baselineAligned="false"
+                                android:orientation="horizontal">
+
+                                <LinearLayout
+                                    android:layout_width="0dp"
+                                    android:layout_height="36dp"
+                                    android:layout_marginEnd="6dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_ocean_seg_track"
+                                    android:orientation="horizontal"
+                                    android:padding="3dp">
+
+                                    <TextView
+                                        android:id="@+id/btnOceanEv"
+                                        android:layout_width="0dp"
+                                        android:layout_height="match_parent"
+                                        android:layout_weight="1"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:gravity="center"
+                                        android:maxLines="1"
+                                        android:text="EV"
+                                        android:textColor="@color/ocean_muted"
+                                        android:textSize="12sp" />
+
+                                    <TextView
+                                        android:id="@+id/btnOceanHev"
+                                        android:layout_width="0dp"
+                                        android:layout_height="match_parent"
+                                        android:layout_weight="1"
+                                        android:background="@drawable/bg_ocean_btn_mint"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:gravity="center"
+                                        android:maxLines="1"
+                                        android:text="HEV"
+                                        android:textColor="@color/ocean_deep"
+                                        android:textSize="12sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
+
+                                <LinearLayout
+                                    android:layout_width="0dp"
+                                    android:layout_height="36dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_ocean_seg_track"
+                                    android:orientation="horizontal"
+                                    android:padding="3dp">
+
+                                    <TextView
+                                        android:id="@+id/btnOceanRegenStd"
+                                        android:layout_width="0dp"
+                                        android:layout_height="match_parent"
+                                        android:layout_weight="1"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:gravity="center"
+                                        android:maxLines="1"
+                                        android:text="Padrão"
+                                        android:textColor="@color/ocean_muted"
+                                        android:textSize="12sp" />
+
+                                    <TextView
+                                        android:id="@+id/btnOceanRegenHigh"
+                                        android:layout_width="0dp"
+                                        android:layout_height="match_parent"
+                                        android:layout_weight="1"
+                                        android:background="@drawable/bg_ocean_btn_mint"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:gravity="center"
+                                        android:maxLines="1"
+                                        android:text="Alto"
+                                        android:textColor="@color/ocean_deep"
+                                        android:textSize="12sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <!-- Fast-Access Widget: Waze -->
+                        <LinearLayout
+                            android:id="@+id/cardOceanWazeWidget"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:background="@drawable/bg_ocean_glass_card"
+                            android:orientation="vertical"
+                            android:padding="12dp">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <ImageView
+                                    android:layout_width="26dp"
+                                    android:layout_height="26dp"
+                                    android:background="@drawable/bg_ocean_widget_icon_cyan"
+                                    android:contentDescription="Waze"
+                                    android:padding="6dp"
+                                    android:src="@drawable/ic_navigation"
+                                    android:tint="@color/ocean_cyan" />
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="8dp"
+                                    android:layout_weight="1"
+                                    android:letterSpacing="0.08"
+                                    android:maxLines="1"
+                                    android:text="WAZE"
+                                    android:textColor="@color/ocean_cyan"
+                                    android:textSize="10.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvOceanWazeEta"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="6dp"
+                                    android:fontFamily="monospace"
+                                    android:fontFeatureSettings="tnum"
+                                    android:maxLines="1"
+                                    android:text="Rotas rápidas"
+                                    android:textColor="@color/ocean_mint"
+                                    android:textSize="10.5sp" />
+
+                                <LinearLayout
+                                    android:id="@+id/btnOceanWazeOpen"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="26dp"
+                                    android:background="@drawable/bg_ocean_pill_ghost"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal"
+                                    android:paddingHorizontal="9dp">
+
+                                    <TextView
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:maxLines="1"
+                                        android:text="Abrir"
+                                        android:textColor="@color/ocean_ink"
+                                        android:textSize="11sp"
+                                        android:textStyle="bold" />
+
+                                    <ImageView
+                                        android:layout_width="13dp"
+                                        android:layout_height="13dp"
+                                        android:layout_marginStart="4dp"
+                                        android:contentDescription="Abrir Waze"
+                                        android:src="@drawable/ic_open_in_new"
+                                        android:tint="@color/ocean_cyan" />
+                                </LinearLayout>
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:id="@+id/btnOceanWazeRouteBox"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:background="@drawable/bg_ocean_btn_ghost_sm"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal"
+                                android:paddingHorizontal="9dp"
+                                android:paddingVertical="7dp">
+
+                                <ImageView
+                                    android:layout_width="32dp"
+                                    android:layout_height="32dp"
+                                    android:background="@drawable/bg_ocean_btn_cyan_sm"
+                                    android:contentDescription="Direção"
+                                    android:padding="6dp"
+                                    android:src="@drawable/ic_turn_right"
+                                    android:tint="@color/ocean_deep" />
+
+                                <LinearLayout
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="9dp"
+                                    android:layout_weight="1"
+                                    android:orientation="vertical">
+
+                                    <TextView
+                                        android:id="@+id/tvOceanWazeDest"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:ellipsize="end"
+                                        android:maxLines="1"
+                                        android:text="Para onde vamos?"
+                                        android:textColor="@color/ocean_ink"
+                                        android:textSize="12.5sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/tvOceanWazeTurn"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="1dp"
+                                        android:ellipsize="end"
+                                        android:maxLines="1"
+                                        android:text="Toque para abrir o Waze ao vivo"
+                                        android:textColor="@color/ocean_muted"
+                                        android:textSize="10.5sp" />
+                                </LinearLayout>
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="32dp"
+                                android:layout_marginTop="8dp"
+                                android:baselineAligned="false"
+                                android:orientation="horizontal">
+
+                                <LinearLayout
+                                    android:id="@+id/btnOceanWazeHome"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_marginEnd="6dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_ocean_btn_ghost_sm"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:orientation="horizontal"
+                                    android:paddingHorizontal="6dp">
+
+                                    <ImageView
+                                        android:layout_width="13dp"
+                                        android:layout_height="13dp"
+                                        android:contentDescription="Casa"
+                                        android:src="@drawable/ic_nav_home"
+                                        android:tint="@color/ocean_cyan" />
+
+                                    <TextView
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="4dp"
+                                        android:maxLines="1"
+                                        android:text="Casa"
+                                        android:textColor="@color/ocean_ink"
+                                        android:textSize="11sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
+
+                                <LinearLayout
+                                    android:id="@+id/btnOceanWazeWork"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_marginEnd="6dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_ocean_btn_ghost_sm"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:orientation="horizontal"
+                                    android:paddingHorizontal="6dp">
+
+                                    <ImageView
+                                        android:layout_width="13dp"
+                                        android:layout_height="13dp"
+                                        android:contentDescription="Trabalho"
+                                        android:src="@drawable/ic_work"
+                                        android:tint="@color/ocean_cyan" />
+
+                                    <TextView
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="4dp"
+                                        android:maxLines="1"
+                                        android:text="Trabalho"
+                                        android:textColor="@color/ocean_ink"
+                                        android:textSize="11sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
+
+                                <LinearLayout
+                                    android:id="@+id/btnOceanWazeCharge"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_ocean_btn_ghost_sm"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:orientation="horizontal"
+                                    android:paddingHorizontal="6dp">
+
+                                    <ImageView
+                                        android:layout_width="13dp"
+                                        android:layout_height="13dp"
+                                        android:contentDescription="Carga"
+                                        android:src="@drawable/ic_ev_station"
+                                        android:tint="@color/ocean_mint" />
+
+                                    <TextView
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="4dp"
+                                        android:maxLines="1"
+                                        android:text="Carga"
+                                        android:textColor="@color/ocean_ink"
+                                        android:textSize="11sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <!-- Fast-Access Widget: YouTube -->
+                        <LinearLayout
+                            android:id="@+id/cardOceanYouTubeWidget"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:background="@drawable/bg_ocean_glass_card"
+                            android:orientation="vertical"
+                            android:padding="12dp">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <ImageView
+                                    android:layout_width="26dp"
+                                    android:layout_height="26dp"
+                                    android:background="@drawable/bg_ocean_widget_icon_rose"
+                                    android:contentDescription="YouTube"
+                                    android:padding="6dp"
+                                    android:src="@drawable/ic_smart_display"
+                                    android:tint="@color/ocean_rose" />
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="8dp"
+                                    android:layout_weight="1"
+                                    android:letterSpacing="0.08"
+                                    android:maxLines="1"
+                                    android:text="YOUTUBE"
+                                    android:textColor="@color/ocean_rose_light"
+                                    android:textSize="10.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvOceanYtAppBadge"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="6dp"
+                                    android:fontFamily="monospace"
+                                    android:maxLines="1"
+                                    android:text="ReVanced"
+                                    android:textColor="@color/ocean_muted"
+                                    android:textSize="10.5sp" />
+
+                                <LinearLayout
+                                    android:id="@+id/btnOceanYtOpen"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="26dp"
+                                    android:background="@drawable/bg_ocean_pill_ghost"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal"
+                                    android:paddingHorizontal="9dp">
+
+                                    <TextView
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:maxLines="1"
+                                        android:text="Abrir"
+                                        android:textColor="@color/ocean_ink"
+                                        android:textSize="11sp"
+                                        android:textStyle="bold" />
+
+                                    <ImageView
+                                        android:layout_width="13dp"
+                                        android:layout_height="13dp"
+                                        android:layout_marginStart="4dp"
+                                        android:contentDescription="Abrir YouTube"
+                                        android:src="@drawable/ic_open_in_new"
+                                        android:tint="@color/ocean_rose_light" />
+                                </LinearLayout>
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="9dp"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <ImageView
+                                    android:layout_width="42dp"
+                                    android:layout_height="36dp"
+                                    android:background="@drawable/bg_ocean_yt_art"
+                                    android:contentDescription="Mídia"
+                                    android:padding="9dp"
+                                    android:src="@drawable/ic_music_note"
+                                    android:tint="@color/ocean_ink" />
+
+                                <LinearLayout
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="9dp"
+                                    android:layout_marginEnd="6dp"
+                                    android:layout_weight="1"
+                                    android:orientation="vertical">
+
+                                    <TextView
+                                        android:id="@+id/tvOceanYtTitle"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:ellipsize="end"
+                                        android:maxLines="1"
+                                        android:text="YouTube ReVanced"
+                                        android:textColor="@color/ocean_ink"
+                                        android:textSize="12sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/tvOceanYtMeta"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="1dp"
+                                        android:ellipsize="end"
+                                        android:maxLines="1"
+                                        android:text="Toque play ou Abrir"
+                                        android:textColor="@color/ocean_muted"
+                                        android:textSize="10.5sp" />
+                                </LinearLayout>
+
+                                <ImageView
+                                    android:id="@+id/btnOceanYtPrev"
+                                    android:layout_width="30dp"
+                                    android:layout_height="30dp"
+                                    android:background="@drawable/bg_ocean_pill_ghost"
+                                    android:clickable="true"
+                                    android:contentDescription="Faixa anterior"
+                                    android:focusable="true"
+                                    android:padding="7dp"
+                                    android:src="@drawable/ic_skip_previous"
+                                    android:tint="@color/ocean_ink" />
+
+                                <FrameLayout
+                                    android:id="@+id/btnOceanYtPlayPause"
+                                    android:layout_width="32dp"
+                                    android:layout_height="32dp"
+                                    android:layout_marginHorizontal="4dp"
+                                    android:background="@drawable/bg_ocean_pill_cyan"
+                                    android:clickable="true"
+                                    android:contentDescription="Reproduzir ou pausar"
+                                    android:focusable="true">
+
+                                    <ImageView
+                                        android:id="@+id/ivOceanYtPlayPause"
+                                        android:layout_width="16dp"
+                                        android:layout_height="16dp"
+                                        android:layout_gravity="center"
+                                        android:contentDescription="Reproduzir ou pausar"
+                                        android:src="@drawable/ic_play_arrow"
+                                        android:tint="@color/ocean_deep" />
+                                </FrameLayout>
+
+                                <ImageView
+                                    android:id="@+id/btnOceanYtNext"
+                                    android:layout_width="30dp"
+                                    android:layout_height="30dp"
+                                    android:background="@drawable/bg_ocean_pill_ghost"
+                                    android:clickable="true"
+                                    android:contentDescription="Próxima faixa"
+                                    android:focusable="true"
+                                    android:padding="7dp"
+                                    android:src="@drawable/ic_skip_next"
+                                    android:tint="@color/ocean_ink" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="4dp"
+                                android:layout_marginTop="9dp"
+                                android:background="@drawable/bg_ocean_pill_ghost"
+                                android:orientation="horizontal">
+
+                                <View
+                                    android:id="@+id/barOceanYtProgress"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="33"
+                                    android:background="@drawable/bg_ocean_yt_progress" />
+
+                                <View
+                                    android:id="@+id/barOceanYtEmpty"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="67"
+                                    android:background="@android:color/transparent" />
                             </LinearLayout>
                         </LinearLayout>
                     </LinearLayout>

@@ -60,4 +60,9 @@
     <color name="ocean_surface_pill">#1AFFFFFF</color>
     <color name="ocean_surface_track">#0DFFFFFF</color>
     <color name="ocean_divider">#33FFFFFF</color>
+    <color name="ocean_rose">#FB7185</color>
+    <color name="ocean_rose_light">#FDA4AF</color>
+    <color name="ocean_rose_badge">#33F43F5E</color>
+    <color name="ocean_preset_active_bg">#4022D3EE</color>
+    <color name="ocean_preset_active_border">#6622D3EE</color>
 </resources>

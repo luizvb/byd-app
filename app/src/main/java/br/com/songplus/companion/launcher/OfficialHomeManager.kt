@@ -125,6 +125,14 @@ object OfficialHomeManager {
     fun buildLaunchCockpitAdbCommand(): String =
         "am start -n $LAUNCHER_COMPONENT"
 
+    fun isAdbLaunchSuccessful(exitCode: Int, output: String, error: String = ""): Boolean {
+        if (exitCode != 0) return false
+        val combined = "$output\n$error".lowercase()
+        return !combined.contains("error") &&
+            !combined.contains("exception") &&
+            !combined.contains("permission denial")
+    }
+
     fun canAutoOpenCockpitNow(prefs: AppPrefs, nowMs: Long = System.currentTimeMillis()): Boolean =
         prefs.autoOpenCockpitOnBoot && nowMs >= prefs.pauseHomeInterceptUntilMs
 

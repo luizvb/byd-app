@@ -6,10 +6,12 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.IBinder
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.LinearLayout
@@ -44,6 +46,7 @@ import br.com.songplus.companion.extras.VoiceCommandRouter
 import br.com.songplus.companion.overlay.SystemNavBarController
 import br.com.songplus.companion.service.CompanionService
 import br.com.songplus.companion.split.FreeformSplitManager
+import br.com.songplus.companion.ui.ActionPopover
 import br.com.songplus.companion.ui.AppToast
 import br.com.songplus.companion.ui.HmiNavigator
 import br.com.songplus.companion.ui.ClimateAndSeatsController
@@ -102,9 +105,10 @@ class LauncherActivity : AppCompatActivity() {
     private val localStateStore = VehicleStateStore()
     private var activeSection: HomeSection = HomeSection.COCKPIT
     private var activeTheme: CockpitTheme = CockpitTheme.OCEAN_SPATIAL
-    private var oceanRoadPreviewOverride: Boolean? = null
     private var oceanAutonomyExpanded: Boolean = true
-    private var lastObservedLiveGear: String? = null
+    private enum class WazeHomePreset { NONE, HOME, WORK, CHARGE }
+    private var selectedWazePreset: WazeHomePreset = WazeHomePreset.NONE
+    private var oceanYtPlayingOverride: Boolean? = null
     private lateinit var climateController: ClimateAndSeatsController
     private lateinit var oceanClimateController: OceanClimateAndSeatsController
 
@@ -294,6 +298,7 @@ class LauncherActivity : AppCompatActivity() {
         }
         companionService?.requestTelemetryRefreshIfStale(maxAgeMs = 2_000L)
         activeTheme = prefs.activeCockpitTheme
+        oceanYtPlayingOverride = null
         widgetsAdapterDirty = true
         rebuildDock()
         setActiveSection(activeSection)
@@ -790,33 +795,94 @@ class LauncherActivity : AppCompatActivity() {
         binding.tvTripSubHint.text = "${"%.1f".format(ptBr, s.tripDistanceKm)} km percorridos nesta sessão"
     }
 
-    private fun isOceanRoadMode(s: VehicleSnapshot): Boolean {
-        if (s.telemetryLive) {
-            if (lastObservedLiveGear != null && !lastObservedLiveGear.equals(s.gear, ignoreCase = true)) {
-                oceanRoadPreviewOverride = null
-            }
-            lastObservedLiveGear = s.gear
-        }
-        return oceanRoadPreviewOverride ?: s.gear.equals("D", ignoreCase = true)
-    }
+    private fun isOceanRoadMode(@Suppress("UNUSED_PARAMETER") s: VehicleSnapshot): Boolean = false
 
-    private fun toggleOceanRoadPreview() {
-        val currentSnap = activeStateStore().current
-        val nextRoad = !isOceanRoadMode(currentSnap)
-        if (!currentSnap.telemetryLive) {
-            oceanRoadPreviewOverride = null
-            activeStateStore().update {
-                it.copy(
-                    gear = if (nextRoad) "D" else "P",
-                    powerKw = if (nextRoad && it.powerKw == 0f) 18.4f else if (!nextRoad) 0f else it.powerKw
-                )
+    private fun showOceanHomeWidgetsPopover(anchorView: View) {
+        ActionPopover.toggle(
+            context = this,
+            anchorView = anchorView,
+            widthDp = 304,
+            preferAbove = false,
+            highlightAnchor = false
+        ) { popup, root, palette ->
+            val density = resources.displayMetrics.density
+            fun dp(v: Int): Int = (v * density).toInt()
+            val wazeOn = prefs.oceanShowWazeWidget
+            val ytOn = prefs.oceanShowYouTubeWidget
+            val activeCount = (if (wazeOn) 1 else 0) + (if (ytOn) 1 else 0)
+
+            ActionPopover.addHeaderRow(
+                context = this,
+                container = root,
+                palette = palette,
+                title = "Widgets na Home",
+                statusText = "$activeCount/2 ativos",
+                statusColor = if (activeCount > 0) ObsidianTokens.OCEAN_MINT else palette.onSurfaceVariant
+            )
+
+            val wazeRow = ActionPopover.createOptionRow(
+                context = this,
+                palette = palette,
+                title = "Waze",
+                subtitle = "Rotas rápidas · Casa, Trabalho e Carga",
+                badge = if (wazeOn) "ATIVO" else "OCULTO",
+                badgeColor = if (wazeOn) ObsidianTokens.OCEAN_CYAN else palette.onSurfaceVariant,
+                selected = wazeOn
+            ) {
+                prefs.oceanShowWazeWidget = !wazeOn
+                renderHeroSnapshot(activeStateStore().current)
+                popup.dismiss()
+                toast(if (!wazeOn) "Widget Waze exibido na Home" else "Widget Waze ocultado")
             }
-            renderHeroSnapshot(activeStateStore().current)
-        } else {
-            oceanRoadPreviewOverride = nextRoad
-            renderHeroSnapshot(currentSnap)
+            root.addView(
+                wazeRow,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(6) }
+            )
+
+            val ytRow = ActionPopover.createOptionRow(
+                context = this,
+                palette = palette,
+                title = "YouTube",
+                subtitle = "Mini-player ReVanced com controles de mídia",
+                badge = if (ytOn) "ATIVO" else "OCULTO",
+                badgeColor = if (ytOn) ObsidianTokens.OCEAN_MINT else palette.onSurfaceVariant,
+                selected = ytOn
+            ) {
+                prefs.oceanShowYouTubeWidget = !ytOn
+                renderHeroSnapshot(activeStateStore().current)
+                popup.dismiss()
+                toast(if (!ytOn) "Widget YouTube exibido na Home" else "Widget YouTube ocultado")
+            }
+            root.addView(
+                ytRow,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(6) }
+            )
+
+            ActionPopover.addDivider(this, root)
+            val showBoth = !(wazeOn && ytOn)
+            val bulkRow = ActionPopover.createOptionRow(
+                context = this,
+                palette = palette,
+                title = if (showBoth) "Mostrar ambos os widgets" else "Ocultar ambos os widgets",
+                subtitle = if (showBoth) "Exibir Waze e YouTube no Cockpit" else "Deixar apenas o card de Propulsão DM-i",
+                badge = if (showBoth) "EXIBIR" else "OCULTAR",
+                badgeColor = if (showBoth) ObsidianTokens.OCEAN_CYAN else palette.onSurfaceVariant,
+                selected = false
+            ) {
+                prefs.oceanShowWazeWidget = showBoth
+                prefs.oceanShowYouTubeWidget = showBoth
+                renderHeroSnapshot(activeStateStore().current)
+                popup.dismiss()
+                toast(if (showBoth) "Waze e YouTube exibidos na Home" else "Widgets ocultados na Home")
+            }
+            root.addView(bulkRow)
         }
-        toast(if (nextRoad) "Oceano · Modo Estrada (D)" else "Oceano · Modo Estacionado (P)")
     }
 
     private fun renderOceanSpatialSnapshot(
@@ -826,9 +892,9 @@ class LauncherActivity : AppCompatActivity() {
         fuelWeight: Float,
         emptyWeight: Float
     ) {
-        val inRoadMode = isOceanRoadMode(s)
-        binding.oceanParkedOverlay.visibility = if (inRoadMode) View.GONE else View.VISIBLE
-        binding.oceanRoadOverlay.visibility = if (inRoadMode) View.VISIBLE else View.GONE
+        // Unified Cockpit for both P and D (and R/N) positions
+        binding.oceanParkedOverlay.visibility = View.VISIBLE
+        binding.oceanRoadOverlay.visibility = View.GONE
 
         binding.tvOceanStatusTpms.text = if (prefs.showTpmsBar) {
             val avgTpmsBar = if (s.tpmsBar.isNotEmpty()) s.tpmsBar.average().toFloat() else 0f
@@ -837,7 +903,16 @@ class LauncherActivity : AppCompatActivity() {
             val avgTpmsPsi = if (s.tpmsPsi.isNotEmpty()) s.tpmsPsi.average().toInt() else 0
             "TPMS $avgTpmsPsi PSI"
         }
-        binding.btnOceanParkedGearStatus.text = "${s.gear} · Estrada"
+        val isGearD = s.gear.equals("D", ignoreCase = true)
+        binding.btnOceanParkedGearStatus.text = "${s.gear} · Widgets"
+        setBgIfChanged(
+            binding.btnOceanParkedGearStatus,
+            if (isGearD) R.drawable.bg_ocean_badge_mint else R.drawable.bg_ocean_badge_cyan
+        )
+        setTextColorIfChanged(
+            binding.btnOceanParkedGearStatus,
+            if (isGearD) ObsidianTokens.OCEAN_MINT else ObsidianTokens.OCEAN_CYAN
+        )
         binding.tvOceanTotalRange.text = s.totalRangeKm.toString()
         binding.tvOceanConsumption.text = consumptionTxt
 
@@ -919,40 +994,134 @@ class LauncherActivity : AppCompatActivity() {
         styleOceanSubSeg(binding.btnOceanRegenStd, !s.highRegen)
         styleOceanSubSeg(binding.btnOceanRegenHigh, s.highRegen)
 
-        // --- MODO ESTRADA (Marcha D) ---
-        val roadGearLabel = if (s.gear.equals("D", ignoreCase = true)) "D · EM ROTA" else "${s.gear} · EM ROTA"
-        val climateLabel = if (s.acOn) "Clima ${s.acTargetTempC}°C" else "Clima OFF"
-        binding.btnOceanRoadGearBadge.text = roadGearLabel
-        binding.tvOceanRoadRange.text = "${s.totalRangeKm} km"
-        binding.tvOceanRoadConsumption.text = consumptionTxt
-        binding.tvOceanRoadSocFuel.text = "EV ${s.socPercent}% · Tanque ${s.fuelPercent}%"
-        binding.tvOceanRoadClimateBtn.text = climateLabel
-        binding.tvOceanRoadTemp.text = "${s.outsideTempC}°C · "
+        // --- Optional Home Widgets: Waze & YouTube ---
+        renderOceanHomeWidgets()
+    }
 
-        fun styleRoadTrackBtn(view: TextView, active: Boolean, activeBg: Int) {
-            setBgIfChanged(view, if (active) activeBg else 0)
-            setTextColorIfChanged(view, if (active) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_INK)
-            view.typeface = HmiFonts.sans(active)
+    private fun renderOceanHomeWidgets() {
+        val showWaze = prefs.oceanShowWazeWidget
+        val showYt = prefs.oceanShowYouTubeWidget
+        binding.cardOceanWazeWidget.visibility = if (showWaze) View.VISIBLE else View.GONE
+        binding.cardOceanYouTubeWidget.visibility = if (showYt) View.VISIBLE else View.GONE
+
+        if (showWaze) {
+            val homeAddr = prefs.geminiLiveHomeDestination
+            val workAddr = prefs.geminiLiveWorkDestination
+            when (selectedWazePreset) {
+                WazeHomePreset.NONE -> {
+                    binding.tvOceanWazeEta.text = "Rotas rápidas"
+                    binding.tvOceanWazeDest.text = "Para onde vamos?"
+                    binding.tvOceanWazeTurn.text = "Toque para abrir o Waze ao vivo"
+                }
+                WazeHomePreset.HOME -> {
+                    binding.tvOceanWazeEta.text = "Casa"
+                    binding.tvOceanWazeDest.text = homeAddr.ifBlank { "Definir endereço de Casa" }
+                    binding.tvOceanWazeTurn.text = if (homeAddr.isBlank()) {
+                        "Toque em Casa para configurar"
+                    } else {
+                        "Rota rápida via Waze"
+                    }
+                }
+                WazeHomePreset.WORK -> {
+                    binding.tvOceanWazeEta.text = "Trabalho"
+                    binding.tvOceanWazeDest.text = workAddr
+                    binding.tvOceanWazeTurn.text = "Rota rápida via Waze"
+                }
+                WazeHomePreset.CHARGE -> {
+                    binding.tvOceanWazeEta.text = "Eletropostos"
+                    binding.tvOceanWazeDest.text = "Recarga próxima"
+                    binding.tvOceanWazeTurn.text = "Buscar carregadores no Waze"
+                }
+            }
+            setBgIfChanged(
+                binding.btnOceanWazeHome,
+                if (selectedWazePreset == WazeHomePreset.HOME) R.drawable.bg_ocean_widget_preset_active else R.drawable.bg_ocean_btn_ghost_sm
+            )
+            setBgIfChanged(
+                binding.btnOceanWazeWork,
+                if (selectedWazePreset == WazeHomePreset.WORK) R.drawable.bg_ocean_widget_preset_active else R.drawable.bg_ocean_btn_ghost_sm
+            )
+            setBgIfChanged(
+                binding.btnOceanWazeCharge,
+                if (selectedWazePreset == WazeHomePreset.CHARGE) R.drawable.bg_ocean_widget_preset_active else R.drawable.bg_ocean_btn_ghost_sm
+            )
         }
 
-        styleRoadTrackBtn(binding.btnOceanRoadEco, isEco, R.drawable.bg_ocean_btn_cyan_sm)
-        styleRoadTrackBtn(binding.btnOceanRoadNormal, isNormal, R.drawable.bg_ocean_btn_cyan_sm)
-        styleRoadTrackBtn(binding.btnOceanRoadSport, isSport, R.drawable.bg_ocean_btn_cyan_sm)
-        styleRoadTrackBtn(binding.btnOceanRoadSnow, isSnow, R.drawable.bg_ocean_btn_cyan_sm)
+        if (showYt) {
+            val ytPkg = FreeformSplitManager.resolveBestYouTubePackage(this)
+            val badge = when {
+                ytPkg.contains("revanced", ignoreCase = true) -> "ReVanced"
+                ytPkg.contains("rvx", ignoreCase = true) -> "RVX"
+                ytPkg.contains("music", ignoreCase = true) -> "YT Music"
+                else -> "YouTube"
+            }
+            binding.tvOceanYtAppBadge.text = badge
 
-        styleRoadTrackBtn(binding.btnOceanRoadEv, isEv, R.drawable.bg_ocean_btn_mint)
-        styleRoadTrackBtn(binding.btnOceanRoadHev, !isEv, R.drawable.bg_ocean_btn_mint)
-        styleRoadTrackBtn(binding.btnOceanRoadRegenStd, !s.highRegen, R.drawable.bg_ocean_btn_mint)
-        styleRoadTrackBtn(binding.btnOceanRoadRegenHigh, s.highRegen, R.drawable.bg_ocean_btn_mint)
+            val am = getSystemService(AudioManager::class.java)
+            val isPlaying = oceanYtPlayingOverride ?: (am?.isMusicActive == true)
+            binding.ivOceanYtPlayPause.setImageResource(
+                if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow
+            )
+            binding.tvOceanYtTitle.text = if (isPlaying) "Reproduzindo áudio" else "YouTube $badge"
+            binding.tvOceanYtMeta.text = if (isPlaying) "Áudio em reprodução" else "Toque play ou Abrir"
+            HmiUiUtils.setLayoutWeight(binding.barOceanYtProgress, if (isPlaying) 45f else 18f)
+            HmiUiUtils.setLayoutWeight(binding.barOceanYtEmpty, if (isPlaying) 55f else 82f)
+        }
+    }
 
-        setBgIfChanged(
-            binding.btnOceanRoadBassEq,
-            if (prefs.eqEnabled) R.drawable.bg_ocean_launcher_active else R.drawable.bg_ocean_launcher_ghost
+    private fun dispatchMediaKey(keyCode: Int) {
+        val am = getSystemService(AudioManager::class.java) ?: return
+        runCatching {
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        }
+    }
+
+    private fun navigateWazeQuick(query: String, navigate: Boolean, fallbackToast: String) {
+        val nav = companionService?.externalAppNavigator
+        if (nav == null) {
+            launchPackage("com.waze")
+            toast(fallbackToast)
+            return
+        }
+        lifecycleScope.launch {
+            val res = nav.navigateWaze(query = query, navigate = navigate)
+            if (!res.success) {
+                launchPackage("com.waze")
+            }
+            toast(res.message)
+        }
+    }
+
+    private fun promptHomeDestinationAndNavigate() {
+        val input = ObsidianDialogs.styledInput(
+            context = this,
+            hint = "Ex: Av. Paulista, 1374, São Paulo",
+            initialText = prefs.geminiLiveHomeDestination
         )
-        val roadBassFg = if (prefs.eqEnabled) ObsidianTokens.OCEAN_MINT else ObsidianTokens.OCEAN_INK
-        setTextColorIfChanged(binding.tvOceanRoadBassEq, roadBassFg)
-        binding.tvOceanRoadBassEq.typeface = HmiFonts.sans(prefs.eqEnabled)
-        binding.tvOceanRoadSplit.text = HmiUiUtils.formatSplitButtonLabel(prefs)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ObsidianDialogs.styledLabel(this@LauncherActivity, "ENDEREÇO DE CASA (WAZE)"))
+            addView(input)
+        }
+        ObsidianDialogs.showCustom(
+            context = this,
+            title = "Endereço de Casa",
+            subtitle = "Salvo para o atalho rápido Casa no widget Waze",
+            content = content,
+            positiveText = "Salvar e ir",
+            negativeText = "Abrir Waze",
+            maxWidthDp = 480
+        ) {
+            val addr = input.text.toString().trim()
+            if (addr.isNotBlank()) {
+                prefs.geminiLiveHomeDestination = addr
+                renderOceanHomeWidgets()
+                navigateWazeQuick(query = addr, navigate = true, fallbackToast = "Abrindo Waze para Casa...")
+            } else {
+                launchPackage("com.waze")
+            }
+        }
     }
 
     private fun setBgIfChanged(view: View, resId: Int) {
@@ -1237,7 +1406,19 @@ class LauncherActivity : AppCompatActivity() {
         }
         binding.btnOceanSteerComfort.setOnClickListener { runVehicleAction(VehicleAction.STEERING_COMFORT) }
         binding.btnOceanSteerSport.setOnClickListener { runVehicleAction(VehicleAction.STEERING_SPORT) }
-        binding.btnOceanParkedGearStatus.setOnClickListener { toggleOceanRoadPreview() }
+        binding.btnOceanParkedGearStatus.setOnClickListener { view -> showOceanHomeWidgetsPopover(view) }
+        binding.cardOceanDrive.setOnLongClickListener { view ->
+            showOceanHomeWidgetsPopover(view)
+            true
+        }
+        binding.cardOceanWazeWidget.setOnLongClickListener { view ->
+            showOceanHomeWidgetsPopover(view)
+            true
+        }
+        binding.cardOceanYouTubeWidget.setOnLongClickListener { view ->
+            showOceanHomeWidgetsPopover(view)
+            true
+        }
         binding.tvOceanStatusTpms.setOnClickListener {
             prefs.showTpmsBar = !prefs.showTpmsBar
             renderHeroSnapshot(activeStateStore().current)
@@ -1269,8 +1450,69 @@ class LauncherActivity : AppCompatActivity() {
         binding.btnOceanRegenStd.setOnClickListener { runVehicleAction(VehicleAction.REGEN_STANDARD) }
         binding.btnOceanRegenHigh.setOnClickListener { runVehicleAction(VehicleAction.REGEN_HIGH) }
 
-        // --- Road Mode (D · Modo Estrada) Overlay ---
-        binding.btnOceanRoadGearBadge.setOnClickListener { toggleOceanRoadPreview() }
+        // --- Fast-Access Waze Widget ---
+        val openActiveWaze: (View) -> Unit = {
+            when (selectedWazePreset) {
+                WazeHomePreset.HOME -> {
+                    val addr = prefs.geminiLiveHomeDestination
+                    if (addr.isBlank()) promptHomeDestinationAndNavigate()
+                    else navigateWazeQuick(addr, true, "Abrindo Waze para Casa...")
+                }
+                WazeHomePreset.WORK -> {
+                    navigateWazeQuick(prefs.geminiLiveWorkDestination, true, "Abrindo Waze para Trabalho...")
+                }
+                WazeHomePreset.CHARGE -> {
+                    navigateWazeQuick("eletroposto", false, "Buscando eletropostos no Waze...")
+                }
+                WazeHomePreset.NONE -> launchPackage("com.waze")
+            }
+        }
+        binding.btnOceanWazeOpen.setOnClickListener(openActiveWaze)
+        binding.btnOceanWazeRouteBox.setOnClickListener(openActiveWaze)
+        binding.btnOceanWazeHome.setOnClickListener {
+            selectedWazePreset = WazeHomePreset.HOME
+            renderOceanHomeWidgets()
+            val addr = prefs.geminiLiveHomeDestination
+            if (addr.isBlank()) promptHomeDestinationAndNavigate()
+            else navigateWazeQuick(addr, true, "Abrindo Waze para Casa...")
+        }
+        binding.btnOceanWazeHome.setOnLongClickListener {
+            promptHomeDestinationAndNavigate()
+            true
+        }
+        binding.btnOceanWazeWork.setOnClickListener {
+            selectedWazePreset = WazeHomePreset.WORK
+            renderOceanHomeWidgets()
+            navigateWazeQuick(prefs.geminiLiveWorkDestination, true, "Abrindo Waze para Trabalho...")
+        }
+        binding.btnOceanWazeCharge.setOnClickListener {
+            selectedWazePreset = WazeHomePreset.CHARGE
+            renderOceanHomeWidgets()
+            navigateWazeQuick("eletroposto", false, "Buscando eletropostos no Waze...")
+        }
+
+        // --- Fast-Access YouTube Widget ---
+        binding.btnOceanYtOpen.setOnClickListener {
+            launchPackage(FreeformSplitManager.resolveBestYouTubePackage(this))
+        }
+        binding.btnOceanYtPrev.setOnClickListener {
+            dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            toast("Mídia: faixa anterior")
+        }
+        binding.btnOceanYtPlayPause.setOnClickListener {
+            val am = getSystemService(AudioManager::class.java)
+            val currentlyPlaying = oceanYtPlayingOverride ?: (am?.isMusicActive == true)
+            oceanYtPlayingOverride = !currentlyPlaying
+            dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            renderOceanHomeWidgets()
+        }
+        binding.btnOceanYtNext.setOnClickListener {
+            dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+            toast("Mídia: próxima faixa")
+        }
+
+        // --- Keep unused Road HUD bindings inert (P and D now share the same Cockpit) ---
+        binding.btnOceanRoadGearBadge.setOnClickListener { view -> showOceanHomeWidgetsPopover(view) }
         binding.btnOceanRoadAutonomy.setOnClickListener { openAutonomyPage() }
         binding.tvOceanRoadConsumption.setOnClickListener(toggleKmLUnit)
 
@@ -1320,18 +1562,14 @@ class LauncherActivity : AppCompatActivity() {
         VehicleQuickDialogs.showCockpitThemeDialog(
             context = this,
             prefs = prefs,
-            showRoadPreviewToggle = true,
-            inRoadMode = isOceanRoadMode(activeStateStore().current),
+            showRoadPreviewToggle = false,
+            inRoadMode = false,
             anchorView = anchorView,
             onThemeSelected = { chosen ->
                 activeTheme = chosen
                 widgetsAdapterDirty = true
                 setActiveSection(activeSection)
                 toast("Tema ativado: ${chosen.titlePt}")
-            },
-            onToggleRoadPreview = {
-                setActiveSection(HomeSection.COCKPIT)
-                toggleOceanRoadPreview()
             }
         )
     }

@@ -40,8 +40,10 @@ class ScreenshotRenderTest {
     fun renderLauncherV2AllContextsAndEditMode() {
         val prefs = AppPrefs(ApplicationProvider.getApplicationContext())
 
-        // 0. Default Ocean Translúcido spatial cockpit (Expanded Autonomy default + Collapsed + Road Mode D)
+        // 0. Default Ocean Translúcido spatial cockpit (Expanded Autonomy + Waze & YouTube widgets for P and D)
         prefs.cockpitTheme = CockpitTheme.OCEAN_SPATIAL.key
+        prefs.oceanShowWazeWidget = true
+        prefs.oceanShowYouTubeWidget = true
         val oceanActivity = Robolectric.buildActivity(LauncherActivity::class.java).setup().get()
         renderAndSave(oceanActivity, 1280, 720, "launcher_ocean_default.png")
         assertTrue("launcher_ocean_default.png missing or tiny", File(outDir, "launcher_ocean_default.png").length() > 4096)
@@ -49,15 +51,18 @@ class ScreenshotRenderTest {
         oceanActivity.findViewById<View>(R.id.btnOceanSoc50).performClick()
         oceanActivity.findViewById<View>(R.id.btnOceanLkaToggle).performClick()
         oceanActivity.findViewById<View>(R.id.btnOceanSteerSport).performClick()
+        oceanActivity.findViewById<View>(R.id.btnOceanWazeWork).performClick()
+        oceanActivity.findViewById<View>(R.id.btnOceanYtPlayPause).performClick()
         renderAndSave(oceanActivity, 1280, 720, "launcher_ocean_autonomy_expanded.png")
         assertTrue("launcher_ocean_autonomy_expanded.png missing or tiny", File(outDir, "launcher_ocean_autonomy_expanded.png").length() > 4096)
-        oceanActivity.findViewById<View>(R.id.btnOceanAutonomyExpand).performClick()
 
-        oceanActivity.findViewById<View>(R.id.btnOceanParkedGearStatus).performClick()
+        // Switch gear to D via DRIVING context -> verify D renders the exact same page and widgets
+        oceanActivity.findViewById<View>(R.id.btnOceanNavWidgets).performClick()
+        oceanActivity.findViewById<View>(R.id.tabDriving).performClick()
+        oceanActivity.findViewById<View>(R.id.btnOceanNavCockpit).performClick()
         renderAndSave(oceanActivity, 1280, 720, "launcher_ocean_road_d.png")
         assertTrue("launcher_ocean_road_d.png missing or tiny", File(outDir, "launcher_ocean_road_d.png").length() > 4096)
 
-        oceanActivity.findViewById<View>(R.id.btnOceanRoadGearBadge).performClick()
         oceanActivity.findViewById<View>(R.id.btnOceanNavClimate).performClick()
         renderAndSave(oceanActivity, 1280, 720, "launcher_ocean_climate.png")
         assertTrue("launcher_ocean_climate.png missing or tiny", File(outDir, "launcher_ocean_climate.png").length() > 4096)
