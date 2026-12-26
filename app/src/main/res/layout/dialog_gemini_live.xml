@@ -215,7 +215,7 @@
                 android:shadowDx="0"
                 android:shadowDy="2"
                 android:shadowRadius="10"
-                android:text="“Como posso ajudar no Song Plus agora?”"
+                android:text="“Como posso ajudar você e o Song Plus agora?”"
                 android:textColor="#FFFFFF"
                 android:textSize="32sp"
                 android:textStyle="bold" />
@@ -233,7 +233,7 @@
                 android:shadowDx="0"
                 android:shadowDy="1"
                 android:shadowRadius="6"
-                android:text="Fale naturalmente — você pode pedir várias ações seguidas sem tocar na tela."
+                android:text="Fale naturalmente — pergunte qualquer coisa ou peça ações no carro sem tocar na tela."
                 android:textColor="#CBD5E1"
                 android:textSize="15sp" />
 

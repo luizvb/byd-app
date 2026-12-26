@@ -57,17 +57,103 @@ class GeminiLiveProtocolTest {
         assertEquals("models/gemini-live-1", setup.getString("model"))
         val genCfg = setup.getJSONObject("generationConfig")
         assertEquals("AUDIO", genCfg.getJSONArray("responseModalities").getString(0))
+        val speechCfg = genCfg.getJSONObject("speechConfig")
         assertEquals(
             "Aoede",
-            genCfg.getJSONObject("speechConfig")
+            speechCfg
                 .getJSONObject("voiceConfig")
                 .getJSONObject("prebuiltVoiceConfig")
                 .getString("voiceName")
         )
-        assertEquals(1, setup.getJSONArray("tools").getJSONObject(0).getJSONArray("functionDeclarations").length())
+        assertEquals("pt-BR", speechCfg.getString("languageCode"))
+        val tools = setup.getJSONArray("tools")
+        assertEquals(2, tools.length())
+        assertEquals(1, tools.getJSONObject(0).getJSONArray("functionDeclarations").length())
+        assertTrue(tools.getJSONObject(1).has("googleSearch"))
         val sysText = setup.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text")
+        assertTrue(sysText.contains("assistente pessoal"))
+        assertTrue(sysText.contains("Luiz"))
+        assertTrue(sysText.contains("Google Search"))
         assertTrue(sysText.contains("BYD Song Plus DM-i 2024"))
         assertTrue(sysText.contains(GeminiLiveProtocol.END_CONVERSATION_TOOL_NAME))
+    }
+
+    @Test
+    fun setupMessage_respectsGoogleSearchToggle_andGuardsLegacy25LanguageCode() {
+        val disabledSearchCfg = GeminiLiveConfig(
+            apiKey = "test-key",
+            model = "gemini-4-live",
+            voiceName = "Kore",
+            googleSearchEnabled = false
+        )
+        val decls = JSONArray().put(
+            JSONObject()
+                .put("name", "vehicle_get_status")
+                .put("description", "Status")
+                .put("parameters", JSONObject().put("type", "OBJECT"))
+        )
+        val setupDisabled = JSONObject(
+            GeminiLiveProtocol.buildSetupMessage(
+                config = disabledSearchCfg,
+                systemInstruction = GeminiLivePromptBuilder.buildSystemInstruction(googleSearchEnabled = false),
+                functionDeclarations = decls
+            )
+        ).getJSONObject("setup")
+        assertEquals("models/gemini-4-live", setupDisabled.getString("model"))
+        assertEquals("pt-BR", setupDisabled.getJSONObject("generationConfig").getJSONObject("speechConfig").getString("languageCode"))
+        assertEquals(1, setupDisabled.getJSONArray("tools").length())
+        assertFalse(setupDisabled.getJSONArray("tools").getJSONObject(0).has("googleSearch"))
+        val sysDisabled = setupDisabled.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text")
+        assertFalse(sysDisabled.contains("acesso nativo ao Google Search"))
+
+        // Search-only setup (no custom functionDeclarations) still emits googleSearch tool
+        val searchOnlySetup = JSONObject(
+            GeminiLiveProtocol.buildSetupMessage(
+                config = GeminiLiveConfig(apiKey = "test-key", googleSearchEnabled = true),
+                systemInstruction = "test",
+                functionDeclarations = JSONArray()
+            )
+        ).getJSONObject("setup")
+        assertEquals(1, searchOnlySetup.getJSONArray("tools").length())
+        assertTrue(searchOnlySetup.getJSONArray("tools").getJSONObject(0).has("googleSearch"))
+
+        // Legacy Gemini 2.5 models must omit speechConfig.languageCode
+        val legacySetup = JSONObject(
+            GeminiLiveProtocol.buildSetupMessage(
+                config = GeminiLiveConfig(apiKey = "test-key", model = "gemini-2.5-flash-native-audio-preview"),
+                systemInstruction = "test",
+                functionDeclarations = JSONArray()
+            )
+        ).getJSONObject("setup")
+        assertFalse(legacySetup.getJSONObject("generationConfig").getJSONObject("speechConfig").has("languageCode"))
+    }
+
+    @Test
+    fun parseServerMessage_extractsGroundingMetadataAlongsideTranscriptAndTurnComplete() {
+        val json = """
+            {
+              "serverContent": {
+                "outputTranscription": {"text": "Em São Paulo agora faz 26 graus."},
+                "groundingMetadata": {
+                  "webSearchQueries": ["tempo agora São Paulo", "tempo agora São Paulo"],
+                  "groundingChunks": [
+                    {"web": {"uri": "https://www.climatempo.com.br/previsao", "title": "Climatempo"}},
+                    {"web": {"uri": "https://www.inmet.gov.br/portal", "title": ""}}
+                  ]
+                },
+                "turnComplete": true
+              }
+            }
+        """.trimIndent()
+
+        val events = GeminiLiveProtocol.parseServerMessage(json)
+        assertTrue(events.any { it is GeminiLiveProtocol.ServerEvent.OutputTranscript && it.text.contains("26 graus") })
+        assertTrue(events.any { it is GeminiLiveProtocol.ServerEvent.TurnComplete })
+        val gm = events.filterIsInstance<GeminiLiveProtocol.ServerEvent.GroundingMetadata>().single()
+        assertEquals(listOf("tempo agora São Paulo"), gm.webSearchQueries)
+        assertEquals(2, gm.sources.size)
+        assertEquals("Climatempo", gm.sources[0].title)
+        assertEquals("inmet.gov.br", gm.sources[1].title)
     }
 
     @Test
@@ -311,21 +397,25 @@ class GeminiLiveProtocolTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.getSharedPreferences("song_plus_companion_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         val prefs = AppPrefs(context)
+        assertTrue(prefs.geminiLiveGoogleSearchEnabled)
         prefs.geminiApiKey = "AIza-super-secret"
         prefs.remoteApiToken = "tok-123"
         prefs.geminiLiveEnabled = true
         prefs.geminiLiveIdleTimeoutSec = 0
+        prefs.geminiLiveGoogleSearchEnabled = false
 
         val exported = prefs.exportRawMap()
         assertFalse(exported.has("gemini_api_key"))
         assertFalse(exported.has("remote_api_token"))
         assertTrue(exported.has("gemini_live_enabled"))
         assertEquals(0, exported.getJSONObject("gemini_live_idle_timeout_sec").getInt("v"))
+        assertFalse(exported.getJSONObject("gemini_live_google_search_enabled").getBoolean("v"))
 
         prefs.importRawMap(exported)
         assertEquals("AIza-super-secret", prefs.geminiApiKey)
         assertEquals("tok-123", prefs.remoteApiToken)
         assertTrue(prefs.geminiLiveEnabled)
+        assertFalse(prefs.geminiLiveGoogleSearchEnabled)
     }
 
     @Test

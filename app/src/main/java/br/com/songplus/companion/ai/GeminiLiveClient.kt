@@ -148,6 +148,9 @@ object GeminiLiveProtocol {
                                             )
                                         }
                                     )
+                                    if (config.supportsLanguageCode) {
+                                        put("languageCode", config.normalizedLanguageCode)
+                                    }
                                 }
                             )
                         }
@@ -161,13 +164,15 @@ object GeminiLiveProtocol {
                     )
                     put("inputAudioTranscription", JSONObject())
                     put("outputAudioTranscription", JSONObject())
+                    val toolsArray = JSONArray()
                     if (functionDeclarations.length() > 0) {
-                        put(
-                            "tools",
-                            JSONArray().put(
-                                JSONObject().put("functionDeclarations", functionDeclarations)
-                            )
-                        )
+                        toolsArray.put(JSONObject().put("functionDeclarations", functionDeclarations))
+                    }
+                    if (config.googleSearchEnabled) {
+                        toolsArray.put(JSONObject().put("googleSearch", JSONObject()))
+                    }
+                    if (toolsArray.length() > 0) {
+                        put("tools", toolsArray)
                     }
                 }
             )
@@ -244,12 +249,21 @@ object GeminiLiveProtocol {
         ).toString()
     }
 
+    data class GroundingSource(
+        val title: String,
+        val uri: String
+    )
+
     sealed class ServerEvent {
         data object SetupComplete : ServerEvent()
         data class AudioChunk(val pcm24kBase64: String) : ServerEvent()
         data class ModelText(val text: String) : ServerEvent()
         data class InputTranscript(val text: String) : ServerEvent()
         data class OutputTranscript(val text: String) : ServerEvent()
+        data class GroundingMetadata(
+            val webSearchQueries: List<String>,
+            val sources: List<GroundingSource>
+        ) : ServerEvent()
         data object Interrupted : ServerEvent()
         data object TurnComplete : ServerEvent()
         data class ToolCalls(val calls: List<ParsedFunctionCall>) : ServerEvent()
@@ -293,6 +307,34 @@ object GeminiLiveProtocol {
             serverContent.optJSONObject("outputTranscription")?.optString("text", "")
                 ?.takeIf { it.isNotBlank() }
                 ?.let { events.add(ServerEvent.OutputTranscript(it)) }
+
+            serverContent.optJSONObject("groundingMetadata")?.let { gm ->
+                val queries = mutableListOf<String>()
+                val rawQueries = gm.optJSONArray("webSearchQueries")
+                if (rawQueries != null) {
+                    for (i in 0 until rawQueries.length()) {
+                        val q = rawQueries.optString(i, "").trim()
+                        if (q.isNotEmpty() && q !in queries) queries.add(q)
+                    }
+                }
+                val sources = mutableListOf<GroundingSource>()
+                val chunks = gm.optJSONArray("groundingChunks")
+                if (chunks != null) {
+                    for (i in 0 until chunks.length()) {
+                        val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
+                        val uri = web.optString("uri", "").trim()
+                        val title = web.optString("title", "").trim().ifEmpty {
+                            runCatching { java.net.URI(uri).host?.removePrefix("www.") }.getOrNull().orEmpty()
+                        }
+                        if (title.isNotEmpty() || uri.isNotEmpty()) {
+                            sources.add(GroundingSource(title = title, uri = uri))
+                        }
+                    }
+                }
+                if (queries.isNotEmpty() || sources.isNotEmpty()) {
+                    events.add(ServerEvent.GroundingMetadata(webSearchQueries = queries, sources = sources))
+                }
+            }
 
             val parts = serverContent.optJSONObject("modelTurn")?.optJSONArray("parts")
             if (parts != null) {

@@ -698,6 +698,11 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("gemini_live_fallback_offline", true)
         set(value) = prefs.edit().putBoolean("gemini_live_fallback_offline", value).apply()
 
+    /** Enables native Google Search grounding inside Gemini Live sessions (default: true). */
+    var geminiLiveGoogleSearchEnabled: Boolean
+        get() = prefs.getBoolean("gemini_live_google_search_enabled", true)
+        set(value) = prefs.edit().putBoolean("gemini_live_google_search_enabled", value).apply()
+
     /** Auto-open Gemini Live greeting HUD when the car boots (requires geminiLiveEnabled + API key). */
     var geminiLiveBootGreetingEnabled: Boolean
         get() = prefs.getBoolean("gemini_live_boot_greeting_enabled", true)

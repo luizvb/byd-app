@@ -2220,13 +2220,14 @@ class MainActivity : AppCompatActivity() {
     private fun refreshGeminiLiveMcpStatus() {
         val hasKey = prefs.geminiApiKey.isNotBlank()
         val keyTxt = if (hasKey) "API Key OK" else "Sem API Key"
+        val searchTxt = if (prefs.geminiLiveGoogleSearchEnabled) "Google Search ON" else "Google Search OFF"
         val timeoutTxt = if (prefs.geminiLiveIdleTimeoutSec == 0) "Contínuo (sem timeout)" else "${prefs.geminiLiveIdleTimeoutSec}s silêncio"
         val bootTxt = if (prefs.geminiLiveBootGreetingEnabled) "Boot ON (${prefs.geminiLiveBootSilenceSec}s)" else "Boot OFF"
         val proactiveTxt = if (prefs.geminiLiveProactiveAutoStart) "Proativo ON (${prefs.geminiLiveProactiveIntervalSec / 60}m)" else "Proativo sob demanda"
         val mcpEndpoint = companionService?.let { "${it.getLocalServerUrl().trimEnd('/')}/mcp" } ?: "http://<IP>:${prefs.webServerPort}/mcp"
         val mcpTxt = if (prefs.mcpHttpEnabled) "MCP HTTP ON ($mcpEndpoint)" else "MCP HTTP OFF (somente in-process)"
         val friendlyModel = prefs.geminiLiveModel.removePrefix("models/")
-        binding.tvGeminiLiveMcpStatus.text = "$keyTxt · $friendlyModel · Voz ${prefs.geminiLiveVoice} · $timeoutTxt · $bootTxt · $proactiveTxt\n$mcpTxt"
+        binding.tvGeminiLiveMcpStatus.text = "$keyTxt · $friendlyModel · Voz ${prefs.geminiLiveVoice} · $searchTxt · $timeoutTxt · $bootTxt · $proactiveTxt\n$mcpTxt"
     }
 
     private fun showGeminiLiveConfigDialog() {
@@ -2241,7 +2242,7 @@ class MainActivity : AppCompatActivity() {
         )
         val etModel = ObsidianDialogs.styledInput(
             this,
-            "models/gemini-live-1",
+            "models/gemini-live-1 (recomendado) ou models/gemini-4-live",
             prefs.geminiLiveModel
         )
         val etVoice = ObsidianDialogs.styledInput(
@@ -2255,6 +2256,13 @@ class MainActivity : AppCompatActivity() {
             prefs.geminiLiveIdleTimeoutSec.toString(),
             InputType.TYPE_CLASS_NUMBER
         )
+        val swGoogleSearch = androidx.appcompat.widget.SwitchCompat(this).apply {
+            text = "Pesquisa Google nativa (Web em tempo real)"
+            setTextColor(palette().onSurface)
+            textSize = 13.5f
+            isChecked = prefs.geminiLiveGoogleSearchEnabled
+            setPadding(0, HmiUiUtils.dp(this@MainActivity, 8), 0, HmiUiUtils.dp(this@MainActivity, 4))
+        }
         val swBootGreeting = androidx.appcompat.widget.SwitchCompat(this).apply {
             text = "Saudação automática ao ligar o carro"
             setTextColor(palette().onSurface)
@@ -2301,6 +2309,7 @@ class MainActivity : AppCompatActivity() {
             layout.addView(ObsidianDialogs.styledLabel(this, label))
             layout.addView(input)
         }
+        layout.addView(swGoogleSearch)
         layout.addView(swBootGreeting)
         listOf(
             "SILÊNCIO PÓS-SAUDAÇÃO (SEG · PADRÃO 3S)" to etBootSilence,
@@ -2321,7 +2330,7 @@ class MainActivity : AppCompatActivity() {
         ObsidianDialogs.showCustom(
             context = this,
             title = "Configurar Gemini Live",
-            subtitle = "Assistente de voz bidirecional e rotina ao ligar",
+            subtitle = "Assistente pessoal do Luiz, Google Search nativo e rotina do carro",
             content = scroll,
             positiveText = "Salvar",
             negativeText = "Cancelar",
@@ -2332,6 +2341,7 @@ class MainActivity : AppCompatActivity() {
             prefs.geminiLiveModel = etModel.text.toString()
             prefs.geminiLiveVoice = etVoice.text.toString()
             etTimeout.text.toString().toIntOrNull()?.let { prefs.geminiLiveIdleTimeoutSec = it }
+            prefs.geminiLiveGoogleSearchEnabled = swGoogleSearch.isChecked
             prefs.geminiLiveBootGreetingEnabled = swBootGreeting.isChecked
             etBootSilence.text.toString().toIntOrNull()?.let { prefs.geminiLiveBootSilenceSec = it }
             prefs.geminiLiveWorkDestination = etWorkDest.text.toString()

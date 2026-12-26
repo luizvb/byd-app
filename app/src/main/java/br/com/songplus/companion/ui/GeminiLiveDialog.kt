@@ -27,6 +27,7 @@ import br.com.songplus.companion.R
 import br.com.songplus.companion.ai.GeminiBootRoutineEvaluator
 import br.com.songplus.companion.ai.GeminiLiveSessionManager
 import br.com.songplus.companion.ai.GeminiLiveState
+import br.com.songplus.companion.ai.GeminiWebSearchChip
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.VehicleSnapshot
 import br.com.songplus.companion.databinding.DialogGeminiLiveBinding
@@ -35,6 +36,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -65,7 +67,7 @@ object GeminiLiveDialog {
         RegexOption.IGNORE_CASE
     )
     private val KEYWORD_HIGHLIGHT_REGEX = Regex(
-        """\b(?:Song Plus|vidros?|fresta|portas?|porta-malas|teto solar|persiana|ar-condicionado|bancos?|ventilação|aquecimento|Waze|YouTube(?: Music)?|ReVanced|bateria|autonomia|combustível|HEV|EV|Eco|Normal|Sport|ligad[oa]s?|desligad[oa]s?|abert[oa]s?|fechad[oa]s?|travad[oa]s?|destravad[oa]s?)\b""",
+        """\b(?:Song Plus|vidros?|fresta|portas?|porta-malas|teto solar|persiana|ar-condicionado|bancos?|ventilação|aquecimento|Waze|YouTube(?: Music)?|ReVanced|Google(?: Search)?|bateria|autonomia|combustível|HEV|EV|Eco|Normal|Sport|ligad[oa]s?|desligad[oa]s?|abert[oa]s?|fechad[oa]s?|travad[oa]s?|destravad[oa]s?)\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -135,8 +137,14 @@ object GeminiLiveDialog {
         var hasBeenActive = false
         var lastAssistantText = ""
 
-        // Initial MCP chip state
-        renderMcpChips(binding.liveMcpChipsRow, emptyList(), manager.mcpToolCount)
+        // Initial MCP + Google Search chip state
+        renderMcpChips(
+            container = binding.liveMcpChipsRow,
+            entries = emptyList(),
+            totalToolCount = manager.mcpToolCount,
+            searchChips = emptyList(),
+            googleSearchEnabled = manager.isGoogleSearchEnabled
+        )
 
         jobs += activity.lifecycleScope.launch {
             while (isActive) {
@@ -217,23 +225,31 @@ object GeminiLiveDialog {
                             .start()
                     }
                 } else if (latestUser.isEmpty()) {
-                    binding.tvLiveHeroCaption.text = buildHighlightedCaption("“Como posso ajudar no Song Plus agora?”")
+                    binding.tvLiveHeroCaption.text = buildHighlightedCaption("“Como posso ajudar você e o Song Plus agora?”")
                 }
 
                 if (latestUser.isNotEmpty()) {
                     binding.tvLiveUserCaption.text = "Você: “$latestUser”"
                 } else {
-                    binding.tvLiveUserCaption.text = "Fale naturalmente — você pode pedir várias ações seguidas sem tocar na tela."
+                    binding.tvLiveUserCaption.text = "Fale naturalmente — pergunte qualquer coisa ou peça ações no carro sem tocar na tela."
                 }
             }
         }
 
         jobs += activity.lifecycleScope.launch {
-            manager.mcpAuditLog.collectLatest { entries ->
+            combine(manager.mcpAuditLog, manager.webSearchChips) { entries, searchChips ->
+                entries to searchChips
+            }.collectLatest { (entries, searchChips) ->
                 val sessionEntries = entries.filter {
                     it.source == "gemini_live" && it.timestampMs >= sessionOpenedAtMs - 1_000L
                 }
-                renderMcpChips(binding.liveMcpChipsRow, sessionEntries.take(4), manager.mcpToolCount)
+                renderMcpChips(
+                    container = binding.liveMcpChipsRow,
+                    entries = sessionEntries.take(4),
+                    totalToolCount = manager.mcpToolCount,
+                    searchChips = searchChips.take(2),
+                    googleSearchEnabled = manager.isGoogleSearchEnabled
+                )
             }
         }
 
@@ -424,11 +440,36 @@ object GeminiLiveDialog {
     private fun renderMcpChips(
         container: LinearLayout,
         entries: List<McpAuditEntry>,
-        totalToolCount: Int
+        totalToolCount: Int,
+        searchChips: List<GeminiWebSearchChip> = emptyList(),
+        googleSearchEnabled: Boolean = true
     ) {
         val ctx = container.context
         val density = ctx.resources.displayMetrics.density
         container.removeAllViews()
+        var chipCount = 0
+
+        searchChips.forEach { search ->
+            val shortQuery = search.query.trim().take(24).let {
+                if (search.query.trim().length > 24) "$it…" else it
+            }
+            val label = if (search.sourceCount > 0) {
+                "Google: $shortQuery (${search.sourceCount})"
+            } else {
+                "Google: $shortQuery"
+            }
+            container.addView(
+                buildChipView(
+                    ctx = ctx,
+                    text = "⌕ $label",
+                    borderColor = Color.parseColor("#66FFB95F"),
+                    textColor = COLOR_AMBER,
+                    density = density,
+                    isFirst = chipCount == 0
+                )
+            )
+            chipCount++
+        }
 
         entries.forEachIndexed { idx, entry ->
             val label = formatChipLabel(entry)
@@ -438,10 +479,16 @@ object GeminiLiveDialog {
                 else -> COLOR_BORDER_MINT to COLOR_MINT
             }
             val prefix = if (entry.success) "✓ " else "! "
-            container.addView(buildChipView(ctx, "$prefix$label", borderColor, textColor, density, isFirst = idx == 0))
+            container.addView(buildChipView(ctx, "$prefix$label", borderColor, textColor, density, isFirst = chipCount == 0))
+            chipCount++
         }
 
-        val readyText = if (totalToolCount > 0) "$totalToolCount tools MCP prontas" else "MCP pronto"
+        val readyText = when {
+            totalToolCount > 0 && googleSearchEnabled -> "$totalToolCount tools MCP · Google Search"
+            totalToolCount > 0 -> "$totalToolCount tools MCP prontas"
+            googleSearchEnabled -> "MCP · Google Search"
+            else -> "MCP pronto"
+        }
         container.addView(
             buildChipView(
                 ctx = ctx,
@@ -449,7 +496,7 @@ object GeminiLiveDialog {
                 borderColor = COLOR_BORDER_SUBTLE,
                 textColor = COLOR_INK,
                 density = density,
-                isFirst = entries.isEmpty()
+                isFirst = chipCount == 0
             )
         )
     }

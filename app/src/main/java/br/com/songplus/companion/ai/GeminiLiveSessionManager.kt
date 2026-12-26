@@ -57,11 +57,17 @@ class GeminiLiveSessionManager(
     private val _proactiveModeActive = MutableStateFlow(false)
     val proactiveModeActive: StateFlow<Boolean> = _proactiveModeActive.asStateFlow()
 
+    private val _webSearchChips = MutableStateFlow<List<GeminiWebSearchChip>>(emptyList())
+    val webSearchChips: StateFlow<List<GeminiWebSearchChip>> = _webSearchChips.asStateFlow()
+
     val mcpAuditLog: StateFlow<List<McpAuditEntry>>
         get() = mcpServer.auditLog
 
     val mcpToolCount: Int
         get() = mcpServer.listTools().size
+
+    val isGoogleSearchEnabled: Boolean
+        get() = currentConfig?.googleSearchEnabled ?: prefs.geminiLiveGoogleSearchEnabled
 
     val driverDisplayName: String
         get() = prefs.driverDisplayName
@@ -153,6 +159,7 @@ class GeminiLiveSessionManager(
 
         stopSession(resetState = false)
         _transcript.value = emptyList()
+        _webSearchChips.value = emptyList()
         setupCompleted = false
         isBootModeSession = bootMode && !bootPrompt.isNullOrBlank()
         pendingBootPrompt = if (isBootModeSession) bootPrompt else null
@@ -169,13 +176,17 @@ class GeminiLiveSessionManager(
             model = prefs.geminiLiveModel,
             voiceName = prefs.geminiLiveVoice,
             idleTimeoutSec = prefs.geminiLiveIdleTimeoutSec,
-            autoFallbackOffline = prefs.geminiLiveFallbackOffline
+            autoFallbackOffline = prefs.geminiLiveFallbackOffline,
+            googleSearchEnabled = prefs.geminiLiveGoogleSearchEnabled
         )
         currentConfig = config
         _state.value = GeminiLiveState.Connecting
 
         audioEngine.startOutput()
-        val systemInstruction = GeminiLivePromptBuilder.buildSystemInstruction(bootAddendum = bootSystemAddendum)
+        val systemInstruction = GeminiLivePromptBuilder.buildSystemInstruction(
+            bootAddendum = bootSystemAddendum,
+            googleSearchEnabled = config.googleSearchEnabled
+        )
         val toolDeclarations = GeminiLiveProtocol.withSessionTools(mcpServer.listGeminiFunctionDeclarations())
 
         liveClient.connect(
@@ -290,6 +301,7 @@ class GeminiLiveSessionManager(
         pendingStartProactive = false
         lastProactiveEmission = null
         _proactiveModeActive.value = false
+        _webSearchChips.value = emptyList()
         _bootCountdownSec.value = null
         proactiveMonitorJob?.cancel()
         proactiveMonitorJob = null
@@ -388,6 +400,24 @@ class GeminiLiveSessionManager(
 
             is GeminiLiveProtocol.ServerEvent.OutputTranscript -> {
                 appendTranscript("assistant", event.text)
+            }
+
+            is GeminiLiveProtocol.ServerEvent.GroundingMetadata -> {
+                val query = event.webSearchQueries.firstOrNull().orEmpty()
+                    .ifBlank { event.sources.firstOrNull()?.title.orEmpty() }
+                    .ifBlank { "Web" }
+                val sourceCount = event.sources.size
+                val nowMs = System.currentTimeMillis()
+                val current = _webSearchChips.value
+                val head = current.firstOrNull()
+                val updated = if (head != null && head.query.equals(query, ignoreCase = true) && (nowMs - head.timestampMs) < 15_000L) {
+                    listOf(head.copy(sourceCount = maxOf(head.sourceCount, sourceCount), timestampMs = nowMs)) + current.drop(1)
+                } else {
+                    (listOf(GeminiWebSearchChip(query = query, sourceCount = sourceCount, timestampMs = nowMs)) + current).take(4)
+                }
+                _webSearchChips.value = updated
+                val suffix = if (sourceCount > 0) " ($sourceCount fonte${if (sourceCount == 1) "" else "s"})" else ""
+                appendTranscript("tool", "Google Search: $query$suffix")
             }
 
             GeminiLiveProtocol.ServerEvent.Interrupted -> {
