@@ -6,8 +6,11 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.util.Log
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.content.ContextCompat
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.launcher.LauncherActivity
 import br.com.songplus.companion.launcher.OfficialHomeManager
@@ -21,9 +24,16 @@ class SongPlusAccessibilityService : AccessibilityService() {
 
     private lateinit var prefs: AppPrefs
     private var lastRedirectMs: Long = 0L
+    private var lastWazeScrapeMs: Long = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
 
     companion object {
+        private const val TAG = "SongPlusBoot"
+        private const val WAZE_PACKAGE = "com.waze"
+        private const val WAZE_SCRAPE_INTERVAL_MS = 2_000L
+        private const val MAX_WAZE_NODES = 120
+        private const val MAX_WAZE_DEPTH = 10
+
         const val SERVICE_COMPONENT =
             "br.com.songplus.companion/br.com.songplus.companion.service.SongPlusAccessibilityService"
 
@@ -32,6 +42,11 @@ class SongPlusAccessibilityService : AccessibilityService() {
             "com.byd.launcher",
             "com.byd.home",
             "com.android.launcher3"
+        )
+
+        val TRANSIENT_BOOT_PACKAGES = setOf(
+            "com.android.systemui",
+            "android"
         )
 
         @Volatile
@@ -63,8 +78,9 @@ class SongPlusAccessibilityService : AccessibilityService() {
             nowMs: Long = System.currentTimeMillis()
         ): Boolean {
             if (!OfficialHomeManager.canAutoOpenCockpitNow(prefs, nowMs)) return false
-            if (prefs.autoLaunchSplitOnBoot && foregroundPackage.isEmpty()) return false
-            return foregroundPackage.isEmpty() || foregroundPackage in STOCK_HOME_PACKAGES
+            val isTransient = foregroundPackage.isEmpty() || foregroundPackage in TRANSIENT_BOOT_PACKAGES
+            if (prefs.autoLaunchSplitOnBoot && isTransient) return false
+            return isTransient || foregroundPackage in STOCK_HOME_PACKAGES
         }
 
         /**
@@ -78,10 +94,15 @@ class SongPlusAccessibilityService : AccessibilityService() {
         ): Boolean {
             val service = activeInstance ?: return false
             if (!force && !OfficialHomeManager.canAutoOpenCockpitNow(prefs, nowMs)) return false
-            if (!force && nowMs - lastAutoOpenMs < AUTO_OPEN_DEBOUNCE_MS) return false
+            if (!force && nowMs - lastAutoOpenMs < AUTO_OPEN_DEBOUNCE_MS) {
+                Log.d(TAG, "A11y launchCockpitIfAllowed debounced")
+                return false
+            }
             lastAutoOpenMs = nowMs
             val intent = OfficialHomeManager.createLaunchCockpitIntent(service)
-            return runCatching { service.startActivity(intent) }.isSuccess
+            return runCatching { service.startActivity(intent) }
+                .onFailure { Log.w(TAG, "A11y startActivity failed: ${it.message}") }
+                .isSuccess
         }
 
         fun resetAutoOpenDebounceForTests() {
@@ -130,11 +151,26 @@ class SongPlusAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         prefs = AppPrefs(this)
         activeInstance = this
+        Log.i(
+            TAG,
+            "AccessibilityService connected fg='$currentForegroundPackage' autoOpen=${prefs.autoOpenCockpitOnBoot} " +
+                "home=${prefs.officialHomeEnabled} intercept=${prefs.homeButtonInterceptEnabled} split=${prefs.autoLaunchSplitOnBoot}"
+        )
+        // Ensure CompanionService is running even if OS rebound Accessibility after a standby kill
+        // without delivering BOOT_COMPLETED.
+        val svcIntent = Intent(this, CompanionService::class.java).apply {
+            action = CompanionService.ACTION_START
+        }
+        runCatching { ContextCompat.startForegroundService(this, svcIntent) }
+            .onFailure { Log.w(TAG, "Failed to start CompanionService from A11y: ${it.message}") }
         mainHandler.post { onConnectionChanged?.invoke(true) }
         mainHandler.postDelayed({
             if (activeInstance !== this) return@postDelayed
             if (shouldLaunchOnServiceConnect(prefs, currentForegroundPackage)) {
-                launchCockpitIfAllowed(prefs)
+                val ok = launchCockpitIfAllowed(prefs)
+                Log.i(TAG, "A11y connect auto-open attempted=$ok fg='$currentForegroundPackage'")
+            } else {
+                Log.i(TAG, "A11y connect auto-open skipped fg='$currentForegroundPackage'")
             }
         }, 800L)
     }
@@ -156,23 +192,39 @@ class SongPlusAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        if (event == null) return
+        val pkg = event.packageName?.toString()?.trim().orEmpty()
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            if (pkg == WAZE_PACKAGE) {
+                scrapeWazeRouteThrottled()
+            }
+            return
+        }
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         if (!::prefs.isInitialized) prefs = AppPrefs(this)
 
-        val pkg = event.packageName?.toString()?.trim().orEmpty()
         if (pkg.isNotEmpty()) {
             currentForegroundPackage = pkg
             mainHandler.post { onForegroundPackageChanged?.invoke(pkg) }
+            if (pkg == WAZE_PACKAGE) {
+                scrapeWazeRouteThrottled()
+            }
         }
 
         if (!prefs.homeButtonInterceptEnabled && !prefs.officialHomeEnabled) return
-        if (pkg !in STOCK_HOME_PACKAGES) return
+        if (pkg !in STOCK_HOME_PACKAGES) {
+            if (pkg.contains("home", ignoreCase = true) || pkg.contains("launcher", ignoreCase = true)) {
+                Log.d(TAG, "Ignoring unlisted launcher-like package: '$pkg'")
+            }
+            return
+        }
 
         val now = System.currentTimeMillis()
         if (now < prefs.pauseHomeInterceptUntilMs) return
         if (now - lastRedirectMs < 450L) return
         lastRedirectMs = now
 
+        Log.i(TAG, "Redirecting stock home '$pkg' to LauncherActivity")
         val intent = Intent(this, LauncherActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -181,6 +233,54 @@ class SongPlusAccessibilityService : AccessibilityService() {
             )
         }
         runCatching { startActivity(intent) }
+            .onFailure { Log.w(TAG, "Redirect startActivity failed: ${it.message}") }
+    }
+
+    private fun scrapeWazeRouteThrottled() {
+        val now = System.currentTimeMillis()
+        if (now - lastWazeScrapeMs < WAZE_SCRAPE_INTERVAL_MS) return
+        lastWazeScrapeMs = now
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return
+        try {
+            // Privacy guard: strictly ignore any non-Waze window content.
+            if (root.packageName?.toString() != WAZE_PACKAGE) return
+            val texts = mutableListOf<String>()
+            val visited = intArrayOf(0)
+            collectNodeTexts(root, texts, visited, depth = 0)
+            if (texts.isNotEmpty()) {
+                WazeRouteMonitor.updateFromTexts(
+                    texts = texts,
+                    source = WazeRouteInfo.SOURCE_ACCESSIBILITY,
+                    nowMs = now
+                )
+            }
+        } catch (t: Throwable) {
+            Log.d(TAG, "Waze scrape skipped: ${t.message}")
+        } finally {
+            runCatching { root.recycle() }
+        }
+    }
+
+    private fun collectNodeTexts(
+        node: AccessibilityNodeInfo,
+        out: MutableList<String>,
+        visited: IntArray,
+        depth: Int
+    ) {
+        if (visited[0] >= MAX_WAZE_NODES || depth > MAX_WAZE_DEPTH) return
+        visited[0]++
+        node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+        node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+        val count = node.childCount
+        for (i in 0 until count) {
+            if (visited[0] >= MAX_WAZE_NODES) break
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            try {
+                collectNodeTexts(child, out, visited, depth + 1)
+            } finally {
+                runCatching { child.recycle() }
+            }
+        }
     }
 
     override fun onInterrupt() {

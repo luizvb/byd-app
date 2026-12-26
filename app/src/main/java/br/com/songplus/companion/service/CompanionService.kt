@@ -72,6 +72,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class CompanionService : Service() {
 
     companion object {
+        private const val TAG_BOOT = "SongPlusBoot"
         const val ACTION_START = "br.com.songplus.companion.action.START"
         const val ACTION_BOOT_AUTOMATION = "br.com.songplus.companion.action.BOOT_AUTOMATION"
         const val EXTRA_OPEN_TRIP_SUMMARY = "extra_open_trip_summary"
@@ -227,6 +228,9 @@ class CompanionService : Service() {
     override fun onCreate() {
         super.onCreate()
         prefs = AppPrefs(this)
+        // Promote to foreground immediately so cold boot on DiLink 3.0 never hits Android's 5s FGS deadline.
+        createNotificationChannel()
+        startForeground(NOTIFICATION_ID, buildNotification("Song Plus Companion ativo"))
         br.com.songplus.companion.extras.OtaUpdateChecker.cleanupAfterInstallIfUpdated(
             this,
             prefs,
@@ -315,6 +319,16 @@ class CompanionService : Service() {
                     isSplitActive = splitManager.activeSession != null
                 )
             }
+            if (pkg == packageName) {
+                pendingBootCockpitOpen = false
+            } else if (pendingBootCockpitOpen &&
+                pkg in SongPlusAccessibilityService.STOCK_HOME_PACKAGES &&
+                !isAnyActivityInForeground()
+            ) {
+                serviceScope.launch {
+                    launchCockpitFromBackground("home_appeared_boot")
+                }
+            }
             if (splitManager.hasActiveOrSuspendedSplit) {
                 serviceScope.launch(Dispatchers.IO) {
                     splitManager.onForegroundPackageChanged(pkg)
@@ -399,6 +413,10 @@ class CompanionService : Service() {
                 val payload = org.json.JSONObject()
                     .put("packageName", res.packageName)
                     .put("launchMode", res.launchMode)
+                    .apply {
+                        res.videoId?.let { put("videoId", it) }
+                        res.title?.let { put("title", it) }
+                    }
                 if (res.success) {
                     br.com.songplus.companion.mcp.McpToolResult.ok(res.message, payload)
                 } else {
@@ -409,7 +427,10 @@ class CompanionService : Service() {
         geminiLiveManager = GeminiLiveSessionManager(
             context = this,
             prefs = prefs,
-            mcpServer = mcpServer
+            mcpServer = mcpServer,
+            vehicleStateFlow = stateStore.state,
+            routeInfoProvider = { WazeRouteMonitor.getEffectiveRoute() },
+            onRefreshTelemetry = { refreshLiveTelemetryNow(priority = true) }
         )
         webServer = WebDashboardServer(
             stateStore = stateStore,
@@ -471,8 +492,6 @@ class CompanionService : Service() {
             }
         }
 
-        createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification("Song Plus Companion ativo"))
         audioManager.initAndApply()
 
         val audioFilter = android.content.IntentFilter().apply {
@@ -733,7 +752,13 @@ class CompanionService : Service() {
                         serviceScope.launch {
                             delay(400L)
                             if (pendingBootCockpitOpen && !isAnyActivityInForeground()) {
-                                launchCockpitFromBackground("adb_boot_connect")
+                                val sinceLast = System.currentTimeMillis() - lastWakeLaunchMs
+                                if (sinceLast in 0 until 2_000L) {
+                                    delay(2_100L - sinceLast)
+                                }
+                                if (pendingBootCockpitOpen && !isAnyActivityInForeground()) {
+                                    launchCockpitFromBackground("adb_boot_connect")
+                                }
                             }
                         }
                     }
@@ -801,7 +826,7 @@ class CompanionService : Service() {
      * (such as SystemUI, Yoldas, DashArc, Sentry, or GPack), so pressing the Home button opens
      * Song Plus Companion cleanly on BYD DiLink 3.0.
      */
-    suspend fun enableHomeAccessibilityViaAdb(): Pair<Boolean, String> {
+    suspend fun enableHomeAccessibilityViaAdb(enableHomeIntercept: Boolean = true): Pair<Boolean, String> {
         val current = adbClient.shell(
             "settings get secure enabled_accessibility_services",
             prefs.adbHost,
@@ -823,7 +848,11 @@ class CompanionService : Service() {
             prefs.adbPort
         )
         return if (putServices.isSuccess && putEnabled.isSuccess) {
-            prefs.homeButtonInterceptEnabled = true
+            if (enableHomeIntercept) {
+                prefs.homeButtonInterceptEnabled = true
+                prefs.autoOpenCockpitOnBoot = true
+                prefs.pauseHomeInterceptUntilMs = 0L
+            }
             true to "Botão Casa (Home) ativado via Acessibilidade! Pressione a casinha para testar."
         } else {
             false to "Erro ao gravar acessibilidade: ${putServices.error.ifBlank { putEnabled.error }}"
@@ -871,8 +900,9 @@ class CompanionService : Service() {
         prefs.customNavBarEnabled = enabled
         if (enabled) {
             // If Accessibility isn't running yet and ADB is connected, auto-enable it for TYPE_ACCESSIBILITY_OVERLAY
+            // without altering the user's Home / auto-open preferences.
             if (!SongPlusAccessibilityService.isServiceRunning() && adbClient.isConnected()) {
-                enableHomeAccessibilityViaAdb()
+                enableHomeAccessibilityViaAdb(enableHomeIntercept = false)
             }
             val shown = customNavBarOverlay.showOrUpdate(buildNavBarCallbacks())
             customNavBarOverlay.updateVehicleSnapshot(stateStore.current)
@@ -1202,6 +1232,12 @@ class CompanionService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_BOOT_AUTOMATION) {
+            android.util.Log.i(
+                TAG_BOOT,
+                "ACTION_BOOT_AUTOMATION autoOpen=${prefs.autoOpenCockpitOnBoot} split=${prefs.autoLaunchSplitOnBoot} " +
+                    "home=${prefs.officialHomeEnabled} intercept=${prefs.homeButtonInterceptEnabled} " +
+                    "a11yRunning=${SongPlusAccessibilityService.isServiceRunning()} overlay=${overlayManager.canDrawOverlays()} adb=${adbClient.isConnected()}"
+            )
             if (prefs.autoOpenCockpitOnBoot && !prefs.autoLaunchSplitOnBoot) {
                 pendingBootCockpitOpen = true
                 serviceScope.launch {
@@ -1228,10 +1264,15 @@ class CompanionService : Service() {
                     delay(1000)
                     val presetId = profileRepo.getActive(prefs).preferredSplitPresetId
                     val preset = splitPresetRepo.loadAll().firstOrNull { it.id == presetId }
-                    if (preset != null) {
+                    val splitRes = if (preset != null) {
                         splitManager.launchPreset(preset)
                     } else {
                         splitManager.launchCustomSplit()
+                    }
+                    if (!splitRes.success && prefs.autoOpenCockpitOnBoot && !isAnyActivityInForeground()) {
+                        android.util.Log.w(TAG_BOOT, "autoLaunchSplitOnBoot failed (${splitRes.message}); falling back to cockpit")
+                        pendingBootCockpitOpen = true
+                        launchCockpitFromBackground("boot_split_fallback")
                     }
                 } else if (pendingBootCockpitOpen && !isAnyActivityInForeground()) {
                     launchCockpitFromBackground("boot_retry")
@@ -1277,33 +1318,65 @@ class CompanionService : Service() {
                 prefs.officialHomeEnabled ||
                 prefs.homeButtonInterceptEnabled
             if (wantsHomeOrAutoOpen && !SongPlusAccessibilityService.isEnabledInSettings(this@CompanionService)) {
-                runCatching { enableHomeAccessibilityViaAdb() }
+                val preserveHomeIntercept = prefs.officialHomeEnabled || prefs.homeButtonInterceptEnabled
+                runCatching { enableHomeAccessibilityViaAdb(enableHomeIntercept = preserveHomeIntercept) }
             }
         }
     }
 
+    private fun isCockpitForegroundNow(): Boolean =
+        isAnyActivityInForeground() ||
+            SongPlusAccessibilityService.currentForegroundPackage == packageName
+
     /**
      * Opens the Cockpit ([LauncherActivity]) safely across Android 10 background launch limits:
-     * 1) Privileged AccessibilityService context
-     * 2) Direct startActivity when SYSTEM_ALERT_WINDOW is granted
-     * 3) Local ADB `am start` fallback
+     * 1) Privileged AccessibilityService context (verified to actually foreground)
+     * 2) Direct startActivity when SYSTEM_ALERT_WINDOW is granted (verified to actually foreground)
+     * 3) Local ADB `am start` fallback (checks stdout/stderr for errors)
      */
     private suspend fun launchCockpitFromBackground(reason: String): Boolean {
         val now = System.currentTimeMillis()
-        if (!OfficialHomeManager.canAutoOpenCockpitNow(prefs, now)) return false
-        if (now - lastWakeLaunchMs < 2_000L) return false
+        if (!OfficialHomeManager.canAutoOpenCockpitNow(prefs, now)) {
+            android.util.Log.i(
+                TAG_BOOT,
+                "skip launch reason=$reason autoOpen=${prefs.autoOpenCockpitOnBoot} pauseUntil=${prefs.pauseHomeInterceptUntilMs} now=$now"
+            )
+            return false
+        }
+        if (isAnyActivityInForeground()) {
+            pendingBootCockpitOpen = false
+            return true
+        }
+        if (now - lastWakeLaunchMs < 2_000L) {
+            android.util.Log.d(TAG_BOOT, "debounced launch reason=$reason")
+            return false
+        }
         lastWakeLaunchMs = now
 
         if (SongPlusAccessibilityService.launchCockpitIfAllowed(prefs, nowMs = now)) {
-            return true
+            delay(700L)
+            if (isCockpitForegroundNow()) {
+                pendingBootCockpitOpen = false
+                android.util.Log.i(TAG_BOOT, "launched cockpit via accessibility reason=$reason")
+                return true
+            }
+            android.util.Log.w(TAG_BOOT, "accessibility startActivity did not foreground app reason=$reason; trying fallbacks")
         }
 
         if (overlayManager.canDrawOverlays()) {
             val started = runCatching {
                 startActivity(OfficialHomeManager.createLaunchCockpitIntent(this))
+            }.onFailure { err ->
+                android.util.Log.w(TAG_BOOT, "overlay startActivity failed reason=$reason: ${err.message}")
             }.isSuccess
             if (started) {
-                return true
+                delay(700L)
+                if (isCockpitForegroundNow()) {
+                    pendingBootCockpitOpen = false
+                    android.util.Log.i(TAG_BOOT, "launched cockpit via overlay reason=$reason")
+                    return true
+                }
+                android.util.Log.w(TAG_BOOT, "overlay startActivity did not foreground app reason=$reason; trying adb")
             }
         }
 
@@ -1315,11 +1388,34 @@ class CompanionService : Service() {
                     prefs.adbPort
                 )
             }
-            if (res.isSuccess) {
+            if (OfficialHomeManager.isAdbLaunchSuccessful(res.exitCode, res.output, res.error)) {
                 pendingBootCockpitOpen = false
+                android.util.Log.i(TAG_BOOT, "launched cockpit via adb reason=$reason")
                 return true
             }
+            val detail = "exit=${res.exitCode} out=${res.output.take(120)} err=${res.error.take(120)}"
+            android.util.Log.w(TAG_BOOT, "adb am start failed reason=$reason $detail")
+            vehicleController.writeLogger.recordError(
+                actionLabel = "AUTO_OPEN_COCKPIT",
+                mode = reason,
+                message = "ADB am start falhou ($detail)",
+                throttleKey = "auto_open_adb_fail",
+                throttleMs = 60_000L
+            )
+            return false
         }
+
+        android.util.Log.w(
+            TAG_BOOT,
+            "unable to launch cockpit reason=$reason a11yRunning=${SongPlusAccessibilityService.isServiceRunning()} overlay=${overlayManager.canDrawOverlays()} adb=${adbClient.isConnected()}"
+        )
+        vehicleController.writeLogger.recordError(
+            actionLabel = "AUTO_OPEN_COCKPIT",
+            mode = reason,
+            message = "Não abriu no boot (a11y=${SongPlusAccessibilityService.isServiceRunning()}, overlay=${overlayManager.canDrawOverlays()}, adb=${adbClient.isConnected()})",
+            throttleKey = "auto_open_unavailable",
+            throttleMs = 60_000L
+        )
         return false
     }
 

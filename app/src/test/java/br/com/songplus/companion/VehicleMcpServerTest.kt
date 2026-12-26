@@ -73,7 +73,7 @@ class VehicleMcpServerTest {
 
         val listRaw = server.handleJsonRpc("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
         val toolsArr = JSONObject(listRaw!!).getJSONObject("result").getJSONArray("tools")
-        assertEquals(18, toolsArr.length())
+        assertEquals(19, toolsArr.length())
 
         val names = (0 until toolsArr.length()).map { toolsArr.getJSONObject(it).getString("name") }
         assertEquals(names.size, names.toSet().size) // no duplicates
@@ -211,7 +211,7 @@ class VehicleMcpServerTest {
     fun geminiSchemaConverter_uppercasesTypesAndDropsAdditionalProperties() {
         val (server, _) = buildServer()
         val decls = server.listGeminiFunctionDeclarations()
-        assertEquals(18, decls.length())
+        assertEquals(19, decls.length())
 
         val waze = (0 until decls.length())
             .map { decls.getJSONObject(it) }

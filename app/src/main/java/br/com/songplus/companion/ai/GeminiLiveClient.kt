@@ -21,6 +21,104 @@ object GeminiLiveProtocol {
     const val WS_BASE_URL =
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 
+    const val END_CONVERSATION_TOOL_NAME = "end_conversation"
+    const val PROACTIVE_TRIP_MODE_TOOL_NAME = "proactive_trip_mode"
+
+    fun buildEndConversationToolDeclaration(): JSONObject = JSONObject().apply {
+        put("name", END_CONVERSATION_TOOL_NAME)
+        put(
+            "description",
+            "Encerra a sessão de voz Gemini Live após uma despedida bem curta. " +
+                "Chame somente quando o motorista pedir ou indicar claramente que deseja encerrar a conversa " +
+                "(ex.: 'encerrar', 'fechar', 'pode desligar', 'tchau', 'até mais', 'obrigado, era só isso', 'não preciso de mais nada')."
+        )
+        put(
+            "parameters",
+            JSONObject().apply {
+                put("type", "OBJECT")
+                put(
+                    "properties",
+                    JSONObject().put(
+                        "reason",
+                        JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Motivo breve do encerramento (ex.: 'user_request', 'goodbye', 'done').")
+                        }
+                    )
+                )
+            }
+        )
+    }
+
+    fun buildProactiveTripModeToolDeclaration(): JSONObject = JSONObject().apply {
+        put("name", PROACTIVE_TRIP_MODE_TOOL_NAME)
+        put(
+            "description",
+            "Ativa, desativa ou consulta o modo proativo de viagem no Gemini Live. " +
+                "Quando ativado, o assistente acompanha continuamente o destino, distância e ETA do Waze " +
+                "junto com a autonomia elétrica e combustível ativa do Song Plus, anunciando previsão de chegada " +
+                "e atualizações automáticas sempre que a rota mudar ou no intervalo configurado. " +
+                "Chame quando o motorista pedir algo como 'ativa o modo proativo', 'entra no modo proativo', " +
+                "'acompanha minha rota e autonomia', 'qual minha previsão de chegada e autonomia' ou 'desativa o modo proativo'."
+        )
+        put(
+            "parameters",
+            JSONObject().apply {
+                put("type", "OBJECT")
+                put(
+                    "properties",
+                    JSONObject().apply {
+                        put(
+                            "action",
+                            JSONObject().apply {
+                                put("type", "STRING")
+                                put("description", "Ação desejada para o modo proativo.")
+                                put("enum", JSONArray().put("enable").put("disable").put("status").put("briefing_now"))
+                            }
+                        )
+                        put(
+                            "intervalMinutes",
+                            JSONObject().apply {
+                                put("type", "INTEGER")
+                                put("description", "Intervalo opcional (1 a 30 min) para atualizações proativas periódicas.")
+                                put("minimum", 1)
+                                put("maximum", 30)
+                            }
+                        )
+                    }
+                )
+                put("required", JSONArray().put("action"))
+            }
+        )
+    }
+
+    /**
+     * Returns a copy of [baseDeclarations] with Gemini Live session-only tools appended
+     * (without exposing voice-session controls on the remote HTTP MCP server).
+     */
+    fun withSessionTools(baseDeclarations: JSONArray): JSONArray {
+        val result = JSONArray()
+        var hasEndConversation = false
+        var hasProactiveMode = false
+        for (i in 0 until baseDeclarations.length()) {
+            val item = baseDeclarations.optJSONObject(i) ?: continue
+            val name = item.optString("name", "")
+            if (name == END_CONVERSATION_TOOL_NAME) {
+                hasEndConversation = true
+            } else if (name == PROACTIVE_TRIP_MODE_TOOL_NAME) {
+                hasProactiveMode = true
+            }
+            result.put(item)
+        }
+        if (!hasEndConversation) {
+            result.put(buildEndConversationToolDeclaration())
+        }
+        if (!hasProactiveMode) {
+            result.put(buildProactiveTripModeToolDeclaration())
+        }
+        return result
+    }
+
     fun buildWebSocketUrl(apiKey: String): String =
         "$WS_BASE_URL?key=${URLEncoder.encode(apiKey.trim(), "UTF-8")}"
 

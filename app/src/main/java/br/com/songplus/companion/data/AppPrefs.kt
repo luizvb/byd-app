@@ -721,6 +721,16 @@ class AppPrefs(context: Context) {
         get() = prefs.getString("gemini_live_home_destination", "")?.trim().orEmpty()
         set(value) = prefs.edit().putString("gemini_live_home_destination", value.trim()).apply()
 
+    /** Auto-activate proactive trip mode (Waze + active autonomy + ETA) when Gemini Live starts. */
+    var geminiLiveProactiveAutoStart: Boolean
+        get() = prefs.getBoolean("gemini_live_proactive_auto_start", false)
+        set(value) = prefs.edit().putBoolean("gemini_live_proactive_auto_start", value).apply()
+
+    /** Interval (seconds) between periodic proactive spoken updates while driving on a Waze route. */
+    var geminiLiveProactiveIntervalSec: Int
+        get() = prefs.getInt("gemini_live_proactive_interval_sec", 300).coerceIn(60, 1_800)
+        set(value) = prefs.edit().putInt("gemini_live_proactive_interval_sec", value.coerceIn(60, 1_800)).apply()
+
     var mcpHttpEnabled: Boolean
         get() = prefs.getBoolean("mcp_http_enabled", false)
         set(value) = prefs.edit().putBoolean("mcp_http_enabled", value).apply()
@@ -737,6 +747,16 @@ class AppPrefs(context: Context) {
 
     val activeCockpitTheme: CockpitTheme
         get() = CockpitTheme.fromKey(cockpitTheme)
+
+    /** Toggle visibility of the Waze fast-access widget on the Ocean home screen. */
+    var oceanShowWazeWidget: Boolean
+        get() = prefs.getBoolean("ocean_show_waze_widget", true)
+        set(value) = prefs.edit().putBoolean("ocean_show_waze_widget", value).apply()
+
+    /** Toggle visibility of the YouTube mini-player widget on the Ocean home screen. */
+    var oceanShowYouTubeWidget: Boolean
+        get() = prefs.getBoolean("ocean_show_youtube_widget", true)
+        set(value) = prefs.edit().putBoolean("ocean_show_youtube_widget", value).apply()
 
     // --- Remote write diagnostics (Google Apps Script / Sheets) ---
     var debugWriteLogEnabled: Boolean

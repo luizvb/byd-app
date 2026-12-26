@@ -67,6 +67,56 @@ class GeminiLiveProtocolTest {
         assertEquals(1, setup.getJSONArray("tools").getJSONObject(0).getJSONArray("functionDeclarations").length())
         val sysText = setup.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text")
         assertTrue(sysText.contains("BYD Song Plus DM-i 2024"))
+        assertTrue(sysText.contains(GeminiLiveProtocol.END_CONVERSATION_TOOL_NAME))
+    }
+
+    @Test
+    fun withSessionTools_appendsEndConversationWithoutMutatingOrDuplicating() {
+        val base = JSONArray().put(
+            JSONObject()
+                .put("name", "vehicle_get_status")
+                .put("description", "Status do veículo")
+                .put("parameters", JSONObject().put("type", "OBJECT"))
+        )
+
+        val enriched = GeminiLiveProtocol.withSessionTools(base)
+        assertEquals(1, base.length()) // input array not mutated
+        assertEquals(3, enriched.length())
+
+        val endDecl = enriched.getJSONObject(1)
+        assertEquals(GeminiLiveProtocol.END_CONVERSATION_TOOL_NAME, endDecl.getString("name"))
+        val params = endDecl.getJSONObject("parameters")
+        assertEquals("OBJECT", params.getString("type"))
+        assertEquals("STRING", params.getJSONObject("properties").getJSONObject("reason").getString("type"))
+
+        val proactiveDecl = enriched.getJSONObject(2)
+        assertEquals(GeminiLiveProtocol.PROACTIVE_TRIP_MODE_TOOL_NAME, proactiveDecl.getString("name"))
+        assertEquals("OBJECT", proactiveDecl.getJSONObject("parameters").getString("type"))
+        assertEquals(
+            "STRING",
+            proactiveDecl.getJSONObject("parameters").getJSONObject("properties").getJSONObject("action").getString("type")
+        )
+
+        // Calling again does not duplicate session tools
+        val deduped = GeminiLiveProtocol.withSessionTools(enriched)
+        assertEquals(3, deduped.length())
+
+        // Server toolCall with parallel action + end_conversation parses cleanly
+        val json = """
+            {
+              "toolCall": {
+                "functionCalls": [
+                  {"id":"c1","name":"climate_control","args":{"driverTempC":21}},
+                  {"id":"c2","name":"end_conversation","args":{"reason":"user_request"}}
+                ]
+              }
+            }
+        """.trimIndent()
+        val events = GeminiLiveProtocol.parseServerMessage(json)
+        val calls = (events.first() as GeminiLiveProtocol.ServerEvent.ToolCalls).calls
+        assertEquals(2, calls.size)
+        assertEquals("end_conversation", calls[1].name)
+        assertEquals("user_request", calls[1].args.getString("reason"))
     }
 
     @Test

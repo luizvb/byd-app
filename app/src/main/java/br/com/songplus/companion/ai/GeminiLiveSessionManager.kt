@@ -5,8 +5,11 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import br.com.songplus.companion.data.AppPrefs
+import br.com.songplus.companion.data.VehicleSnapshot
 import br.com.songplus.companion.mcp.McpAuditEntry
 import br.com.songplus.companion.mcp.VehicleMcpServer
+import br.com.songplus.companion.service.WazeRouteInfo
+import br.com.songplus.companion.service.WazeRouteMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,7 +34,10 @@ class GeminiLiveSessionManager(
     context: Context,
     private val prefs: AppPrefs,
     private val mcpServer: VehicleMcpServer,
-    private val liveClient: GeminiLiveClient = GeminiLiveClient()
+    private val liveClient: GeminiLiveClient = GeminiLiveClient(),
+    private val vehicleStateFlow: StateFlow<VehicleSnapshot>? = null,
+    private val routeInfoProvider: () -> WazeRouteInfo? = { WazeRouteMonitor.getEffectiveRoute() },
+    private val onRefreshTelemetry: (suspend () -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -48,6 +54,9 @@ class GeminiLiveSessionManager(
     private val _bootCountdownSec = MutableStateFlow<Int?>(null)
     val bootCountdownSec: StateFlow<Int?> = _bootCountdownSec.asStateFlow()
 
+    private val _proactiveModeActive = MutableStateFlow(false)
+    val proactiveModeActive: StateFlow<Boolean> = _proactiveModeActive.asStateFlow()
+
     val mcpAuditLog: StateFlow<List<McpAuditEntry>>
         get() = mcpServer.auditLog
 
@@ -63,6 +72,7 @@ class GeminiLiveSessionManager(
     private var reopenListeningJob: Job? = null
     private var bootCountdownJob: Job? = null
     private var bootGreetingTimeoutJob: Job? = null
+    private var proactiveMonitorJob: Job? = null
 
     @Volatile
     private var lastActivityMs: Long = 0L
@@ -81,6 +91,15 @@ class GeminiLiveSessionManager(
 
     @Volatile
     private var pendingBootPrompt: String? = null
+
+    @Volatile
+    private var pendingStartProactive: Boolean = false
+
+    @Volatile
+    private var proactiveIntervalSec: Int = ProactiveTripAdvisor.DEFAULT_INTERVAL_SEC
+
+    @Volatile
+    private var lastProactiveEmission: ProactiveUpdateSnapshot? = null
 
     @Volatile
     private var bootSilenceSec: Int = 3
@@ -119,7 +138,8 @@ class GeminiLiveSessionManager(
         bootMode: Boolean = false,
         bootPrompt: String? = null,
         bootSilenceTimeoutSec: Int = prefs.geminiLiveBootSilenceSec,
-        bootSystemAddendum: String? = null
+        bootSystemAddendum: String? = null,
+        startProactive: Boolean = prefs.geminiLiveProactiveAutoStart
     ) {
         val apiKey = prefs.geminiApiKey.trim()
         if (apiKey.isEmpty()) {
@@ -136,6 +156,9 @@ class GeminiLiveSessionManager(
         setupCompleted = false
         isBootModeSession = bootMode && !bootPrompt.isNullOrBlank()
         pendingBootPrompt = if (isBootModeSession) bootPrompt else null
+        pendingStartProactive = startProactive
+        proactiveIntervalSec = prefs.geminiLiveProactiveIntervalSec
+        lastProactiveEmission = null
         awaitingUserAfterBootGreeting = isBootModeSession
         bootSilenceSec = bootSilenceTimeoutSec.coerceIn(2, 30)
         _bootCountdownSec.value = null
@@ -153,7 +176,7 @@ class GeminiLiveSessionManager(
 
         audioEngine.startOutput()
         val systemInstruction = GeminiLivePromptBuilder.buildSystemInstruction(bootAddendum = bootSystemAddendum)
-        val toolDeclarations = mcpServer.listGeminiFunctionDeclarations()
+        val toolDeclarations = GeminiLiveProtocol.withSessionTools(mcpServer.listGeminiFunctionDeclarations())
 
         liveClient.connect(
             config = config,
@@ -213,13 +236,63 @@ class GeminiLiveSessionManager(
         }
     }
 
+    fun setProactiveMode(
+        enabled: Boolean,
+        announceNow: Boolean = true,
+        intervalSec: Int = prefs.geminiLiveProactiveIntervalSec
+    ) {
+        proactiveIntervalSec = intervalSec.coerceIn(
+            ProactiveTripAdvisor.MIN_INTERVAL_SEC,
+            ProactiveTripAdvisor.MAX_INTERVAL_SEC
+        )
+        if (!enabled) {
+            proactiveMonitorJob?.cancel()
+            proactiveMonitorJob = null
+            lastProactiveEmission = null
+            pendingStartProactive = false
+            _proactiveModeActive.value = false
+            appendTranscript("tool", "Modo proativo desativado.")
+            return
+        }
+        cancelBootSilenceCountdown()
+        _proactiveModeActive.value = true
+        lastActivityMs = System.currentTimeMillis()
+        appendTranscript("tool", "Modo proativo ATIVO (Waze + autonomia)")
+        startProactiveMonitor()
+        if (announceNow && setupCompleted && _state.value.isActive) {
+            triggerProactiveBriefingNow(reason = "initial")
+        }
+    }
+
+    fun triggerProactiveBriefingNow(reason: String = "initial") {
+        if (!setupCompleted || !_state.value.isActive) return
+        scope.launch {
+            runCatching { onRefreshTelemetry?.invoke() }
+            val nowMs = System.currentTimeMillis()
+            val route = routeInfoProvider()
+            val snap = vehicleStateFlow?.value ?: VehicleSnapshot()
+            val briefing = ProactiveTripAdvisor.buildBriefing(snap, route, nowMs)
+            lastProactiveEmission = ProactiveUpdateSnapshot.fromBriefing(briefing, route, nowMs)
+            if (setupCompleted && _state.value.isActive) {
+                lastActivityMs = nowMs
+                _state.value = GeminiLiveState.Thinking
+                liveClient.sendTextTurn(ProactiveTripAdvisor.buildProactiveTurnPrompt(reason, briefing))
+            }
+        }
+    }
+
     fun stopSession(resetState: Boolean = true) {
         setupCompleted = false
         pendingAutoCloseAfterTurn = false
         isBootModeSession = false
         awaitingUserAfterBootGreeting = false
         pendingBootPrompt = null
+        pendingStartProactive = false
+        lastProactiveEmission = null
+        _proactiveModeActive.value = false
         _bootCountdownSec.value = null
+        proactiveMonitorJob?.cancel()
+        proactiveMonitorJob = null
         bootCountdownJob?.cancel()
         bootCountdownJob = null
         bootGreetingTimeoutJob?.cancel()
@@ -253,6 +326,8 @@ class GeminiLiveSessionManager(
                 if (captureRes.isSuccess) {
                     val bootPrompt = pendingBootPrompt
                     pendingBootPrompt = null
+                    val shouldStartProactive = pendingStartProactive
+                    pendingStartProactive = false
                     if (isBootModeSession && !bootPrompt.isNullOrBlank()) {
                         _state.value = GeminiLiveState.Thinking
                         liveClient.sendTextTurn(bootPrompt)
@@ -263,6 +338,12 @@ class GeminiLiveSessionManager(
                                 stopSession(resetState = true)
                             }
                         }
+                        if (shouldStartProactive) {
+                            setProactiveMode(enabled = true, announceNow = false, intervalSec = proactiveIntervalSec)
+                        }
+                    } else if (shouldStartProactive) {
+                        _state.value = GeminiLiveState.Listening
+                        setProactiveMode(enabled = true, announceNow = true, intervalSec = proactiveIntervalSec)
                     } else {
                         _state.value = GeminiLiveState.Listening
                     }
@@ -284,6 +365,12 @@ class GeminiLiveSessionManager(
                     val gateJustClosed = audioEngine.writePcmOutput(bytes)
                     if (gateJustClosed) {
                         liveClient.sendAudioStreamEnd()
+                    }
+                    if (pendingAutoCloseAfterTurn) {
+                        val rem = audioEngine.remainingGateMs()
+                        if (rem in 0L until Long.MAX_VALUE) {
+                            scheduleAutoClose(delayMs = maxOf(2_500L, rem + 2_000L))
+                        }
                     }
                 }
             }
@@ -333,31 +420,70 @@ class GeminiLiveSessionManager(
 
     private fun executeToolCalls(calls: List<GeminiLiveProtocol.ParsedFunctionCall>) {
         if (calls.isEmpty()) return
-        val names = calls.map { it.name }
-        _state.value = GeminiLiveState.ToolExecuting(names)
-        appendTranscript("tool", "MCP: ${names.joinToString(", ")}")
+        val sessionOnlyNames = setOf(
+            GeminiLiveProtocol.END_CONVERSATION_TOOL_NAME,
+            GeminiLiveProtocol.PROACTIVE_TRIP_MODE_TOOL_NAME
+        )
+        val mcpNames = calls.map { it.name }.filter { it !in sessionOnlyNames }
+        val hasEndConversation = calls.any { it.name == GeminiLiveProtocol.END_CONVERSATION_TOOL_NAME }
+        val hasProactiveToggle = calls.any { it.name == GeminiLiveProtocol.PROACTIVE_TRIP_MODE_TOOL_NAME }
+        if (mcpNames.isNotEmpty()) {
+            _state.value = GeminiLiveState.ToolExecuting(mcpNames)
+            appendTranscript("tool", "MCP: ${mcpNames.joinToString(", ")}")
+        } else if (hasProactiveToggle) {
+            _state.value = GeminiLiveState.ToolExecuting(listOf("Modo proativo"))
+        }
+        if (hasEndConversation) {
+            cancelBootSilenceCountdown()
+            appendTranscript("tool", "Encerrando conversa…")
+        }
 
         toolExecutionJob = scope.launch {
             var shouldAutoCloseForMedia = false
+            var shouldAutoCloseForEnd = false
             val responses = calls.map { call ->
-                val result = mcpServer.callTool(
-                    name = call.name,
-                    arguments = call.args,
-                    source = "gemini_live"
-                )
-                if (call.name == br.com.songplus.companion.extras.ExternalAppNavigator.TOOL_YOUTUBE_SEARCH_MUSIC && !result.isError) {
-                    shouldAutoCloseForMedia = true
+                if (call.name == GeminiLiveProtocol.END_CONVERSATION_TOOL_NAME) {
+                    shouldAutoCloseForEnd = true
+                    val reason = call.args.optString("reason", "user_request").ifBlank { "user_request" }
+                    GeminiLiveProtocol.FunctionResponseItem(
+                        id = call.id,
+                        name = call.name,
+                        output = org.json.JSONObject()
+                            .put("ok", true)
+                            .put("closing", true)
+                            .put("reason", reason)
+                            .put("message", "Sessão de voz será encerrada após sua despedida breve.")
+                    )
+                } else if (call.name == GeminiLiveProtocol.PROACTIVE_TRIP_MODE_TOOL_NAME) {
+                    handleProactiveToolCall(call)
+                } else {
+                    val result = mcpServer.callTool(
+                        name = call.name,
+                        arguments = call.args,
+                        source = "gemini_live"
+                    )
+                    if (call.name == br.com.songplus.companion.extras.ExternalAppNavigator.TOOL_YOUTUBE_SEARCH_MUSIC && !result.isError) {
+                        shouldAutoCloseForMedia = true
+                    }
+                    GeminiLiveProtocol.FunctionResponseItem(
+                        id = call.id,
+                        name = call.name,
+                        output = result.toGeminiResponsePayload()
+                    )
                 }
-                GeminiLiveProtocol.FunctionResponseItem(
-                    id = call.id,
-                    name = call.name,
-                    output = result.toGeminiResponsePayload()
-                )
             }
-            if (shouldAutoCloseForMedia) {
+            if (shouldAutoCloseForMedia || shouldAutoCloseForEnd) {
                 pendingAutoCloseAfterTurn = true
                 // Safety fallback in case the model doesn't send TurnComplete promptly
-                scheduleAutoClose(delayMs = 4_500L)
+                val baseTimeoutMs = if (shouldAutoCloseForEnd) 6_000L else 4_500L
+                val safetyDelayMs = if (audioEngine.isMicGated()) {
+                    val rem = audioEngine.remainingGateMs()
+                    val safeRem = if (rem == Long.MAX_VALUE) 0L else rem
+                    maxOf(baseTimeoutMs, safeRem + 2_000L)
+                } else {
+                    baseTimeoutMs
+                }
+                scheduleAutoClose(delayMs = safetyDelayMs)
             }
             liveClient.sendToolResponses(responses)
             lastActivityMs = System.currentTimeMillis()
@@ -426,6 +552,106 @@ class GeminiLiveSessionManager(
         }
     }
 
+    private suspend fun handleProactiveToolCall(
+        call: GeminiLiveProtocol.ParsedFunctionCall
+    ): GeminiLiveProtocol.FunctionResponseItem {
+        val action = call.args.optString("action", "enable").trim().lowercase()
+        val intervalMinutes = if (call.args.has("intervalMinutes")) {
+            call.args.optInt("intervalMinutes", 0).takeIf { it in 1..30 }
+        } else {
+            null
+        }
+        if (intervalMinutes != null) {
+            proactiveIntervalSec = intervalMinutes * 60
+            prefs.geminiLiveProactiveIntervalSec = proactiveIntervalSec
+        }
+
+        val payload = when (action) {
+            "disable" -> {
+                setProactiveMode(enabled = false, announceNow = false)
+                org.json.JSONObject()
+                    .put("ok", true)
+                    .put("proactiveModeActive", false)
+                    .put("summary", "Modo proativo desativado.")
+            }
+            "status" -> {
+                val route = routeInfoProvider()
+                val snap = vehicleStateFlow?.value ?: VehicleSnapshot()
+                val briefing = ProactiveTripAdvisor.buildBriefing(snap, route)
+                org.json.JSONObject()
+                    .put("ok", true)
+                    .put("proactiveModeActive", _proactiveModeActive.value)
+                    .put("intervalMinutes", proactiveIntervalSec / 60)
+                    .put("summary", briefing.spokenSummaryPt)
+                    .put("briefing", briefing.toJson())
+            }
+            "briefing_now" -> {
+                runCatching { onRefreshTelemetry?.invoke() }
+                val nowMs = System.currentTimeMillis()
+                val route = routeInfoProvider()
+                val snap = vehicleStateFlow?.value ?: VehicleSnapshot()
+                val briefing = ProactiveTripAdvisor.buildBriefing(snap, route, nowMs)
+                lastProactiveEmission = ProactiveUpdateSnapshot.fromBriefing(briefing, route, nowMs)
+                org.json.JSONObject()
+                    .put("ok", true)
+                    .put("proactiveModeActive", _proactiveModeActive.value)
+                    .put("summary", briefing.spokenSummaryPt)
+                    .put("briefing", briefing.toJson())
+            }
+            else -> {
+                // "enable" (default)
+                runCatching { onRefreshTelemetry?.invoke() }
+                val nowMs = System.currentTimeMillis()
+                val route = routeInfoProvider()
+                val snap = vehicleStateFlow?.value ?: VehicleSnapshot()
+                val briefing = ProactiveTripAdvisor.buildBriefing(snap, route, nowMs)
+                lastProactiveEmission = ProactiveUpdateSnapshot.fromBriefing(briefing, route, nowMs)
+                setProactiveMode(enabled = true, announceNow = false, intervalSec = proactiveIntervalSec)
+                org.json.JSONObject()
+                    .put("ok", true)
+                    .put("proactiveModeActive", true)
+                    .put("intervalMinutes", proactiveIntervalSec / 60)
+                    .put("summary", briefing.spokenSummaryPt)
+                    .put("briefing", briefing.toJson())
+            }
+        }
+        return GeminiLiveProtocol.FunctionResponseItem(
+            id = call.id,
+            name = call.name,
+            output = payload
+        )
+    }
+
+    private fun startProactiveMonitor() {
+        proactiveMonitorJob?.cancel()
+        proactiveMonitorJob = scope.launch {
+            while (isActive && _state.value.isActive && _proactiveModeActive.value) {
+                delay(5_000L)
+                if (!_state.value.isActive || !_proactiveModeActive.value) break
+                if (_state.value !is GeminiLiveState.Listening || audioEngine.isMicGated()) continue
+
+                val nowMs = System.currentTimeMillis()
+                val route = routeInfoProvider()
+                val snap = vehicleStateFlow?.value ?: VehicleSnapshot()
+                val briefing = ProactiveTripAdvisor.buildBriefing(snap, route, nowMs)
+                val reason = ProactiveTripAdvisor.shouldEmitProactiveUpdate(
+                    previous = lastProactiveEmission,
+                    current = briefing,
+                    currentEtaEpochMs = route?.etaEpochMs,
+                    intervalSec = proactiveIntervalSec,
+                    nowMs = nowMs
+                )
+                if (reason != null) {
+                    lastProactiveEmission = ProactiveUpdateSnapshot.fromBriefing(briefing, route, nowMs)
+                    lastActivityMs = nowMs
+                    appendTranscript("tool", "Proativo ($reason): ${briefing.destination ?: "rota"}")
+                    _state.value = GeminiLiveState.Thinking
+                    liveClient.sendTextTurn(ProactiveTripAdvisor.buildProactiveTurnPrompt(reason, briefing))
+                }
+            }
+        }
+    }
+
     private fun startIdleWatchdog(idleTimeoutSec: Int) {
         watchdogJob?.cancel()
         if (idleTimeoutSec <= 0) return // 0 = no automatic timeout until user taps Close
@@ -433,6 +659,10 @@ class GeminiLiveSessionManager(
         watchdogJob = scope.launch {
             while (isActive && _state.value.isActive) {
                 delay(2_000L)
+                if (_proactiveModeActive.value) {
+                    lastActivityMs = System.currentTimeMillis()
+                    continue
+                }
                 val idleFor = System.currentTimeMillis() - lastActivityMs
                 if (idleFor >= timeoutMs) {
                     stopSession(resetState = true)

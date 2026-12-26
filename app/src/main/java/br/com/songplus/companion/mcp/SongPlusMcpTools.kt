@@ -1,5 +1,6 @@
 package br.com.songplus.companion.mcp
 
+import br.com.songplus.companion.ai.ProactiveTripAdvisor
 import br.com.songplus.companion.audio.BassBoostEqualizerManager
 import br.com.songplus.companion.automation.AcCycleMode
 import br.com.songplus.companion.automation.BydVehicleController
@@ -15,12 +16,14 @@ import br.com.songplus.companion.data.RouteRepository
 import br.com.songplus.companion.data.SplitPresetRepository
 import br.com.songplus.companion.data.TripAndBatteryRepository
 import br.com.songplus.companion.data.VehicleStateStore
+import br.com.songplus.companion.service.WazeRouteInfo
+import br.com.songplus.companion.service.WazeRouteMonitor
 import br.com.songplus.companion.split.FreeformSplitManager
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Registers the 18 canonical MCP tools and 3 read-only MCP resources for
+ * Registers the 19 canonical MCP tools and 3 read-only MCP resources for
  * BYD Song Plus DM-i 2024 (Brasil · 18.3 kWh Blade · DiLink 3.0 13.1.32.2608).
  *
  * Strictly mirrors [SongPlus2024Capabilities] — unsupported hardware features
@@ -45,7 +48,8 @@ object SongPlusMcpTools {
         onSaveCameraEvent: (() -> String)? = null,
         onRefreshTelemetry: (suspend () -> Unit)? = null,
         onNavigateWaze: (suspend (query: String?, lat: Double?, lon: Double?, navigate: Boolean) -> McpToolResult)? = null,
-        onSearchYouTubeMusic: (suspend (query: String, app: String, autoplay: Boolean) -> McpToolResult)? = null
+        onSearchYouTubeMusic: (suspend (query: String, app: String, autoplay: Boolean) -> McpToolResult)? = null,
+        routeInfoProvider: () -> WazeRouteInfo? = { WazeRouteMonitor.getEffectiveRoute() }
     ) {
         server.registerTools(
             listOf(
@@ -646,12 +650,12 @@ object SongPlusMcpTools {
                 // --- 18. youtube_search_music ---
                 McpToolDefinition(
                     name = "youtube_search_music",
-                    description = "Busca e tenta reproduzir uma música, artista, playlist ou vídeo no YouTube ReVanced (padrão). Usa YouTube Music apenas se explicitamente solicitado ('music'). Se o Split Overlay com YouTube já estiver ativo, recarrega a busca na janela flutuante sem cobrir o Waze. Retorna `launchMode` indicando se solicitou autoplay ou apenas abriu resultados.",
+                    description = "Busca e reproduz uma música, artista, playlist ou vídeo no YouTube ReVanced/Morphe (padrão). Usa YouTube Music apenas se explicitamente solicitado ('music'). Resolve o primeiro vídeo via InnerTube e abre via ACTION_VIEW (evita descarte do extra 'query' pelo GoodIntentions do YouTube), com fallback para tela de resultados. Se o Split Overlay com YouTube já estiver ativo, recarrega na janela flutuante sem cobrir o Waze. Retorna `launchMode` (`play_video`, `view_results`, `overlay_web` ou `adb_fallback`) e, quando resolvido, `videoId` e `title`.",
                     inputSchema = objSchema(
                         properties = mapOf(
                             "query" to stringProp("Música, artista, álbum, playlist ou vídeo para buscar (ex.: 'Legião Urbana Tempo Perdido')."),
-                            "app" to enumProp("App alvo: 'auto' e 'youtube' priorizam YouTube ReVanced; use 'music' apenas se pedir YouTube Music.", listOf("auto", "youtube", "music")),
-                            "autoplay" to boolProp("Se true (padrão), tenta tocar automaticamente via MEDIA_PLAY_FROM_SEARCH com fallback para busca.")
+                            "app" to enumProp("App alvo: 'auto' e 'youtube' priorizam YouTube ReVanced/Morphe; use 'music' apenas se pedir YouTube Music.", listOf("auto", "youtube", "music")),
+                            "autoplay" to boolProp("Se true (padrão), resolve o primeiro vídeo e abre diretamente para reprodução automática; se false, abre os resultados de busca.")
                         ),
                         required = listOf("query")
                     ),
@@ -669,6 +673,28 @@ object SongPlusMcpTools {
                         }
                         val autoplay = args.optBoolean("autoplay", true)
                         handler(query, app, autoplay)
+                    }
+                ),
+
+                // --- 19. waze_get_trip_briefing ---
+                McpToolDefinition(
+                    name = "waze_get_trip_briefing",
+                    description = "Coleta rota ativa do Waze (destino, distância, ETA) e cruza com a autonomia elétrica e combustível ativa do Song Plus DM-i 2024 para prever horário de chegada e folga energética.",
+                    inputSchema = objSchema(
+                        properties = mapOf(
+                            "refresh" to boolProp("Se true, força leitura rápida de telemetria antes do cálculo.")
+                        )
+                    ),
+                    annotations = McpToolAnnotations(readOnlyHint = true, idempotentHint = true),
+                    handler = { args ->
+                        if (args.optBoolean("refresh", false)) {
+                            runCatching { onRefreshTelemetry?.invoke() }
+                        }
+                        val briefing = ProactiveTripAdvisor.buildBriefing(
+                            snapshot = stateStore.current,
+                            route = routeInfoProvider()
+                        )
+                        McpToolResult.ok(briefing.spokenSummaryPt, briefing.toJson())
                     }
                 )
             )

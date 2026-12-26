@@ -176,6 +176,20 @@ object GeminiLiveDialog {
         }
 
         jobs += activity.lifecycleScope.launch {
+            manager.proactiveModeActive.collectLatest { active ->
+                applyProactiveBadge(binding, active)
+            }
+        }
+
+        binding.tvLiveModeBadge.isClickable = true
+        binding.tvLiveModeBadge.isFocusable = true
+        binding.tvLiveModeBadge.setOnClickListener {
+            if (!manager.isSessionActive()) return@setOnClickListener
+            val next = !manager.proactiveModeActive.value
+            manager.setProactiveMode(enabled = next, announceNow = next)
+        }
+
+        jobs += activity.lifecycleScope.launch {
             manager.micLevel.collectLatest { lvl ->
                 binding.horizonWaveView.setAudioLevel(lvl)
             }
@@ -310,11 +324,29 @@ object GeminiLiveDialog {
         binding.tvLiveHeroCaption.text = buildHighlightedCaption(heroCaption)
         binding.tvLiveUserCaption.text = userCaption
         applyVisualState(binding, state, null)
+        applyProactiveBadge(binding, false)
         renderMcpChips(binding.liveMcpChipsRow, chips, totalToolsCount)
         binding.horizonWaveView.setStaticPreview(
             phase = if (state is GeminiLiveState.Speaking) 1.6f else 0.72f,
             amp = if (state is GeminiLiveState.Speaking) 1.3f else 0.92f
         )
+    }
+
+    private fun applyProactiveBadge(binding: DialogGeminiLiveBinding, active: Boolean) {
+        val density = binding.root.resources.displayMetrics.density
+        if (active) {
+            binding.tvLiveModeBadge.text = "PROATIVO"
+            binding.tvLiveModeBadge.setTextColor(COLOR_MINT)
+            binding.tvLiveModeBadge.background = pillDrawable(
+                fill = Color.parseColor("#332DD4BF"),
+                stroke = COLOR_BORDER_MINT,
+                density = density
+            )
+        } else {
+            binding.tvLiveModeBadge.text = "CONTÍNUO"
+            binding.tvLiveModeBadge.setTextColor(COLOR_AURORA)
+            binding.tvLiveModeBadge.setBackgroundResource(R.drawable.bg_ocean_badge_cyan)
+        }
     }
 
     private fun applyVisualState(
@@ -473,6 +505,8 @@ object GeminiLiveDialog {
             "sunroof_control" -> "Teto solar"
             "drive_mode_control" -> "Modo condução"
             "waze_navigate" -> "Waze"
+            "waze_get_trip_briefing" -> "Rota + Autonomia"
+            "proactive_trip_mode" -> "Modo proativo"
             "youtube_search_music" -> "YouTube"
             else -> entry.toolName.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
         }

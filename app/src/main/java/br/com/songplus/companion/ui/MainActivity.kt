@@ -653,6 +653,14 @@ class MainActivity : AppCompatActivity() {
         binding.switchHomeInterceptor.setOnCheckedChangeListener { _, checked ->
             if (isSyncingUi) return@setOnCheckedChangeListener
             prefs.homeButtonInterceptEnabled = checked
+            if (checked) {
+                prefs.autoOpenCockpitOnBoot = true
+                prefs.pauseHomeInterceptUntilMs = 0L
+            }
+            isSyncingUi = true
+            binding.switchAutoOpenCockpit.isChecked = prefs.autoOpenCockpitOnBoot
+            isSyncingUi = false
+            refreshHomeAndNavStatus()
             if (checked && !SongPlusAccessibilityService.isEnabledInSettings(this)) {
                 toast("Toque em 'Ativar Casa (1 toque)' para habilitar o serviço de Acessibilidade.")
             } else {
@@ -698,6 +706,7 @@ class MainActivity : AppCompatActivity() {
             if (svc == null) {
                 prefs.officialHomeEnabled = false
                 prefs.homeButtonInterceptEnabled = false
+                prefs.autoOpenCockpitOnBoot = false
                 prefs.pauseHomeInterceptUntilMs = System.currentTimeMillis() + 30_000L
                 syncUiFromPrefs()
                 toast("Home original da BYD restaurada.")
@@ -2213,10 +2222,11 @@ class MainActivity : AppCompatActivity() {
         val keyTxt = if (hasKey) "API Key OK" else "Sem API Key"
         val timeoutTxt = if (prefs.geminiLiveIdleTimeoutSec == 0) "Contínuo (sem timeout)" else "${prefs.geminiLiveIdleTimeoutSec}s silêncio"
         val bootTxt = if (prefs.geminiLiveBootGreetingEnabled) "Boot ON (${prefs.geminiLiveBootSilenceSec}s)" else "Boot OFF"
+        val proactiveTxt = if (prefs.geminiLiveProactiveAutoStart) "Proativo ON (${prefs.geminiLiveProactiveIntervalSec / 60}m)" else "Proativo sob demanda"
         val mcpEndpoint = companionService?.let { "${it.getLocalServerUrl().trimEnd('/')}/mcp" } ?: "http://<IP>:${prefs.webServerPort}/mcp"
         val mcpTxt = if (prefs.mcpHttpEnabled) "MCP HTTP ON ($mcpEndpoint)" else "MCP HTTP OFF (somente in-process)"
         val friendlyModel = prefs.geminiLiveModel.removePrefix("models/")
-        binding.tvGeminiLiveMcpStatus.text = "$keyTxt · $friendlyModel · Voz ${prefs.geminiLiveVoice} · $timeoutTxt · $bootTxt\n$mcpTxt"
+        binding.tvGeminiLiveMcpStatus.text = "$keyTxt · $friendlyModel · Voz ${prefs.geminiLiveVoice} · $timeoutTxt · $bootTxt · $proactiveTxt\n$mcpTxt"
     }
 
     private fun showGeminiLiveConfigDialog() {
@@ -2268,6 +2278,19 @@ class MainActivity : AppCompatActivity() {
             "Ex.: Rua ..., São Paulo (retorno à tarde)",
             prefs.geminiLiveHomeDestination
         )
+        val swProactiveAuto = androidx.appcompat.widget.SwitchCompat(this).apply {
+            text = "Iniciar modo proativo automaticamente (Waze + autonomia)"
+            setTextColor(palette().onSurface)
+            textSize = 13.5f
+            isChecked = prefs.geminiLiveProactiveAutoStart
+            setPadding(0, HmiUiUtils.dp(this@MainActivity, 8), 0, HmiUiUtils.dp(this@MainActivity, 4))
+        }
+        val etProactiveIntervalMin = ObsidianDialogs.styledInput(
+            this,
+            "Ex.: 5 minutos (1 a 30)",
+            (prefs.geminiLiveProactiveIntervalSec / 60).coerceIn(1, 30).toString(),
+            InputType.TYPE_CLASS_NUMBER
+        )
 
         listOf(
             "GEMINI API KEY (COMPARTILHADA COM TTS)" to etApiKey,
@@ -2287,6 +2310,9 @@ class MainActivity : AppCompatActivity() {
             layout.addView(ObsidianDialogs.styledLabel(this, label))
             layout.addView(input)
         }
+        layout.addView(swProactiveAuto)
+        layout.addView(ObsidianDialogs.styledLabel(this, "INTERVALO PROATIVO (MIN · PADRÃO 5)"))
+        layout.addView(etProactiveIntervalMin)
 
         val scroll = android.widget.ScrollView(this).apply {
             addView(layout)
@@ -2310,6 +2336,10 @@ class MainActivity : AppCompatActivity() {
             etBootSilence.text.toString().toIntOrNull()?.let { prefs.geminiLiveBootSilenceSec = it }
             prefs.geminiLiveWorkDestination = etWorkDest.text.toString()
             prefs.geminiLiveHomeDestination = etHomeDest.text.toString()
+            prefs.geminiLiveProactiveAutoStart = swProactiveAuto.isChecked
+            etProactiveIntervalMin.text.toString().toIntOrNull()?.let {
+                prefs.geminiLiveProactiveIntervalSec = (it.coerceIn(1, 30)) * 60
+            }
             if (binding.etGeminiApiKey.text?.toString() != prefs.geminiApiKey) {
                 binding.etGeminiApiKey.setText(prefs.geminiApiKey)
             }
