@@ -191,4 +191,73 @@ class DashcamCaptureTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun avmCameraUsesNative30FpsAndGeometryRespectsExplicitStrip() {
+        assertEquals(30, br.com.songplus.companion.camera.AvmCameraBackend.TARGET_PREVIEW_FPS)
+        assertEquals(25, br.com.songplus.companion.camera.AvmCameraBackend.FALLBACK_FPS)
+
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = AppPrefs(ctx)
+        val mgr = DashcamSentryManager(ctx, prefs)
+        val pipeline = br.com.songplus.companion.camera.AvmRecordingPipeline(
+            prefs = prefs,
+            manager = mgr,
+            callbacks = object : br.com.songplus.companion.camera.AvmRecordingPipeline.Callbacks {
+                override fun onStatus(message: String) {}
+                override fun onRecording(recording: Boolean) {}
+                override fun onSnapshot(jpeg: ByteArray, timestampMs: Long, cameraId: String) {}
+            }
+        )
+
+        val g5120 = pipeline.geometryOf(5120 * 960 * 3 / 2, 1280, 960)
+        assertEquals(br.com.songplus.companion.camera.AvmRecordingPipeline.Geometry(5120, 960, 4), g5120)
+
+        val gExplicit = pipeline.geometryOf(5120 * 1080 * 3 / 2, 5120, 1080)
+        assertEquals(br.com.songplus.companion.camera.AvmRecordingPipeline.Geometry(5120, 1080, 4), gExplicit)
+
+        val gSingle = pipeline.geometryOf(1280 * 960 * 3 / 2, 1280, 960)
+        assertEquals(br.com.songplus.companion.camera.AvmRecordingPipeline.Geometry(1280, 960, 1), gSingle)
+    }
+
+    @Test
+    fun dewarpAndFitCenterPreventMagnifierCropAndStayInBounds() {
+        val srcAspect = 1280f / 960f // 4:3 BYD AVM camera
+
+        // Center pixel stays fixed across all lens presets
+        for (mode in br.com.songplus.companion.camera.AvmLivePreviewView.LensMode.values()) {
+            val (u, v) = br.com.songplus.companion.camera.AvmLivePreviewView.computeDewarpUv(0.5f, 0.5f, srcAspect, mode.k1)
+            assertEquals(0.5f, u, 1e-5f)
+            assertEquals(0.5f, v, 1e-5f)
+
+            // Corners remain strictly within [0, 1] so strip sampling never bleeds into neighbors
+            val (cu, cv) = br.com.songplus.companion.camera.AvmLivePreviewView.computeDewarpUv(1.0f, 0.0f, srcAspect, mode.k1)
+            assertTrue("Expected u in [0,1] for ${mode.name}, got $cu", cu in 0f..1f)
+            assertTrue("Expected v in [0,1] for ${mode.name}, got $cv", cv in 0f..1f)
+        }
+
+        // Negative k1 pulls fisheye corner inward relative to ORIGINAL (removes "lupa" bulge)
+        val (origU, origV) = br.com.songplus.companion.camera.AvmLivePreviewView.computeDewarpUv(1.0f, 0.0f, srcAspect, 0f)
+        val (normU, normV) = br.com.songplus.companion.camera.AvmLivePreviewView.computeDewarpUv(1.0f, 0.0f, srcAspect, -0.22f)
+        val (linU, linV) = br.com.songplus.companion.camera.AvmLivePreviewView.computeDewarpUv(1.0f, 0.0f, srcAspect, -0.36f)
+        assertTrue(normU < origU && linU < normU)
+        assertTrue(normV > origV && linV > normV)
+
+        // fitCenter preserves 4:3 camera inside a wider 16:9 tile without vertical cropping
+        val rect = br.com.songplus.companion.camera.AvmLivePreviewView.fitCenterRect(-1f, -1f, 1f, 1f, srcAspect, 16f / 9f)
+        assertEquals(-1f, rect[1], 1e-5f)
+        assertEquals(1f, rect[3], 1e-5f)
+        assertEquals(srcAspect / (16f / 9f), (rect[2] - rect[0]) / 2f, 1e-4f)
+
+        // AppPrefs persists lens mode and cycles cleanly
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = AppPrefs(ctx)
+        assertEquals("NORMAL", prefs.avmLensMode)
+        assertEquals(br.com.songplus.companion.camera.AvmLivePreviewView.LensMode.LINEAR,
+            br.com.songplus.companion.camera.AvmLivePreviewView.LensMode.NORMAL.next())
+        assertEquals(br.com.songplus.companion.camera.AvmLivePreviewView.LensMode.ORIGINAL,
+            br.com.songplus.companion.camera.AvmLivePreviewView.LensMode.LINEAR.next())
+        assertEquals(br.com.songplus.companion.camera.AvmLivePreviewView.LensMode.NORMAL,
+            br.com.songplus.companion.camera.AvmLivePreviewView.LensMode.ORIGINAL.next())
+    }
 }

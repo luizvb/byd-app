@@ -327,6 +327,11 @@ class AppPrefs(context: Context) {
         get() = prefs.getString("dashcam_camera_id", "") ?: ""
         set(value) = prefs.edit().putString("dashcam_camera_id", value.trim()).apply()
 
+    /** AVM lens projection preset: "ORIGINAL" (raw), "NORMAL" (gentle dewarp, default), or "LINEAR" (rectilinear). */
+    var avmLensMode: String
+        get() = prefs.getString("avm_lens_mode", "NORMAL") ?: "NORMAL"
+        set(value) = prefs.edit().putString("avm_lens_mode", value.trim().uppercase()).apply()
+
     var dashcamRecordAudio: Boolean
         get() = prefs.getBoolean("dashcam_record_audio", false)
         set(value) = prefs.edit().putBoolean("dashcam_record_audio", value).apply()

@@ -220,9 +220,22 @@
                         android:layout_weight="1" />
 
                     <TextView
+                        android:id="@+id/btnLensMode"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingHorizontal="11dp"
+                        android:text="Lente: Normal"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
                         android:id="@+id/btnCamSource"
                         android:layout_width="wrap_content"
                         android:layout_height="34dp"
+                        android:layout_marginStart="6dp"
                         android:clickable="true"
                         android:focusable="true"
                         android:gravity="center"

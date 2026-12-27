@@ -114,6 +114,7 @@ class AvmCameraBackend {
                 return
             }
             var firstFrame = true
+            var lastFrameTs = Long.MIN_VALUE
             val previewProxy = Proxy.newProxyInstance(previewIface.classLoader, arrayOf(previewIface), InvocationHandler { _, m, args ->
                 if (m.name == "onPreview" && running && args != null && args.size >= 8) {
                     val data = args[1] as? ByteArray
@@ -122,6 +123,9 @@ class AvmCameraBackend {
                     val dataSize = (args[5] as? Int) ?: (data?.size ?: 0)
                     val ts = (args[7] as? Long) ?: 0L
                     if (data != null) {
+                        // Drop duplicate or out-of-order HAL timestamps that cause visible frame judder
+                        if (ts > 0L && ts <= lastFrameTs) return@InvocationHandler null
+                        if (ts > 0L) lastFrameTs = ts
                         if (firstFrame) {
                             firstFrame = false
                             state("AVM transmitindo: ${width}×${height} fmt=${args[4]} bytes=$dataSize")
@@ -175,8 +179,9 @@ class AvmCameraBackend {
         const val VENDOR_JAR = "/system/framework/bmmcamera.jar"
         const val PREVIEW_WIDTH = 1280
         const val PREVIEW_HEIGHT = 960
-        const val TARGET_PREVIEW_FPS = 60
-        const val FALLBACK_FPS = 30
+        // BYD DiLink 3.0 AVM sensors run natively at 25/30 fps; forcing 60 fps causes HAL judder/shaking.
+        const val TARGET_PREVIEW_FPS = 30
+        const val FALLBACK_FPS = 25
         const val MAX_FPS = TARGET_PREVIEW_FPS
 
         val PERMISSIONS_TO_GRANT = listOf(

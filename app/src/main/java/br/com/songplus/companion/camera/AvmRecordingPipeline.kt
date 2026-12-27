@@ -277,9 +277,12 @@ class AvmRecordingPipeline(
     internal data class Geometry(val stripW: Int, val h: Int, val camCount: Int)
 
     internal fun geometryOf(size: Int, w: Int, h: Int): Geometry? {
+        if (w > 0 && h > 0 && size >= w * h * 3 / 2) {
+            if (w >= h * 5 / 2 && w % 8 == 0) return Geometry(w, h, 4)
+        }
         if (size >= 5120 * 960 * 3 / 2) return Geometry(5120, 960, 4)
         if (w > 0 && h > 0 && size >= w * h * 3 / 2) {
-            return if (w >= h * 5 / 2 && w % 8 == 0) Geometry(w, h, 4) else Geometry(w, h, 1)
+            return Geometry(w, h, 1)
         }
         if (size >= 1280 * 960 * 3 / 2) return Geometry(1280, 960, 1)
         return null

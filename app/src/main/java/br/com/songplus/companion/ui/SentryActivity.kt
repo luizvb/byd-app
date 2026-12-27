@@ -26,6 +26,7 @@ import br.com.songplus.companion.R
 import br.com.songplus.companion.automation.VehicleAction
 import br.com.songplus.companion.camera.AvmCameraBackend
 import br.com.songplus.companion.camera.AvmFrameCropper
+import br.com.songplus.companion.camera.AvmLivePreviewView
 import br.com.songplus.companion.camera.AvmRecordingPipeline
 import br.com.songplus.companion.camera.CameraLiveTelemetry
 import br.com.songplus.companion.camera.ClipItem
@@ -251,11 +252,18 @@ class SentryActivity : AppCompatActivity() {
 
     private fun setupLiveGpuView() {
         binding.avmLivePreview.setGridHalfGapPx(HmiUiUtils.dpF(this, 4f))
+        applyLensMode(AvmLivePreviewView.LensMode.fromPref(prefs.avmLensMode))
         binding.avmLivePreview.onFirstFrameRendered = {
             if (!isFinishing && !isDestroyed) {
                 setLiveVideoSurfaceActive(true)
             }
         }
+    }
+
+    private fun applyLensMode(mode: AvmLivePreviewView.LensMode) {
+        prefs.avmLensMode = mode.prefValue
+        binding.avmLivePreview.setLensMode(mode)
+        binding.btnLensMode.text = "Lente: ${mode.labelPt}"
     }
 
     private fun setLiveVideoSurfaceActive(live: Boolean) {
@@ -469,6 +477,7 @@ class SentryActivity : AppCompatActivity() {
         binding.btnGrantCameraPermission.setTextColor(p.onPrimary)
 
         listOf(
+            binding.btnLensMode,
             binding.btnCamSource,
             binding.btnTogglePreviewStream,
             binding.btnSentryQuickClips,
@@ -577,6 +586,16 @@ class SentryActivity : AppCompatActivity() {
         }
         binding.cameraFocusContainer.setOnClickListener { setFocusedCamera(0) }
 
+        binding.btnLensMode.setOnClickListener {
+            val next = AvmLivePreviewView.LensMode.fromPref(prefs.avmLensMode).next()
+            applyLensMode(next)
+            val desc = when (next) {
+                AvmLivePreviewView.LensMode.ORIGINAL -> "Original (sem correção de lente)"
+                AvmLivePreviewView.LensMode.NORMAL -> "Normal (reduz efeito lupa)"
+                AvmLivePreviewView.LensMode.LINEAR -> "Linear (correção forte)"
+            }
+            AppToast.show(this, "Lente: $desc")
+        }
         binding.btnCamSource.setOnClickListener { showCameraSourceDialog() }
         binding.btnTogglePreviewStream.setOnClickListener {
             previewUserPaused = !previewUserPaused
@@ -639,6 +658,7 @@ class SentryActivity : AppCompatActivity() {
         } finally {
             syncingSwitches = false
         }
+        applyLensMode(AvmLivePreviewView.LensMode.fromPref(prefs.avmLensMode))
         binding.btnSegmentMinutes.text = "Segmento: ${prefs.dashcamSegmentMinutes} min"
         binding.btnStorageQuota.text = "Limite: ${formatQuotaLabel(prefs.dashcamMaxStorageMb)}"
     }

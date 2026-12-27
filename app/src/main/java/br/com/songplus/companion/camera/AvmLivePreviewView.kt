@@ -44,6 +44,23 @@ class AvmLivePreviewView @JvmOverloads constructor(
     val renderedFps: Float
         get() = renderer?.renderedFps ?: 0f
 
+    /** Lens projection modes to remove the ultra-wide AVM fisheye "magnifying glass" bulge. */
+    enum class LensMode(val prefValue: String, val labelPt: String, val k1: Float) {
+        ORIGINAL("ORIGINAL", "Original", 0.0f),
+        NORMAL("NORMAL", "Normal", -0.22f),
+        LINEAR("LINEAR", "Linear", -0.36f);
+
+        fun next(): LensMode {
+            val all = values()
+            return all[(ordinal + 1) % all.size]
+        }
+
+        companion object {
+            fun fromPref(raw: String?): LensMode =
+                values().firstOrNull { it.prefValue.equals(raw?.trim(), ignoreCase = true) } ?: NORMAL
+        }
+    }
+
     init {
         if (isInEditMode || isRobolectric()) {
             glView = null
@@ -57,7 +74,7 @@ class AvmLivePreviewView @JvmOverloads constructor(
             }
             val view = GLSurfaceView(context).apply {
                 setEGLContextClientVersion(2)
-                preserveEGLContextOnPause = false
+                preserveEGLContextOnPause = true
                 setRenderer(r)
                 renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
             }
@@ -71,6 +88,13 @@ class AvmLivePreviewView @JvmOverloads constructor(
     fun setFocusedCamera(index: Int) {
         val r = renderer ?: return
         r.focusedCamera = index.coerceIn(0, 4)
+        glView?.requestRender()
+    }
+
+    /** Selects the GPU barrel-distortion correction preset and redraws immediately. */
+    fun setLensMode(mode: LensMode) {
+        val r = renderer ?: return
+        r.lensK1 = mode.k1
         glView?.requestRender()
     }
 
@@ -176,6 +200,9 @@ class AvmLivePreviewView @JvmOverloads constructor(
         var focusedCamera: Int = 0
 
         @Volatile
+        var lensK1: Float = LensMode.NORMAL.k1
+
+        @Volatile
         var gridHalfGapPx: Float = 0f
 
         @Volatile
@@ -191,6 +218,10 @@ class AvmLivePreviewView @JvmOverloads constructor(
         private var aTexLoc: Int = -1
         private var uTexYLoc: Int = -1
         private var uTexUVLoc: Int = -1
+        private var uK1Loc: Int = -1
+        private var uSrcAspectLoc: Int = -1
+        private var uSliceOriginLoc: Int = -1
+        private var uSliceSpanLoc: Int = -1
 
         private val stripTexIds = IntArray(2)
         private val tileYTexIds = IntArray(4)
@@ -286,6 +317,10 @@ class AvmLivePreviewView @JvmOverloads constructor(
                 aTexLoc = GLES20.glGetAttribLocation(program, "aTexCoord")
                 uTexYLoc = GLES20.glGetUniformLocation(program, "uTexY")
                 uTexUVLoc = GLES20.glGetUniformLocation(program, "uTexUV")
+                uK1Loc = GLES20.glGetUniformLocation(program, "uK1")
+                uSrcAspectLoc = GLES20.glGetUniformLocation(program, "uSrcAspect")
+                uSliceOriginLoc = GLES20.glGetUniformLocation(program, "uSliceOrigin")
+                uSliceSpanLoc = GLES20.glGetUniformLocation(program, "uSliceSpan")
             }
 
             GLES20.glGenTextures(2, stripTexIds, 0)
@@ -332,7 +367,9 @@ class AvmLivePreviewView @JvmOverloads constructor(
                 return
             }
 
-            val useTileMode = stripW > maxTextureSize && camCount > 1
+            // Split wide multi-camera strips (>4096 px, e.g. 5120×960) into per-camera textures
+            // to avoid Adreno wide-texture stride/cache jitter and cross-camera chroma bleed.
+            val useTileMode = camCount > 1 && (stripW > maxTextureSize || stripW > TILE_MODE_WIDTH_THRESHOLD)
             if (needUpload || !hasUploadedFrame || uploadedTileMode != useTileMode) {
                 GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
                 if (!useTileMode) {
@@ -351,6 +388,9 @@ class AvmLivePreviewView @JvmOverloads constructor(
             val focus = focusedCamera
             val camW = stripW / camCount
             val srcAspect = camW.toFloat() / height.toFloat()
+            val k1 = lensK1
+            GLES20.glUniform1f(uK1Loc, k1)
+            GLES20.glUniform1f(uSrcAspectLoc, srcAspect)
 
             if (camCount == 1 || focus in 1..camCount) {
                 val camIdx = if (camCount == 1) 0 else (focus - 1).coerceIn(0, camCount - 1)
@@ -372,7 +412,7 @@ class AvmLivePreviewView @JvmOverloads constructor(
                     val bottom = if (camIdx < 2) halfGapY else -1f
 
                     bindTexturesForCamera(useTileMode, camIdx)
-                    drawTileCenterCrop(
+                    drawTileFitCenter(
                         left = left,
                         bottom = bottom,
                         right = right,
@@ -519,20 +559,14 @@ class AvmLivePreviewView @JvmOverloads constructor(
             srcAspect: Float
         ) {
             val viewAspect = viewW.toFloat() / viewH.toFloat()
-            val halfX: Float
-            val halfY: Float
-            if (viewAspect > srcAspect) {
-                halfX = (srcAspect / viewAspect).coerceIn(0.1f, 1f)
-                halfY = 1f
-            } else {
-                halfX = 1f
-                halfY = (viewAspect / srcAspect).coerceIn(0.1f, 1f)
-            }
+            val (l, b, r, t) = fitCenterRect(-1f, -1f, 1f, 1f, srcAspect, viewAspect)
             val (u0, u1) = sliceRangeU(useTileMode, camIdx, camCount, stripW, 0f, 1f)
-            drawQuad(-halfX, -halfY, halfX, halfY, u0, 0f, u1, 1f)
+            GLES20.glUniform1f(uSliceOriginLoc, u0)
+            GLES20.glUniform1f(uSliceSpanLoc, (u1 - u0).coerceAtLeast(1e-5f))
+            drawQuad(l, b, r, t, u0, 0f, u1, 1f)
         }
 
-        private fun drawTileCenterCrop(
+        private fun drawTileFitCenter(
             left: Float,
             bottom: Float,
             right: Float,
@@ -544,23 +578,12 @@ class AvmLivePreviewView @JvmOverloads constructor(
             srcAspect: Float,
             dstAspect: Float
         ) {
-            var localU0 = 0f
-            var localU1 = 1f
-            var v0 = 0f
-            var v1 = 1f
-            if (dstAspect > srcAspect) {
-                val keepV = (srcAspect / dstAspect).coerceIn(0.1f, 1f)
-                val margin = (1f - keepV) * 0.5f
-                v0 = margin
-                v1 = 1f - margin
-            } else if (dstAspect < srcAspect) {
-                val keepU = (dstAspect / srcAspect).coerceIn(0.1f, 1f)
-                val margin = (1f - keepU) * 0.5f
-                localU0 = margin
-                localU1 = 1f - margin
-            }
-            val (u0, u1) = sliceRangeU(useTileMode, camIdx, camCount, stripW, localU0, localU1)
-            drawQuad(left, bottom, right, top, u0, v0, u1, v1)
+            // Preserve the full original camera FOV without center-cropping ("lupa" zoom)
+            val (l, b, r, t) = fitCenterRect(left, bottom, right, top, srcAspect, dstAspect)
+            val (u0, u1) = sliceRangeU(useTileMode, camIdx, camCount, stripW, 0f, 1f)
+            GLES20.glUniform1f(uSliceOriginLoc, u0)
+            GLES20.glUniform1f(uSliceSpanLoc, (u1 - u0).coerceAtLeast(1e-5f))
+            drawQuad(l, b, r, t, u0, 0f, u1, 1f)
         }
 
         /** Maps local [0, 1] U coords into a camera slice with a 1-texel inset to prevent strip bleed. */
@@ -674,6 +697,52 @@ class AvmLivePreviewView @JvmOverloads constructor(
 
     companion object {
         private const val TAG = "AvmLivePreviewView"
+        private const val TILE_MODE_WIDTH_THRESHOLD = 4096
+
+        /**
+         * Fits a source rect of aspect [srcAspect] inside NDC box ([left], [bottom], [right], [top])
+         * of aspect [dstAspect] without cropping or magnifying.
+         */
+        internal fun fitCenterRect(
+            left: Float,
+            bottom: Float,
+            right: Float,
+            top: Float,
+            srcAspect: Float,
+            dstAspect: Float
+        ): FloatArray {
+            val cx = (left + right) * 0.5f
+            val cy = (bottom + top) * 0.5f
+            var halfW = (right - left) * 0.5f
+            var halfH = (top - bottom) * 0.5f
+            if (srcAspect > 0f && dstAspect > 0f) {
+                if (dstAspect > srcAspect) {
+                    halfW *= (srcAspect / dstAspect).coerceIn(0.1f, 1f)
+                } else if (dstAspect < srcAspect) {
+                    halfH *= (dstAspect / srcAspect).coerceIn(0.1f, 1f)
+                }
+            }
+            return floatArrayOf(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
+        }
+
+        /**
+         * Pure-Kotlin mirror of the fragment shader's radial barrel-distortion correction.
+         * Negative [k1] pulls fisheye corners inward so straight lines flatten out (no "lupa").
+         */
+        internal fun computeDewarpUv(
+            localU: Float,
+            localV: Float,
+            srcAspect: Float,
+            k1: Float
+        ): Pair<Float, Float> {
+            val px = (localU - 0.5f) * srcAspect
+            val py = localV - 0.5f
+            val r2 = px * px + py * py
+            val scale = 1.0f + k1 * r2
+            val wu = ((px * scale) / srcAspect) + 0.5f
+            val wv = (py * scale) + 0.5f
+            return wu to wv
+        }
 
         private const val VERTEX_SHADER = """
             attribute vec2 aPosition;
@@ -685,15 +754,34 @@ class AvmLivePreviewView @JvmOverloads constructor(
             }
         """
 
-        // NV21: Y in GL_LUMINANCE (.r), interleaved V (even byte) + U (odd byte) in GL_LUMINANCE_ALPHA (.r = V, .a = U)
+        // NV21: Y in GL_LUMINANCE (.r), interleaved V (.r) + U (.a) in GL_LUMINANCE_ALPHA
+        // Includes optional aspect-corrected radial barrel undistortion (uK1 <= 0) for BYD AVM fisheye lenses.
         private const val FRAGMENT_SHADER = """
             precision mediump float;
             varying vec2 vTexCoord;
             uniform sampler2D uTexY;
             uniform sampler2D uTexUV;
+            uniform float uK1;
+            uniform float uSrcAspect;
+            uniform float uSliceOrigin;
+            uniform float uSliceSpan;
             void main() {
-                float y = texture2D(uTexY, vTexCoord).r;
-                vec4 vu = texture2D(uTexUV, vTexCoord);
+                float localU = (vTexCoord.x - uSliceOrigin) / uSliceSpan;
+                float localV = vTexCoord.y;
+                vec2 sampleUv = vTexCoord;
+                if (uK1 != 0.0) {
+                    vec2 p = vec2((localU - 0.5) * uSrcAspect, localV - 0.5);
+                    float r2 = dot(p, p);
+                    float scale = 1.0 + uK1 * r2;
+                    vec2 warped = vec2((p.x * scale) / uSrcAspect + 0.5, p.y * scale + 0.5);
+                    if (warped.x < 0.0 || warped.x > 1.0 || warped.y < 0.0 || warped.y > 1.0) {
+                        gl_FragColor = vec4(0.031, 0.067, 0.118, 1.0);
+                        return;
+                    }
+                    sampleUv = vec2(uSliceOrigin + warped.x * uSliceSpan, warped.y);
+                }
+                float y = texture2D(uTexY, sampleUv).r;
+                vec4 vu = texture2D(uTexUV, sampleUv);
                 float v = vu.r - 0.5;
                 float u = vu.a - 0.5;
                 float r = y + 1.402 * v;
