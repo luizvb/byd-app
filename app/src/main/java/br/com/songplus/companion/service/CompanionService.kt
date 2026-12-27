@@ -657,14 +657,26 @@ class CompanionService : Service() {
                         if (gear != null) {
                             dashcamEngine.onGearChanged(gear)
                             splitManager.onGearChanged(gear, SongPlusAccessibilityService.currentForegroundPackage)
-                        }
-                        if (gear != null && lastGear != null && gear != lastGear) {
-                            forceNextFullPoll = true
-                            lastGear = gear
-                            continue
-                        }
-                        if (gear != null) {
                             stateStore.update { if (it.gear != gear) it.copy(gear = gear) else it }
+                            if (gear == "P" && tripTracker.activeTrip.value != null) {
+                                // Grab fresh end autonomy/SoC/fuel in 1 fast roundtrip before closing the trip
+                                val quickEnd = runCatching { vehicleController.refreshAutonomyQuick(priority = true) }.getOrNull()
+                                val closeReading = if (quickEnd?.gear != null) quickEnd else LiveTelemetryReading(gear = "P")
+                                tripTracker.onLiveTelemetry(closeReading)
+                                lastGear = closeReading.gear ?: gear
+                                forceNextFullPoll = true
+                                continue
+                            }
+                            if (gear == "D" && tripTracker.activeTrip.value == null && prefs.autoTripTrackingEnabled) {
+                                forceNextFullPoll = true
+                                lastGear = gear
+                                continue
+                            }
+                            if (lastGear != null && gear != lastGear) {
+                                forceNextFullPoll = true
+                                lastGear = gear
+                                continue
+                            }
                             lastGear = gear
                         }
                     }

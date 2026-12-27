@@ -192,7 +192,12 @@ data class ActiveTripSession(
     val elecRateSumKwh100: Float = 0f,
     val elecRateSamples: Int = 0,
     val driveMode: String? = null,
-    val evHevMode: String? = null
+    val evHevMode: String? = null,
+    val acceptedOdometerDistanceKm: Float = 0f,
+    val speedDistanceKm: Float = 0f,
+    val lastSpeedKmh: Float? = null,
+    val maxGapSec: Float = 0f,
+    val rejectedOdometerSpikes: Int = 0
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -225,6 +230,11 @@ data class ActiveTripSession(
         put("elecRateSamples", elecRateSamples)
         driveMode?.let { put("driveMode", it) }
         evHevMode?.let { put("evHevMode", it) }
+        put("acceptedOdometerDistanceKm", acceptedOdometerDistanceKm.toDouble())
+        put("speedDistanceKm", speedDistanceKm.toDouble())
+        lastSpeedKmh?.let { put("lastSpeedKmh", it.toDouble()) }
+        put("maxGapSec", maxGapSec.toDouble())
+        put("rejectedOdometerSpikes", rejectedOdometerSpikes)
     }
 
     companion object {
@@ -267,7 +277,12 @@ data class ActiveTripSession(
             elecRateSumKwh100 = obj.optDouble("elecRateSumKwh100", 0.0).toFloat(),
             elecRateSamples = obj.optInt("elecRateSamples", 0),
             driveMode = obj.optStringOrNull("driveMode"),
-            evHevMode = obj.optStringOrNull("evHevMode")
+            evHevMode = obj.optStringOrNull("evHevMode"),
+            acceptedOdometerDistanceKm = obj.optDouble("acceptedOdometerDistanceKm", 0.0).toFloat(),
+            speedDistanceKm = obj.optDouble("speedDistanceKm", 0.0).toFloat(),
+            lastSpeedKmh = obj.optFloatOrNull("lastSpeedKmh"),
+            maxGapSec = obj.optDouble("maxGapSec", 0.0).toFloat(),
+            rejectedOdometerSpikes = obj.optInt("rejectedOdometerSpikes", 0)
         )
     }
 }

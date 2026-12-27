@@ -21,6 +21,17 @@ class TripSessionTracker(
     private val stateStore: VehicleStateStore,
     private val prefs: AppPrefs
 ) {
+    companion object {
+        const val STALE_SESSION_TIMEOUT_MS = 30L * 60_000L
+        private const val MAX_SPEED_INTEGRATION_DT_SEC = 120f
+        private const val MAX_CONTINUOUS_GAP_SEC = 30f
+        private const val MAX_PLAUSIBLE_SPEED_KMH = 200f
+        private const val ODO_ROUNDING_ALLOWANCE_KM = 1.5f
+        private const val MIN_PLAUSIBLE_ODO_STEP_KM = 1.5f
+        private const val MAX_ODO_TO_SPEED_RATIO = 3.5f
+        private const val START_BACKFILL_MAX_DIST_KM = 0.3f
+    }
+
     private val _activeTrip = MutableStateFlow<ActiveTripSession?>(tripRepo.loadActiveTrip())
     val activeTrip: StateFlow<ActiveTripSession?> = _activeTrip.asStateFlow()
 
@@ -42,7 +53,14 @@ class TripSessionTracker(
     @Synchronized
     fun onLiveTelemetry(reading: LiveTelemetryReading, nowMs: Long = System.currentTimeMillis()) {
         val gear = reading.gear?.uppercase() ?: return
-        val existing = _activeTrip.value
+        var existing = _activeTrip.value
+
+        // If an earlier session was never closed (e.g., car powered off before P poll or ADB dropped),
+        // finalize it at its last real sample instead of merging hours/km of untracked driving into a new trip.
+        if (existing != null && nowMs - existing.lastSampleAtMs > STALE_SESSION_TIMEOUT_MS) {
+            closeStaleSession(existing)
+            existing = null
+        }
 
         when {
             existing == null && gear == "D" -> {
@@ -59,7 +77,7 @@ class TripSessionTracker(
 
             existing != null && gear == "P" -> {
                 val updated = accumulateSample(existing, reading, nowMs)
-                val record = finalizeSession(updated, nowMs)
+                val record = finalizeSession(updated, max(updated.lastSampleAtMs, nowMs))
                 tripRepo.saveTripRecord(record)
                 tripRepo.clearActiveTrip()
                 _activeTrip.value = null
@@ -91,13 +109,31 @@ class TripSessionTracker(
         }
     }
 
+    private fun closeStaleSession(stale: ActiveTripSession) {
+        val record = finalizeSession(stale, stale.lastSampleAtMs)
+        if (record.distanceKm >= 0.1f || record.durationSec >= 30) {
+            tripRepo.saveTripRecord(record)
+        }
+        tripRepo.clearActiveTrip()
+        _activeTrip.value = null
+        stateStore.update {
+            it.copy(
+                tripActive = false,
+                tripDistanceKm = 0f,
+                tripFuelLiters = 0f,
+                tripElectricKwh = 0f,
+                tripStartedAtMs = stale.lastSampleAtMs
+            )
+        }
+    }
+
     /**
      * Manually closes the active trip (if any) and returns the saved [TripRecord].
      */
     @Synchronized
     fun endActiveTripManually(nowMs: Long = System.currentTimeMillis()): TripRecord? {
         val existing = _activeTrip.value ?: return null
-        val record = finalizeSession(existing, nowMs)
+        val record = finalizeSession(existing, max(existing.lastSampleAtMs, nowMs))
         tripRepo.saveTripRecord(record)
         tripRepo.clearActiveTrip()
         _activeTrip.value = null
@@ -141,6 +177,21 @@ class TripSessionTracker(
         _pendingSummary.value = record
     }
 
+    private fun sanitizeRemainKwh(rawRemainKwh: Float?, socExact: Float?): Float? {
+        val maxPlausible = prefs.batteryNominalKwh.coerceAtLeast(1f) * 1.15f
+        val validRaw = rawRemainKwh?.takeIf { it.isFinite() && it >= 0f && it <= maxPlausible }
+        // Ignore transient 0 kWh readings when SoC is unknown or reports meaningful battery charge
+        if (validRaw != null && !(validRaw <= 0.05f && (socExact == null || socExact > 2f))) {
+            return validRaw
+        }
+        return socExact?.takeIf { it.isFinite() && it in 0f..100f }?.let {
+            prefs.batteryNominalKwh * (it / 100f)
+        }
+    }
+
+    private fun sanitizeOdometerKm(raw: Float?): Float? =
+        raw?.takeIf { it.isFinite() && it in 0f..2_000_000f }
+
     private fun createSession(r: LiveTelemetryReading, nowMs: Long): ActiveTripSession {
         val s = stateStore.current
         val socPct = r.socPercent ?: s.socPercent.takeIf { s.telemetryLive }
@@ -148,12 +199,15 @@ class TripSessionTracker(
         val fuelPct = r.fuelPercent ?: s.fuelPercent.takeIf { s.telemetryLive }
         val evRange = r.evRangeKm ?: s.evRangeKm.takeIf { s.telemetryLive }
         val fuelRange = r.fuelRangeKm ?: s.fuelRangeKm.takeIf { s.telemetryLive }
-        val totalRange = if (evRange != null || fuelRange != null) {
-            (evRange ?: 0) + (fuelRange ?: 0)
-        } else {
-            s.totalRangeKm.takeIf { s.telemetryLive }
+        // Never add 0 for a transiently missing range component (causes phantom ±800 km deltas)
+        val totalRange = when {
+            evRange != null && fuelRange != null -> evRange + fuelRange
+            s.telemetryLive && s.totalRangeKm > 0 -> s.totalRangeKm
+            else -> null
         }
-        val remainKwh = r.remainKwh ?: socExact?.let { prefs.batteryNominalKwh * (it / 100f) }
+        val remainKwh = sanitizeRemainKwh(r.remainKwh, socExact)
+        val startOdo = sanitizeOdometerKm(r.odometerKm)?.takeIf { it > 0f }
+        val startSpeed = r.speedKmh?.takeIf { it.isFinite() && it in 0f..300f }
 
         return ActiveTripSession(
             startedAtMs = nowMs,
@@ -172,8 +226,11 @@ class TripSessionTracker(
             lastTotalRangeKm = totalRange,
             startRemainingBatteryKwh = remainKwh,
             lastRemainingBatteryKwh = remainKwh,
-            startOdometerKm = r.odometerKm,
-            lastOdometerKm = r.odometerKm,
+            startOdometerKm = startOdo,
+            lastOdometerKm = startOdo,
+            speedSumKmh = startSpeed ?: 0f,
+            speedSamples = if (startSpeed != null) 1 else 0,
+            lastSpeedKmh = startSpeed,
             driveMode = r.driveMode ?: s.driveMode,
             evHevMode = r.evHevMode ?: s.evHevMode
         )
@@ -184,31 +241,81 @@ class TripSessionTracker(
         r: LiveTelemetryReading,
         nowMs: Long
     ): ActiveTripSession {
-        val dtSec = ((nowMs - prev.lastSampleAtMs) / 1000f).coerceIn(0f, 120f)
+        val rawDtSec = if (nowMs > prev.lastSampleAtMs) {
+            (nowMs - prev.lastSampleAtMs) / 1000f
+        } else {
+            0f
+        }
+        val dtSec = rawDtSec.coerceIn(0f, MAX_SPEED_INTEGRATION_DT_SEC)
         val dtHours = dtSec / 3600f
+        val nextMaxGapSec = max(prev.maxGapSec, rawDtSec)
 
-        val newOdo = r.odometerKm ?: prev.lastOdometerKm
-        val deltaDistFromOdo = if (prev.lastOdometerKm != null && r.odometerKm != null && r.odometerKm >= prev.lastOdometerKm) {
-            r.odometerKm - prev.lastOdometerKm
-        } else null
+        // Validate odometer reading against physically plausible travel distance for the elapsed time.
+        // Rejected spikes must NOT overwrite lastOdometerKm or startOdometerKm.
+        val rawOdo = sanitizeOdometerKm(r.odometerKm)
+        val prevOdo = prev.lastOdometerKm
+        val odoUsable = rawOdo != null && !(rawOdo == 0f && (prevOdo ?: 0f) > 0f)
+        val maxPlausibleOdoDelta = max(
+            MIN_PLAUSIBLE_ODO_STEP_KM,
+            (rawDtSec / 3600f) * MAX_PLAUSIBLE_SPEED_KMH + ODO_ROUNDING_ALLOWANCE_KM
+        )
 
-        val speed = r.speedKmh
-        val deltaDistKm = when {
-            deltaDistFromOdo != null && deltaDistFromOdo <= 20f -> deltaDistFromOdo
-            speed != null && speed > 0.5f && dtHours > 0f -> speed * dtHours
+        var acceptedOdoDelta: Float? = null
+        var nextStartOdo = prev.startOdometerKm
+        var nextLastOdo = prevOdo
+        var nextRejectedSpikes = prev.rejectedOdometerSpikes
+
+        if (odoUsable && rawOdo != null) {
+            when {
+                prevOdo == null -> {
+                    if (rawOdo > 0f) {
+                        nextStartOdo = prev.startOdometerKm ?: rawOdo
+                        nextLastOdo = rawOdo
+                    }
+                }
+                rawOdo < prevOdo -> {
+                    nextRejectedSpikes += 1
+                }
+                rawOdo - prevOdo > maxPlausibleOdoDelta -> {
+                    nextRejectedSpikes += 1
+                }
+                else -> {
+                    acceptedOdoDelta = rawOdo - prevOdo
+                    nextStartOdo = prev.startOdometerKm ?: rawOdo
+                    nextLastOdo = rawOdo
+                }
+            }
+        }
+
+        val nextAcceptedOdoDist = prev.acceptedOdometerDistanceKm + (acceptedOdoDelta ?: 0f)
+
+        val speed = r.speedKmh?.takeIf { it.isFinite() && it in 0f..300f }
+        val effectiveSpeed = when {
+            speed == null -> null
+            prev.lastSpeedKmh != null && rawDtSec <= MAX_SPEED_INTEGRATION_DT_SEC -> (prev.lastSpeedKmh + speed) / 2f
+            else -> speed
+        }
+        val stepSpeedDistKm = if (effectiveSpeed != null && effectiveSpeed > 0.5f && dtHours > 0f) {
+            effectiveSpeed * dtHours
+        } else 0f
+        val nextSpeedDist = prev.speedDistanceKm + stepSpeedDistKm
+
+        // Integrate instantaneous consumption against the current interval's movement without
+        // double-counting quick polls (which carry speed) and full polls (which carry odometer ticks).
+        val consumptionDistKm = when {
+            acceptedOdoDelta != null && acceptedOdoDelta > stepSpeedDistKm && stepSpeedDistKm < 0.05f -> acceptedOdoDelta
+            stepSpeedDistKm > 0f -> stepSpeedDistKm
             else -> 0f
         }
 
-        val nextAccumDist = prev.accumulatedDistanceKm + deltaDistKm
-
-        val instFuelL100 = r.instantFuelLPer100Km?.takeIf { it in 0.1f..50f }
-        val deltaFuelL = if (instFuelL100 != null && deltaDistKm > 0f) {
-            (instFuelL100 * deltaDistKm) / 100f
+        val instFuelL100 = r.instantFuelLPer100Km?.takeIf { it.isFinite() && it in 0.1f..50f }
+        val deltaFuelL = if (instFuelL100 != null && consumptionDistKm > 0f) {
+            (instFuelL100 * consumptionDistKm) / 100f
         } else 0f
 
-        val instElecKwh100 = r.instantElecKwhPer100Km?.takeIf { it in 0.5f..80f }
-        val deltaElecKwh = if (instElecKwh100 != null && deltaDistKm > 0f) {
-            (instElecKwh100 * deltaDistKm) / 100f
+        val instElecKwh100 = r.instantElecKwhPer100Km?.takeIf { it.isFinite() && it in 0.5f..80f }
+        val deltaElecKwh = if (instElecKwh100 != null && consumptionDistKm > 0f) {
+            (instElecKwh100 * consumptionDistKm) / 100f
         } else 0f
 
         val nextSoc = r.socPercent ?: prev.lastSocPercent
@@ -216,26 +323,48 @@ class TripSessionTracker(
         val nextFuelPct = r.fuelPercent ?: prev.lastFuelPercent
         val nextEvRange = r.evRangeKm ?: prev.lastEvRangeKm
         val nextFuelRange = r.fuelRangeKm ?: prev.lastFuelRangeKm
-        val nextTotalRange = if (nextEvRange != null || nextFuelRange != null) {
-            (nextEvRange ?: 0) + (nextFuelRange ?: 0)
-        } else prev.lastTotalRangeKm
+        val nextTotalRange = if (nextEvRange != null && nextFuelRange != null) {
+            nextEvRange + nextFuelRange
+        } else {
+            prev.lastTotalRangeKm
+        }
 
-        val nextRemainKwh = r.remainKwh
-            ?: nextSocExact?.let { prefs.batteryNominalKwh * (it / 100f) }
-            ?: prev.lastRemainingBatteryKwh
+        val nextRemainKwh = sanitizeRemainKwh(r.remainKwh, nextSocExact) ?: prev.lastRemainingBatteryKwh
 
-        return prev.copy(
+        val nearStart = max(nextAcceptedOdoDist, nextSpeedDist) < START_BACKFILL_MAX_DIST_KM
+        val startSoc = prev.startSocPercent ?: if (nearStart) r.socPercent else null
+        val startSocExact = prev.startSocExactPercent ?: if (nearStart) (r.socExactPercent ?: r.socPercent?.toFloat()) else null
+        val startFuelPct = prev.startFuelPercent ?: if (nearStart) r.fuelPercent else null
+        val startEv = prev.startEvRangeKm ?: if (nearStart) r.evRangeKm else null
+        val startFuel = prev.startFuelRangeKm ?: if (nearStart) r.fuelRangeKm else null
+        val startTotal = prev.startTotalRangeKm ?: if (nearStart && nextEvRange != null && nextFuelRange != null) {
+            nextEvRange + nextFuelRange
+        } else null
+        val startRemain = prev.startRemainingBatteryKwh ?: if (nearStart) nextRemainKwh else null
+
+        val provisional = prev.copy(
             lastSampleAtMs = max(prev.lastSampleAtMs, nowMs),
+            startSocPercent = startSoc,
+            startSocExactPercent = startSocExact,
             lastSocPercent = nextSoc,
             lastSocExactPercent = nextSocExact,
+            startFuelPercent = startFuelPct,
             lastFuelPercent = nextFuelPct,
+            startEvRangeKm = startEv,
             lastEvRangeKm = nextEvRange,
+            startFuelRangeKm = startFuel,
             lastFuelRangeKm = nextFuelRange,
+            startTotalRangeKm = startTotal,
             lastTotalRangeKm = nextTotalRange,
+            startRemainingBatteryKwh = startRemain,
             lastRemainingBatteryKwh = nextRemainKwh,
-            startOdometerKm = prev.startOdometerKm ?: r.odometerKm,
-            lastOdometerKm = newOdo,
-            accumulatedDistanceKm = nextAccumDist,
+            startOdometerKm = nextStartOdo,
+            lastOdometerKm = nextLastOdo,
+            acceptedOdometerDistanceKm = nextAcceptedOdoDist,
+            speedDistanceKm = nextSpeedDist,
+            lastSpeedKmh = speed ?: prev.lastSpeedKmh,
+            maxGapSec = nextMaxGapSec,
+            rejectedOdometerSpikes = nextRejectedSpikes,
             accumulatedFuelLiters = prev.accumulatedFuelLiters + deltaFuelL,
             accumulatedElectricKwh = prev.accumulatedElectricKwh + deltaElecKwh,
             speedSumKmh = prev.speedSumKmh + (speed ?: 0f),
@@ -247,17 +376,28 @@ class TripSessionTracker(
             driveMode = r.driveMode ?: prev.driveMode,
             evHevMode = r.evHevMode ?: prev.evHevMode
         )
+        return provisional.copy(accumulatedDistanceKm = resolveTripDistanceKm(provisional))
+    }
+
+    private fun resolveTripDistanceKm(s: ActiveTripSession): Float {
+        val odoDist = s.acceptedOdometerDistanceKm
+        val speedDist = s.speedDistanceKm
+        val hasHighSpeedCoverage = s.speedSamples >= 3 && s.maxGapSec <= MAX_CONTINUOUS_GAP_SEC
+        return when {
+            odoDist > 0f && hasHighSpeedCoverage && speedDist >= 0.3f &&
+                odoDist > max(speedDist * MAX_ODO_TO_SPEED_RATIO, speedDist + 3f) -> speedDist
+            odoDist > 0f -> odoDist
+            speedDist > 0f -> speedDist
+            else -> s.accumulatedDistanceKm
+        }.coerceAtLeast(0f)
     }
 
     private fun finalizeSession(s: ActiveTripSession, endedAtMs: Long): TripRecord {
-        val durationSec = ((endedAtMs - s.startedAtMs) / 1000L).coerceAtLeast(0L).toInt()
+        val safeEndedAtMs = max(s.startedAtMs, endedAtMs)
+        val durationSec = ((safeEndedAtMs - s.startedAtMs) / 1000L).coerceAtLeast(0L).toInt()
         val durationMin = if (durationSec >= 30) max(1, (durationSec + 30) / 60) else 0
 
-        val totalDistKm = when {
-            s.startOdometerKm != null && s.lastOdometerKm != null && s.lastOdometerKm >= s.startOdometerKm ->
-                s.lastOdometerKm - s.startOdometerKm
-            else -> s.accumulatedDistanceKm
-        }.coerceAtLeast(0f)
+        val totalDistKm = resolveTripDistanceKm(s)
 
         val tankDropLiters = if (s.startFuelPercent != null && s.lastFuelPercent != null && s.startFuelPercent > s.lastFuelPercent) {
             ((s.startFuelPercent - s.lastFuelPercent) / 100f) * prefs.fuelTankCapacityLiters
@@ -312,9 +452,9 @@ class TripSessionTracker(
 
         return TripRecord(
             id = s.id,
-            timestampMs = endedAtMs,
+            timestampMs = safeEndedAtMs,
             startedAtMs = s.startedAtMs,
-            endedAtMs = endedAtMs,
+            endedAtMs = safeEndedAtMs,
             distanceKm = totalDistKm,
             durationMin = durationMin,
             durationSec = durationSec,
@@ -344,11 +484,7 @@ class TripSessionTracker(
     }
 
     private fun syncStateStoreFromSession(s: ActiveTripSession) {
-        val dist = when {
-            s.startOdometerKm != null && s.lastOdometerKm != null && s.lastOdometerKm >= s.startOdometerKm ->
-                s.lastOdometerKm - s.startOdometerKm
-            else -> s.accumulatedDistanceKm
-        }.coerceAtLeast(0f)
+        val dist = resolveTripDistanceKm(s)
 
         val batteryDropKwh = if (s.startRemainingBatteryKwh != null && s.lastRemainingBatteryKwh != null) {
             (s.startRemainingBatteryKwh - s.lastRemainingBatteryKwh).coerceAtLeast(0f)

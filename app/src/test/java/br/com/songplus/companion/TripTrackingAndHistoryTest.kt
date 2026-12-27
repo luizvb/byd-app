@@ -270,6 +270,263 @@ class TripTrackingAndHistoryTest {
         assertEquals(0, tripRepo.loadCharges().size)
     }
 
+    @Test
+    fun tripTracker_rejectsOdometerSpikeOf30KmOn1KmTripAndPreservesLastOdo() {
+        val tracker = TripSessionTracker(tripRepo, stateStore, prefs)
+        val t0 = 1_766_500_000_000L
+
+        tracker.onLiveTelemetry(
+            LiveTelemetryReading(
+                gear = "D",
+                odometerKm = 10_000f,
+                speedKmh = 30f,
+                socPercent = 80,
+                evRangeKm = 68,
+                fuelRangeKm = 820,
+                fuelPercent = 85
+            ),
+            t0
+        )
+
+        // 12 polls every 10s (120s total at 30 km/h = 1.0 km).
+        // Inject a bogus +30 km spike mid-trip and a transient 0 reading.
+        for (i in 1..11) {
+            val odo = when (i) {
+                4 -> 10_030f // impossible +30 km spike in 10s
+                6 -> 0f      // transient zero read
+                else -> 10_000f
+            }
+            tracker.onLiveTelemetry(
+                LiveTelemetryReading(
+                    gear = "D",
+                    odometerKm = odo,
+                    speedKmh = 30f,
+                    socPercent = 79,
+                    evRangeKm = 67,
+                    fuelRangeKm = 820,
+                    fuelPercent = 85
+                ),
+                t0 + i * 10_000L
+            )
+        }
+
+        // Shift to P with real 1 km tick (10_001 km) — must show ~1.0 km, NOT 30 km!
+        tracker.onLiveTelemetry(
+            LiveTelemetryReading(
+                gear = "P",
+                odometerKm = 10_001f,
+                speedKmh = 0f,
+                socPercent = 78,
+                evRangeKm = 66,
+                fuelRangeKm = 820,
+                fuelPercent = 85
+            ),
+            t0 + 120_000L
+        )
+
+        val summary = tracker.consumePendingSummary()
+        assertNotNull(summary)
+        assertEquals(1.0f, summary!!.distanceKm, 0.05f)
+        assertEquals(888, summary.startTotalRangeKm)
+        assertEquals(886, summary.endTotalRangeKm)
+        assertEquals(-2, summary.totalRangeDeltaKm)
+    }
+
+    @Test
+    fun tripTracker_rejectsOdometerSpikeOnParkSample() {
+        val tracker = TripSessionTracker(tripRepo, stateStore, prefs)
+        val t0 = 1_766_500_000_000L
+
+        tracker.onLiveTelemetry(
+            LiveTelemetryReading(gear = "D", odometerKm = 20_000f, speedKmh = 36f, socPercent = 70, evRangeKm = 55, fuelRangeKm = 700),
+            t0
+        )
+        // Drive 100s at 36 km/h = 1.0 km with integer odometer not yet ticked
+        tracker.onLiveTelemetry(
+            LiveTelemetryReading(gear = "D", odometerKm = 20_000f, speedKmh = 36f, socPercent = 69, evRangeKm = 54, fuelRangeKm = 700),
+            t0 + 100_000L
+        )
+        // Spike directly on P sample (+30 km in 5 seconds)
+        tracker.onLiveTelemetry(
+            LiveTelemetryReading(gear = "P", odometerKm = 20_030f, speedKmh = 0f, socPercent = 69, evRangeKm = 54, fuelRangeKm = 700),
+            t0 + 105_000L
+        )
+
+        val summary = tracker.consumePendingSummary()
+        assertNotNull(summary)
+        // Must fall back to speed-integrated distance (~1.0 km), NOT 30 km
+        assertEquals(1.025f, summary!!.distanceKm, 0.1f)
+    }
+
+    @Test
+    fun tripTracker_closesStaleSessionInsteadOfMergingNext1KmTripInto30Km() {
+        val tracker = TripSessionTracker(tripRepo, stateStore, prefs)
+        val t0 = 1_766_500_000_000L
+
+        // Previous trip started hours ago and P was missed before car powered off
+        tracker.onLiveTelemetry(
+            LiveTelemetryReading(gear = "D", odometerKm = 15_000f, speedKmh = 40f, socPercent = 90, evRangeKm = 80, fuelRangeKm = 800),
+            t0
+        )
+        tracker.onLiveTelemetry(
+            LiveTelemetryReading(gear = "D", odometerKm = 15_002f, speedKmh = 30f, socPercent = 88, evRangeKm = 78, fuelRangeKm = 800),
+            t0 + 120_000L
+        )
+
+        // 2 hours later (29 km driven while app was not tracking), driver starts a 1 km trip
+        val tLater = t0 + 2 * 3_600_000L
+        tracker.onLiveTelemetry(
+            LiveTelemetryReading(gear = "D", odometerKm = 15_029f, speedKmh = 30f, socPercent = 50, evRangeKm = 40, fuelRangeKm = 750),
+            tLater
+        )
+        tracker.onLiveTelemetry(
+            LiveTelemetryReading(gear = "D", odometerKm = 15_029f, speedKmh = 30f, socPercent = 49, evRangeKm = 39, fuelRangeKm = 750),
+            tLater + 60_000L
+        )
+        tracker.onLiveTelemetry(
+            LiveTelemetryReading(gear = "P", odometerKm = 15_030f, speedKmh = 0f, socPercent = 49, evRangeKm = 39, fuelRangeKm = 750),
+            tLater + 120_000L
+        )
+
+        val summary = tracker.consumePendingSummary()
+        assertNotNull(summary)
+        summary!!
+        // New trip must ONLY be the 1 km ride with its own autonomy baseline!
+        assertEquals(1.0f, summary.distanceKm, 0.05f)
+        assertEquals(50, summary.startSocPercent)
+        assertEquals(49, summary.endSocPercent)
+        assertEquals(790, summary.startTotalRangeKm)
+        assertEquals(789, summary.endTotalRangeKm)
+        assertEquals(-1, summary.totalRangeDeltaKm)
+        // Both trips saved separately (previous stale trip preserved as 2 km)
+        val allTrips = tripRepo.loadTrips()
+        assertEquals(2, allTrips.size)
+        assertTrue(allTrips.any { kotlin.math.abs(it.distanceKm - 2.0f) < 0.05f })
+    }
+
+    @Test
+    fun tripTracker_doesNotDoubleCountQuickAndFullPolls() {
+        val tracker = TripSessionTracker(tripRepo, stateStore, prefs)
+        val t0 = 1_766_500_000_000L
+
+        // Full poll starts trip at 10000 km
+        tracker.onLiveTelemetry(
+            LiveTelemetryReading(gear = "D", odometerKm = 10_000f, speedKmh = 60f, socPercent = 70, evRangeKm = 55, fuelRangeKm = 700),
+            t0
+        )
+        // Alternating quick polls (odometerKm = null) and full polls every 5s for 60s at 60 km/h (= 1.0 km)
+        for (i in 1..11) {
+            val isFull = i % 2 == 0
+            tracker.onLiveTelemetry(
+                LiveTelemetryReading(
+                    gear = "D",
+                    odometerKm = if (isFull) 10_000f else null,
+                    speedKmh = 60f,
+                    socPercent = 69,
+                    evRangeKm = 54,
+                    fuelRangeKm = 700,
+                    instantFuelLPer100Km = if (isFull) 5.0f else null
+                ),
+                t0 + i * 5_000L
+            )
+        }
+        // Final full poll ticks +1 km
+        tracker.onLiveTelemetry(
+            LiveTelemetryReading(gear = "P", odometerKm = 10_001f, speedKmh = 0f, socPercent = 69, evRangeKm = 54, fuelRangeKm = 700),
+            t0 + 60_000L
+        )
+
+        val summary = tracker.consumePendingSummary()!!
+        assertEquals(1.0f, summary.distanceKm, 0.05f)
+    }
+
+    @Test
+    fun tripTracker_crossChecks10xOdometerAgainstContinuousSpeed() {
+        val tracker = TripSessionTracker(tripRepo, stateStore, prefs)
+        val t0 = 1_766_500_000_000L
+
+        // Simulate a 1.0 km ride at 30 km/h (120s, polls every 10s) where odometer ticks 10x too fast (0.1 km units)
+        tracker.onLiveTelemetry(
+            LiveTelemetryReading(gear = "D", odometerKm = 100_000f, speedKmh = 30f, socPercent = 80, evRangeKm = 60, fuelRangeKm = 700),
+            t0
+        )
+        for (i in 1..12) {
+            val speed = if (i == 12) 0f else 30f
+            val gear = if (i == 12) "P" else "D"
+            tracker.onLiveTelemetry(
+                LiveTelemetryReading(
+                    gear = gear,
+                    odometerKm = 100_000f + i, // +12 units for ~1 km actual travel
+                    speedKmh = speed,
+                    socPercent = 79,
+                    evRangeKm = 59,
+                    fuelRangeKm = 700
+                ),
+                t0 + i * 10_000L
+            )
+        }
+
+        val summary = tracker.consumePendingSummary()!!
+        assertTrue("Expected ~1.0 km instead of inflated ${summary.distanceKm}", summary.distanceKm in 0.8f..1.2f)
+    }
+
+    @Test
+    fun tripTracker_handlesTransientNullRangeAndZeroRemainKwhAndBackfillsStart() {
+        val tracker = TripSessionTracker(tripRepo, stateStore, prefs)
+        val t0 = 1_766_500_000_000L
+
+        // Trip starts on a partial reading missing fuelRangeKm and socPercent
+        tracker.onLiveTelemetry(
+            LiveTelemetryReading(gear = "D", evRangeKm = 60, fuelRangeKm = null, remainKwh = 0f, speedKmh = 0f),
+            t0
+        )
+        // First full reading arrives 3s later -> must backfill start snapshots!
+        tracker.onLiveTelemetry(
+            LiveTelemetryReading(
+                gear = "D",
+                socPercent = 75,
+                socExactPercent = 75f,
+                evRangeKm = 60,
+                fuelRangeKm = 800,
+                remainKwh = 0f, // transient 0 kWh glitch must be ignored
+                speedKmh = 36f
+            ),
+            t0 + 3_000L
+        )
+        // Mid-trip transient null fuelRangeKm must NOT drop total range to 58 km
+        tracker.onLiveTelemetry(
+            LiveTelemetryReading(
+                gear = "D",
+                socPercent = 74,
+                socExactPercent = 74f,
+                evRangeKm = 58,
+                fuelRangeKm = null,
+                speedKmh = 36f
+            ),
+            t0 + 63_000L
+        )
+        tracker.onLiveTelemetry(
+            LiveTelemetryReading(
+                gear = "P",
+                socPercent = 73,
+                socExactPercent = 73f,
+                evRangeKm = 57,
+                fuelRangeKm = 799,
+                speedKmh = 0f
+            ),
+            t0 + 123_000L
+        )
+
+        val summary = tracker.consumePendingSummary()!!
+        assertEquals(75, summary.startSocPercent)
+        assertEquals(73, summary.endSocPercent)
+        assertEquals(860, summary.startTotalRangeKm)
+        assertEquals(856, summary.endTotalRangeKm)
+        assertEquals(-4, summary.totalRangeDeltaKm)
+        assertTrue("Expected ~0.37 kWh from 2% SoC drop, got ${summary.electricKwh}", summary.electricKwh in 0.3f..0.5f)
+        assertTrue("Expected ~0.9 km from speed integration, got ${summary.distanceKm}", summary.distanceKm in 0.7f..1.2f)
+    }
+
     private suspend fun httpGetWithMeta(url: String): Triple<Int, String, String> = withContext(Dispatchers.IO) {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"

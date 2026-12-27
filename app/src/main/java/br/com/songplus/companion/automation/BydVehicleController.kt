@@ -986,7 +986,7 @@ class BydVehicleController(
         sb.appendLine("A/C: ${live.acOn ?: "(n/d)"} | Temp Mot: ${live.acTargetTempC ?: "(n/d)"}°C | Pass: ${live.acPassengerTempC ?: "(n/d)"}°C | Vent: ${live.acFanLevel ?: "(n/d)"} | Dual: ${live.acDualZone ?: "(n/d)"}")
         sb.appendLine("12V: ${live.battery12vVolts ?: "(n/d)"}V | Temp Ext: ${live.outsideTempC ?: "(n/d)"}°C | TPMS bar: ${live.tpmsBar?.joinToString("·") { "%.2f".format(it) } ?: "(n/d)"}")
         sb.appendLine("Consumo Inst: ${live.instantFuelLPer100Km ?: "(n/d)"} L/100km | 50km: ${live.avgFuel50KmLPer100Km ?: "(n/d)"} L/100km | Eléc: ${live.instantElecKwhPer100Km ?: "(n/d)"} kWh/100km")
-        sb.appendLine("Carregando: ${live.isCharging ?: "(n/d)"} | Vel: ${live.speedKmh ?: "(n/d)"} km/h | key_eco_sport_state: ${live.ecoSportSetting ?: "(n/d)"}")
+        sb.appendLine("Carregando: ${live.isCharging ?: "(n/d)"} | Vel: ${live.speedKmh ?: "(n/d)"} km/h | Odo: ${live.odometerKm ?: "(n/d)"} km | key_eco_sport_state: ${live.ecoSportSetting ?: "(n/d)"}")
         sb.appendLine()
 
         sb.appendLine("=== Auditoria dos Botões do Cockpit ===")

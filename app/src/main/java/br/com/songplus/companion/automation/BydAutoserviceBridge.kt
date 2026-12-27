@@ -2678,7 +2678,7 @@ class BydAutoserviceBridge(
             ?: b4Num("elecConTot")?.takeIf { it in 1.0..80.0 }
             ?: b4Num("instEv")?.takeIf { it in 1.0..80.0 })?.toFloat()
         val ecoState = b4["ecoSet"]?.trim()?.toIntOrNull()
-        val odometerKm = b4Num("odo")?.takeIf { it in 0.0..2_000_000.0 }?.toFloat()
+        val odometerKm = b4Int("odo")?.takeIf { it in 1..2_000_000 }?.toFloat()
 
         return LiveTelemetryReading(
             socPercent = partial1.socPercent,
