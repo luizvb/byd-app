@@ -15,10 +15,12 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Unified remote client used by the Android mobile app to talk to the BYD Song Plus DM-i:
@@ -70,7 +72,9 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
                     // Fallback for older car app builds without /api/sync/bundle
                     fetchLegacyDirectBundle(base, token)
                 } else if (code in 200..299) {
-                    CarSyncBundle.fromJson(JSONObject(body))
+                    val obj = JSONObject(body)
+                    captureClipExtraMeta(obj.optJSONArray("clips"))
+                    CarSyncBundle.fromJson(obj)
                 } else {
                     error("HTTP $code ao buscar telemetria do carro")
                 }
@@ -86,7 +90,9 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
                 if (trimmed.isEmpty() || trimmed == "null") {
                     error("Nenhum dado publicado pelo carro ainda neste endpoint.")
                 }
-                CarSyncBundle.fromJson(JSONObject(trimmed))
+                val obj = JSONObject(trimmed)
+                captureClipExtraMeta(obj.optJSONArray("clips"))
+                CarSyncBundle.fromJson(obj)
             }
         }
     }
@@ -113,6 +119,7 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
             val (cCode, cBody) = executeHttp("GET", "$base/api/clips", token, null)
             if (cCode in 200..299) {
                 val arr = JSONArray(cBody)
+                captureClipExtraMeta(arr)
                 List(arr.length()) { ClipItem.fromJson(arr.getJSONObject(it)) }
             } else emptyList()
         }.getOrDefault(emptyList())
@@ -287,6 +294,15 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
         }
     }
 
+    fun buildClipStreamUrl(name: String): String? {
+        if (prefs.connectionMode != ConnectionMode.DIRECT_HTTP) return null
+        val base = runCatching { requireDirectUrl() }.getOrNull() ?: return null
+        val token = prefs.apiToken.trim()
+        val encodedName = URLEncoder.encode(name, "UTF-8")
+        val tokenParam = if (token.isNotBlank()) "&token=${URLEncoder.encode(token, "UTF-8")}" else ""
+        return "$base/api/clips/download?name=$encodedName&inline=1$tokenParam"
+    }
+
     suspend fun downloadClip(name: String, destFile: File): Result<File> = withContext(Dispatchers.IO) {
         when (prefs.connectionMode) {
             ConnectionMode.DEMO -> Result.failure(UnsupportedOperationException("Modo Demo não possui arquivo MP4 real para download."))
@@ -295,10 +311,16 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
                 val base = requireDirectUrl()
                 val token = prefs.apiToken.trim()
                 val url = "$base/api/clips/download?name=${URLEncoder.encode(name, "UTF-8")}"
+                destFile.parentFile?.mkdirs()
+                val tempFile = File(destFile.parentFile, "${destFile.name}.part")
+                if (tempFile.exists()) tempFile.delete()
+
                 val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 8000
-                    readTimeout = 30000
+                    readTimeout = 60000
+                    setRequestProperty("Accept-Encoding", "identity")
+                    setRequestProperty("Accept", "video/mp4,application/octet-stream,*/*")
                     if (token.isNotBlank()) {
                         setRequestProperty("Authorization", "Bearer $token")
                         setRequestProperty("X-SongPlus-Token", token)
@@ -306,12 +328,55 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
                 }
                 try {
                     val code = conn.responseCode
-                    if (code !in 200..299) error("HTTP $code ao baixar clipe")
-                    destFile.parentFile?.mkdirs()
+                    if (code !in 200..299) {
+                        val errMsg = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                            ?.let { runCatching { JSONObject(it).optString("error") }.getOrNull() }
+                            ?.takeIf { it.isNotBlank() }
+                        error(errMsg ?: "HTTP $code ao baixar clipe")
+                    }
+                    val contentType = conn.contentType.orEmpty().lowercase()
+                    if (contentType.startsWith("text/") || contentType.contains("json") || contentType.contains("html")) {
+                        error("Resposta inválida do servidor ($contentType) em vez de vídeo MP4.")
+                    }
+                    val expectedLength = conn.contentLengthLong
+                    var bytesWritten = 0L
                     conn.inputStream.use { input ->
-                        destFile.outputStream().use { out -> input.copyTo(out) }
+                        tempFile.outputStream().use { out ->
+                            val buf = ByteArray(32 * 1024)
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                out.write(buf, 0, read)
+                                bytesWritten += read
+                            }
+                            out.flush()
+                        }
+                    }
+                    if (bytesWritten <= 0L) {
+                        tempFile.delete()
+                        error("Clipe vazio recebido do carro (0 bytes).")
+                    }
+                    if (expectedLength > 0L && bytesWritten != expectedLength) {
+                        tempFile.delete()
+                        error("Download incompleto ($bytesWritten de $expectedLength bytes). Tente novamente.")
+                    }
+                    val check = validateMp4File(tempFile, requireMoovIfMdatPresent = true)
+                    if (!check.isValidHeader) {
+                        tempFile.delete()
+                        error("Arquivo recebido não é um MP4 válido: ${check.reason}")
+                    }
+                    if (destFile.exists() && !destFile.delete()) {
+                        tempFile.delete()
+                        error("Não foi possível atualizar o cache local do clipe.")
+                    }
+                    if (!tempFile.renameTo(destFile)) {
+                        tempFile.copyTo(destFile, overwrite = true)
+                        tempFile.delete()
                     }
                     destFile
+                } catch (e: Throwable) {
+                    if (tempFile.exists()) tempFile.delete()
+                    throw e
                 } finally {
                     conn.disconnect()
                 }
@@ -573,7 +638,241 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
         }
     }
 
+    data class ClipExtraMeta(
+        val isValidMp4: Boolean = true,
+        val hasAudio: Boolean = false,
+        val durationMs: Long = 0L
+    )
+
+    data class Mp4CheckResult(
+        val isValidHeader: Boolean,
+        val isPlayable: Boolean,
+        val hasFtyp: Boolean,
+        val hasMoov: Boolean,
+        val hasMdat: Boolean,
+        val hasVideo: Boolean = false,
+        val hasAudio: Boolean = false,
+        val durationMs: Long = 0L,
+        val reason: String = ""
+    )
+
     companion object {
+        private val clipMetaCache = ConcurrentHashMap<String, ClipExtraMeta>()
+
+        fun captureClipExtraMeta(clipsArray: JSONArray?) {
+            if (clipsArray == null) return
+            for (i in 0 until clipsArray.length()) {
+                val obj = clipsArray.optJSONObject(i) ?: continue
+                val name = obj.optString("name", "").trim()
+                if (name.isEmpty()) continue
+                if (obj.has("isValidMp4") || obj.has("hasAudio") || obj.has("durationMs")) {
+                    clipMetaCache[name] = ClipExtraMeta(
+                        isValidMp4 = obj.optBoolean("isValidMp4", true),
+                        hasAudio = obj.optBoolean("hasAudio", false),
+                        durationMs = obj.optLong("durationMs", 0L).coerceAtLeast(0L)
+                    )
+                }
+            }
+        }
+
+        fun getClipExtraMeta(name: String): ClipExtraMeta? = clipMetaCache[name.trim()]
+
+        fun isTempOrIncompleteClipName(name: String): Boolean {
+            val lower = name.trim().lowercase()
+            return lower.isEmpty() || lower.endsWith(".tmp") || lower.endsWith(".part") || !lower.endsWith(".mp4")
+        }
+
+        fun formatDurationMs(durationMs: Long): String {
+            if (durationMs <= 0L) return ""
+            val totalSec = durationMs / 1000L
+            val h = totalSec / 3600L
+            val m = (totalSec % 3600L) / 60L
+            val s = totalSec % 60L
+            return if (h > 0L) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+        }
+
+        fun validateMp4File(file: File, requireMoovIfMdatPresent: Boolean = true): Mp4CheckResult {
+            if (!file.exists() || !file.isFile) {
+                return Mp4CheckResult(false, false, false, false, false, reason = "Arquivo não encontrado")
+            }
+            val fileLen = file.length()
+            if (fileLen < 8L) {
+                return Mp4CheckResult(false, false, false, false, false, reason = "Arquivo vazio ou menor que 8 bytes")
+            }
+
+            var hasFtyp = false
+            var hasMoov = false
+            var hasMdat = false
+            var hasVideo = false
+            var hasAudio = false
+            var durationMs = 0L
+
+            runCatching {
+                RandomAccessFile(file, "r").use { raf ->
+                    val hdr = ByteArray(8)
+                    val ext = ByteArray(8)
+                    var pos = 0L
+                    var boxCount = 0
+                    while (pos + 8L <= fileLen && boxCount < 512) {
+                        boxCount++
+                        raf.seek(pos)
+                        if (raf.read(hdr) != 8) break
+                        val size32 = readUInt32Be(hdr, 0)
+                        val type = String(hdr, 4, 4, Charsets.US_ASCII)
+                        val headerSize: Long
+                        val boxSize: Long
+                        when (size32) {
+                            1L -> {
+                                if (pos + 16L > fileLen || raf.read(ext) != 8) break
+                                headerSize = 16L
+                                boxSize = readInt64Be(ext, 0)
+                            }
+                            0L -> {
+                                headerSize = 8L
+                                boxSize = fileLen - pos
+                            }
+                            else -> {
+                                headerSize = 8L
+                                boxSize = size32
+                            }
+                        }
+                        if (type == "ftyp") hasFtyp = true
+                        if (type == "mdat") hasMdat = true
+                        if (type == "moov") {
+                            hasMoov = true
+                            val payloadLen = (boxSize - headerSize).coerceAtLeast(0L)
+                            if (boxSize >= headerSize && pos + boxSize <= fileLen && payloadLen <= 2L * 1024L * 1024L) {
+                                val moovBytes = ByteArray(payloadLen.toInt())
+                                raf.seek(pos + headerSize)
+                                raf.readFully(moovBytes)
+                                val parsed = parseMoovMetadata(moovBytes, 0, moovBytes.size)
+                                if (parsed.durationMs > 0L) durationMs = parsed.durationMs
+                                if (parsed.hasVideo) hasVideo = true
+                                if (parsed.hasAudio) hasAudio = true
+                            }
+                        }
+                        if (boxSize < headerSize || pos + boxSize > fileLen) break
+                        pos += boxSize
+                    }
+                }
+            }
+
+            if (!hasFtyp) {
+                return Mp4CheckResult(
+                    isValidHeader = false,
+                    isPlayable = false,
+                    hasFtyp = false,
+                    hasMoov = hasMoov,
+                    hasMdat = hasMdat,
+                    reason = "Cabeçalho MP4 (ftyp) ausente"
+                )
+            }
+            if (requireMoovIfMdatPresent && hasMdat && !hasMoov) {
+                return Mp4CheckResult(
+                    isValidHeader = false,
+                    isPlayable = false,
+                    hasFtyp = true,
+                    hasMoov = false,
+                    hasMdat = true,
+                    reason = "Índice de vídeo (moov) ausente — gravação incompleta ou interrompida"
+                )
+            }
+            val isPlayable = hasFtyp && hasMoov && hasMdat
+            val reason = when {
+                isPlayable -> ""
+                !hasMoov -> "Índice MP4 (moov) ausente"
+                !hasMdat -> "Dados de vídeo (mdat) ausentes"
+                else -> "Estrutura MP4 inválida"
+            }
+            return Mp4CheckResult(
+                isValidHeader = true,
+                isPlayable = isPlayable,
+                hasFtyp = true,
+                hasMoov = hasMoov,
+                hasMdat = hasMdat,
+                hasVideo = hasVideo,
+                hasAudio = hasAudio,
+                durationMs = durationMs,
+                reason = reason
+            )
+        }
+
+        private data class MoovMeta(
+            var durationMs: Long = 0L,
+            var hasVideo: Boolean = false,
+            var hasAudio: Boolean = false
+        )
+
+        private fun parseMoovMetadata(data: ByteArray, start: Int, end: Int): MoovMeta {
+            val meta = MoovMeta()
+            scanContainer(data, start, end, meta, depth = 0)
+            return meta
+        }
+
+        private fun scanContainer(data: ByteArray, start: Int, end: Int, meta: MoovMeta, depth: Int) {
+            if (depth > 4) return
+            var pos = start
+            while (pos + 8 <= end) {
+                val size32 = readUInt32Be(data, pos)
+                val type = String(data, pos + 4, 4, Charsets.US_ASCII)
+                val headerSize: Int
+                val boxSize: Long
+                if (size32 == 1L) {
+                    if (pos + 16 > end) break
+                    headerSize = 16
+                    boxSize = readInt64Be(data, pos + 8)
+                } else if (size32 == 0L) {
+                    headerSize = 8
+                    boxSize = (end - pos).toLong()
+                } else {
+                    headerSize = 8
+                    boxSize = size32
+                }
+                if (boxSize < headerSize || pos + boxSize > end) break
+                val boxEnd = (pos + boxSize).toInt()
+                val payloadStart = pos + headerSize
+                when (type) {
+                    "mvhd" -> {
+                        if (payloadStart + 20 <= boxEnd) {
+                            val version = data[payloadStart].toInt() and 0xFF
+                            if (version == 0 && payloadStart + 20 <= boxEnd) {
+                                val timescale = readUInt32Be(data, payloadStart + 12)
+                                val duration = readUInt32Be(data, payloadStart + 16)
+                                if (timescale > 0L) meta.durationMs = (duration * 1000L) / timescale
+                            } else if (version == 1 && payloadStart + 32 <= boxEnd) {
+                                val timescale = readUInt32Be(data, payloadStart + 20)
+                                val duration = readInt64Be(data, payloadStart + 24)
+                                if (timescale > 0L && duration >= 0L) meta.durationMs = (duration * 1000L) / timescale
+                            }
+                        }
+                    }
+                    "hdlr" -> {
+                        if (payloadStart + 12 <= boxEnd) {
+                            val handler = String(data, payloadStart + 8, 4, Charsets.US_ASCII)
+                            if (handler == "vide") meta.hasVideo = true
+                            if (handler == "soun") meta.hasAudio = true
+                        }
+                    }
+                    "trak", "mdia" -> scanContainer(data, payloadStart, boxEnd, meta, depth + 1)
+                }
+                pos = boxEnd
+            }
+        }
+
+        private fun readUInt32Be(bytes: ByteArray, offset: Int): Long =
+            ((bytes[offset].toLong() and 0xFFL) shl 24) or
+                ((bytes[offset + 1].toLong() and 0xFFL) shl 16) or
+                ((bytes[offset + 2].toLong() and 0xFFL) shl 8) or
+                (bytes[offset + 3].toLong() and 0xFFL)
+
+        private fun readInt64Be(bytes: ByteArray, offset: Int): Long {
+            var v = 0L
+            for (i in 0 until 8) {
+                v = (v shl 8) or (bytes[offset + i].toLong() and 0xFFL)
+            }
+            return v
+        }
+
         fun parseRouteDetailJson(rawJson: String): Pair<RouteSessionItem, List<RoutePointItem>> {
             val obj = JSONObject(rawJson)
             val session = RouteSessionItem.fromJson(obj.getJSONObject("session"))

@@ -82,4 +82,51 @@ class AvmFrameCropperTest {
             }
         }
     }
+
+    @Test
+    fun previewFitCenterRect_letterboxesWiderViewport() {
+        val r = br.com.songplus.companion.camera.AvmLivePreviewView.fitCenterRect(
+            left = -1f, bottom = -1f, right = 1f, top = 1f,
+            srcAspect = 4f / 3f,
+            dstAspect = 16f / 9f
+        )
+        assertEquals(-0.75f, r[0], 0.001f)
+        assertEquals(-1f, r[1], 0.001f)
+        assertEquals(0.75f, r[2], 0.001f)
+        assertEquals(1f, r[3], 0.001f)
+    }
+
+    @Test
+    fun previewCoverCropUv_fillsWiderViewportSymmetrically() {
+        val uv = br.com.songplus.companion.camera.AvmLivePreviewView.coverCropUv(
+            srcAspect = 4f / 3f,
+            dstAspect = 16f / 9f
+        )
+        assertEquals(0f, uv[0], 0.001f)
+        assertEquals(0.125f, uv[1], 0.001f)
+        assertEquals(1f, uv[2], 0.001f)
+        assertEquals(0.875f, uv[3], 0.001f)
+    }
+
+    @Test
+    fun previewCoverCropUv_fillsTallerViewportSymmetrically() {
+        val uv = br.com.songplus.companion.camera.AvmLivePreviewView.coverCropUv(
+            srcAspect = 16f / 9f,
+            dstAspect = 4f / 3f
+        )
+        assertEquals(0.125f, uv[0], 0.001f)
+        assertEquals(0f, uv[1], 0.001f)
+        assertEquals(0.875f, uv[2], 0.001f)
+        assertEquals(1f, uv[3], 0.001f)
+    }
+
+    @Test
+    fun previewScaleMode_parsesAndCycles() {
+        val fit = br.com.songplus.companion.camera.AvmLivePreviewView.ScaleMode.fromPref("FIT")
+        val fill = br.com.songplus.companion.camera.AvmLivePreviewView.ScaleMode.fromPref("fill")
+        assertEquals(br.com.songplus.companion.camera.AvmLivePreviewView.ScaleMode.FIT_CENTER, fit)
+        assertEquals(br.com.songplus.companion.camera.AvmLivePreviewView.ScaleMode.COVER_CROP, fill)
+        assertEquals(fill, fit.next())
+        assertEquals(fit, fill.next())
+    }
 }

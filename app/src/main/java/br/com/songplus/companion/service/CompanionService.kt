@@ -292,6 +292,7 @@ class CompanionService : Service() {
             manager = dashcamManager,
             getCurrentSocPercent = { stateStore.current.socPercent },
             getCurrentGear = { stateStore.current.gear },
+            getTelemetrySnapshot = { stateStore.current },
             onSentryAlert = { msg ->
                 stateStore.update { it.copy(lastActionStatus = msg) }
                 if (prefs.telegramAlertsEnabled) {

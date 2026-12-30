@@ -51,6 +51,19 @@ class MobileScreenshotRenderTest {
         }
     }
 
+    @Test
+    fun renderClipPlayerScreen() {
+        val intent = android.content.Intent().apply {
+            putExtra(br.com.songplus.mobile.ui.ClipPlayerActivity.EXTRA_CLIP_NAME, "SENTRY_20261230_184512.mp4")
+            putExtra(br.com.songplus.mobile.ui.ClipPlayerActivity.EXTRA_CLIP_PATH, "/nonexistent/clip.mp4")
+        }
+        val player = Robolectric.buildActivity(br.com.songplus.mobile.ui.ClipPlayerActivity::class.java, intent)
+            .setup()
+            .get()
+        renderAndSave(player, 1080, 2340, "mobile_clip_player.png")
+        assertTrue("mobile_clip_player.png missing or tiny", File(outDir, "mobile_clip_player.png").length() > 4096)
+    }
+
     private fun renderAndSave(activity: Activity, width: Int, height: Int, filename: String) {
         val root = activity.findViewById<View>(android.R.id.content)
         val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)

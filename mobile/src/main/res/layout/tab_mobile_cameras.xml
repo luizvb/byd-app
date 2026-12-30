@@ -1,228 +1,359 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fillViewport="true">
+    android:background="@color/obsidian_bg"
+    android:orientation="vertical">
 
-    <LinearLayout
+    <!-- Maximized Full-Bleed Live Camera Stage -->
+    <FrameLayout
+        android:id="@+id/cameraStageContainer"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="14dp">
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/obsidian_bg">
 
-        <!-- Live Camera Preview Card -->
+        <ImageView
+            android:id="@+id/ivCameraPreview"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="Preview da câmera do veículo"
+            android:scaleType="fitCenter" />
+
+        <TextView
+            android:id="@+id/tvCameraPreviewEmpty"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:padding="20dp"
+            android:text="@string/cam_empty_hint"
+            android:textColor="@color/text_secondary"
+            android:textSize="12.5sp"
+            android:visibility="gone" />
+
+        <!-- Translucent floating top overlay: status + timestamp + scale/expand -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@drawable/bg_luxury_card"
-            android:orientation="vertical"
-            android:padding="12dp">
+            android:layout_gravity="top"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp"
+            android:paddingTop="8dp">
 
-            <FrameLayout
-                android:layout_width="match_parent"
-                android:layout_height="220dp"
-                android:background="@color/obsidian_bg">
-
-                <ImageView
-                    android:id="@+id/ivCameraPreview"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:contentDescription="Preview da câmera do veículo"
-                    android:scaleType="fitCenter" />
-
-                <TextView
-                    android:id="@+id/tvCameraPreviewEmpty"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center"
-                    android:gravity="center"
-                    android:padding="16dp"
-                    android:text="Sem frame ainda.\nAtive Dashcam/Sentinela no carro e toque em Atualizar frame."
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12.5sp"
-                    android:visibility="gone" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:background="#B80B0E13"
+                android:orientation="vertical"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp">
 
                 <TextView
                     android:id="@+id/tvCameraOverlayStatus"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_gravity="bottom|start"
-                    android:layout_margin="8dp"
-                    android:background="@color/obsidian_bg"
-                    android:paddingHorizontal="8dp"
-                    android:paddingVertical="4dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
                     android:text="Câm 0 · Pronto"
                     android:textColor="@color/text_primary"
-                    android:textSize="11sp"
+                    android:textSize="11.5sp"
                     android:textStyle="bold" />
-            </FrameLayout>
+
+                <TextView
+                    android:id="@+id/tvCameraTimestamp"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="monospace"
+                    android:fontFeatureSettings="tnum"
+                    android:maxLines="1"
+                    android:text="Último frame: --"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="10sp" />
+            </LinearLayout>
 
             <TextView
-                android:id="@+id/tvCameraTimestamp"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="Último frame: --"
-                android:textColor="@color/text_secondary"
-                android:textSize="11.5sp" />
+                android:id="@+id/btnCamScaleToggle"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginEnd="6dp"
+                android:background="#CC191C21"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="@string/clip_fit"
+                android:textColor="@color/text_primary"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnCamExpandToggle"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:background="#CC191C21"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="Expandir"
+                android:textColor="@color/obsidian_ev_cyan"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Translucent telemetry strip complementing burned-in video overlay -->
+        <TextView
+            android:id="@+id/tvCameraTelemetryStrip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="8dp"
+            android:background="#B80B0E13"
+            android:ellipsize="end"
+            android:fontFamily="monospace"
+            android:fontFeatureSettings="tnum"
+            android:maxLines="1"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="4dp"
+            android:text="GAS: -- km  |  EV: -- km  |  BAT: --%"
+            android:textColor="@color/text_primary"
+            android:textSize="10.5sp" />
+    </FrameLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/obsidian_outline_variant" />
+
+    <!-- Compact Single-Row Quick Action Dock -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/obsidian_surface"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="8dp"
+        android:paddingVertical="6dp">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCamRefreshFrame"
+            style="@style/Widget.SongPlusMobile.Button.Primary"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_marginEnd="5dp"
+            android:layout_weight="1"
+            android:minHeight="38dp"
+            android:paddingHorizontal="6dp"
+            android:text="Atualizar"
+            android:textSize="11.5sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCamSavePhoto"
+            style="@style/Widget.SongPlusMobile.Button.Secondary"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:layout_marginEnd="5dp"
+            android:minHeight="38dp"
+            android:paddingHorizontal="10dp"
+            android:text="Foto"
+            android:textSize="11.5sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCamSaveEvent"
+            style="@style/Widget.SongPlusMobile.Button.Secondary"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:layout_marginEnd="6dp"
+            android:minHeight="38dp"
+            android:paddingHorizontal="10dp"
+            android:text="Evento"
+            android:textColor="@color/obsidian_secondary"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/btnCamDrawerClips"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_pill_selected"
+            android:gravity="center"
+            android:paddingHorizontal="10dp"
+            android:text="@string/cam_clips_label"
+            android:textColor="@color/obsidian_on_primary"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnCamDrawerControls"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:background="@drawable/bg_pill_unselected"
+            android:gravity="center"
+            android:paddingHorizontal="10dp"
+            android:text="@string/cam_controls_label"
+            android:textColor="@color/text_secondary"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Collapsible Bottom Drawer (Recordings / Controls) -->
+    <LinearLayout
+        android:id="@+id/cameraBottomDrawer"
+        android:layout_width="match_parent"
+        android:layout_height="220dp"
+        android:background="@color/obsidian_surface_low"
+        android:orientation="vertical"
+        android:paddingHorizontal="10dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="6dp">
+
+        <!-- Recordings Panel (visible by default) -->
+        <LinearLayout
+            android:id="@+id/panelCamClips"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnCamRefreshFrame"
-                    style="@style/Widget.SongPlusMobile.Button.Primary"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:text="Atualizar frame" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnCamSavePhoto"
-                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                <TextView
+                    android:id="@+id/tvClipsTitle"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Exportar foto" />
-            </LinearLayout>
-
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/switchCamAutoRefresh"
-                style="@style/Widget.SongPlusMobile.Switch"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="Atualizar câmera automaticamente (5s)" />
-        </LinearLayout>
-
-        <!-- Remote Camera Controls -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:background="@drawable/bg_luxury_card"
-            android:orientation="vertical"
-            android:padding="14dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Controles de Gravação &amp; Sentinela"
-                android:textColor="@color/text_primary"
-                android:textSize="14.5sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tvCameraDevicesInfo"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="Câmeras detectadas: --"
-                android:textColor="@color/text_secondary"
-                android:textSize="11.5sp" />
-
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/switchRemoteDashcam"
-                style="@style/Widget.SongPlusMobile.Switch"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:text="Dashcam (gravação contínua)" />
-
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/switchRemoteSentry"
-                style="@style/Widget.SongPlusMobile.Switch"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Modo Sentinela (detecção de movimento)" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnCamSaveEvent"
-                style="@style/Widget.SongPlusMobile.Button.Primary"
-                android:layout_width="match_parent"
-                android:layout_height="42dp"
-                android:layout_marginTop="8dp"
-                android:maxLines="1"
-                android:text="Salvar Evento em Sentinela" />
-        </LinearLayout>
-
-        <!-- Clips List Card -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:background="@drawable/bg_luxury_card"
-            android:orientation="vertical"
-            android:padding="14dp">
-
-            <TextView
-                android:id="@+id/tvClipsTitle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Clipes Salvos"
-                android:textColor="@color/text_primary"
-                android:textSize="14.5sp"
-                android:textStyle="bold" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="horizontal">
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Clipes Salvos"
+                    android:textColor="@color/text_primary"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/pillClipsAll"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
+                    android:layout_width="wrap_content"
+                    android:layout_height="28dp"
+                    android:layout_marginEnd="4dp"
                     android:background="@drawable/bg_pill_selected"
                     android:gravity="center"
-                    android:paddingVertical="6dp"
+                    android:paddingHorizontal="10dp"
                     android:text="Todos"
-                    android:textColor="@color/text_primary"
-                    android:textSize="11.5sp"
+                    android:textColor="@color/obsidian_on_primary"
+                    android:textSize="10.5sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/pillClipsSentry"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
+                    android:layout_width="wrap_content"
+                    android:layout_height="28dp"
+                    android:layout_marginEnd="4dp"
                     android:background="@drawable/bg_pill_unselected"
                     android:gravity="center"
-                    android:paddingVertical="6dp"
+                    android:paddingHorizontal="10dp"
                     android:text="Sentinela"
                     android:textColor="@color/text_secondary"
-                    android:textSize="11.5sp"
+                    android:textSize="10.5sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/pillClipsLoop"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
+                    android:layout_width="wrap_content"
+                    android:layout_height="28dp"
                     android:background="@drawable/bg_pill_unselected"
                     android:gravity="center"
-                    android:paddingVertical="6dp"
+                    android:paddingHorizontal="10dp"
                     android:text="Loop"
                     android:textColor="@color/text_secondary"
-                    android:textSize="11.5sp"
+                    android:textSize="10.5sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <LinearLayout
-                android:id="@+id/clipsListContainer"
+            <TextView
+                android:id="@+id/tvCamAudioNote"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:orientation="vertical" />
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/cam_audio_note"
+                android:textColor="@color/text_secondary"
+                android:textSize="10sp" />
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="6dp"
+                android:layout_weight="1">
+
+                <LinearLayout
+                    android:id="@+id/clipsListContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </ScrollView>
         </LinearLayout>
+
+        <!-- Remote Camera Controls Panel (collapsed until tapped) -->
+        <ScrollView
+            android:id="@+id/panelCamControls"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingHorizontal="4dp">
+
+                <TextView
+                    android:id="@+id/tvCameraDevicesInfo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Câmeras detectadas: --"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/switchCamAutoRefresh"
+                    style="@style/Widget.SongPlusMobile.Switch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:minHeight="42dp"
+                    android:text="Atualizar frame automaticamente (5s)"
+                    android:textSize="12.5sp" />
+
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/switchRemoteDashcam"
+                    style="@style/Widget.SongPlusMobile.Switch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="42dp"
+                    android:text="Dashcam (gravação contínua)"
+                    android:textSize="12.5sp" />
+
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/switchRemoteSentry"
+                    style="@style/Widget.SongPlusMobile.Switch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="42dp"
+                    android:text="Modo Sentinela (detecção de movimento)"
+                    android:textSize="12.5sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/cam_audio_note"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+        </ScrollView>
     </LinearLayout>
-</ScrollView>
+</LinearLayout>

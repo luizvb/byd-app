@@ -26,7 +26,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 class AvmRecordingPipeline(
     private val prefs: AppPrefs,
     private val manager: DashcamSentryManager,
-    private val callbacks: Callbacks
+    private val callbacks: Callbacks,
+    private val hasAudioPermission: () -> Boolean = { false },
+    private val telemetryProvider: () -> RecordingTelemetry = { RecordingTelemetry() }
 ) {
     fun interface RawFrameListener {
         fun onRawNv21Frame(
@@ -44,6 +46,7 @@ class AvmRecordingPipeline(
         fun onRecording(recording: Boolean)
         fun onSnapshot(jpeg: ByteArray, timestampMs: Long, cameraId: String)
         fun onTelemetry(telemetry: CameraLiveTelemetry) {}
+        fun onAudioState(active: Boolean, note: String?) {}
     }
 
     private val backend = AvmCameraBackend()
@@ -72,9 +75,11 @@ class AvmRecordingPipeline(
     private var writerFile: File? = null
     private var writerIsProtected = false
     @Volatile private var writerActive = false
+    @Volatile private var writerAudioActive = false
+    @Volatile private var writerAudioNote: String? = null
     private var writerStartMs = 0L
     private var writerMaxMs = 0L
-    private var lastWriteMs = 0L
+    private var retryAfterMs = 0L
     private var lastSnapshotMs = 0L
     private var viewBuf: ByteArray? = null
     private var lastViewW = 0
@@ -84,6 +89,7 @@ class AvmRecordingPipeline(
     @Volatile private var lastGeoCamCount = 0
     private var segmentCounter = 0
     @Volatile private var firstFrameSeen = false
+    private val overlayRenderer = RecordingOverlayRenderer()
 
     @Volatile var wantRecordLoop = false
     @Volatile var wantLivePreview = false
@@ -113,6 +119,11 @@ class AvmRecordingPipeline(
         lastTelemetryDispatchMs = 0L
         lastRemoteSnapshotDispatchMs = 0L
         callbacks.onStatus("Abrindo câmeras AVM 360°…")
+        handler?.post {
+            manager.cleanupStaleTempFiles(
+                excludePaths = writer?.tempFile?.absolutePath?.let { setOf(it) }.orEmpty()
+            )
+        }
         backend.start(object : AvmCameraBackend.Listener {
             override fun onFrame(data: ByteArray, dataSize: Int, width: Int, height: Int, timestamp: Long) {
                 submit(data, dataSize, width, height)
@@ -157,6 +168,15 @@ class AvmRecordingPipeline(
         }
     }
 
+    /** Rotates the active recording segment cleanly when mic recording preference changes. */
+    fun rotateForAudioChange() {
+        handler?.post {
+            if (writer != null) {
+                finishWriter("Reiniciando segmento com nova configuração de áudio…")
+            }
+        }
+    }
+
     @Synchronized
     fun stop(reason: String) {
         if (!started) return
@@ -170,12 +190,16 @@ class AvmRecordingPipeline(
             val done = java.util.concurrent.CountDownLatch(1)
             h.post {
                 finishWriter(null)
+                overlayRenderer.release()
                 viewBuf = null
                 done.countDown()
             }
-            runCatching { done.await(3, java.util.concurrent.TimeUnit.SECONDS) }
+            runCatching { done.await(5, java.util.concurrent.TimeUnit.SECONDS) }
             t.quitSafely()
         }
+        writerAudioActive = false
+        writerAudioNote = null
+        callbacks.onAudioState(false, null)
         callbacks.onRecording(false)
         callbacks.onTelemetry(CameraLiveTelemetry(isAvm = true, isStreaming = false))
         callbacks.onStatus(reason)
@@ -222,6 +246,8 @@ class AvmRecordingPipeline(
             val snapFps = incomingFps
             val snapFrames = totalFrames
             val previewOnly = wantLivePreview && !wantRecordLoop && !writerActive
+            val snapAudio = writerAudioActive
+            val snapAudioNote = writerAudioNote.orEmpty()
             handler?.post {
                 callbacks.onTelemetry(
                     CameraLiveTelemetry(
@@ -233,14 +259,17 @@ class AvmRecordingPipeline(
                         cameraCount = geo.camCount,
                         fps = snapFps,
                         frameCount = snapFrames,
-                        lastFrameTimestampMs = now
+                        lastFrameTimestampMs = now,
+                        isAudioRecording = snapAudio,
+                        audioStatusNote = snapAudioNote
                     )
                 )
             }
         }
 
         // 3. Only copy the 7MB strip to the worker thread when MP4 recording or remote JPEG is due!
-        val recordDue = (wantRecordLoop || writerActive) && (now - lastWorkerDispatchMs >= 1000L / TARGET_FPS)
+        val minIntervalMs = (1000L / TARGET_FPS - 5L).coerceAtLeast(10L)
+        val recordDue = (wantRecordLoop || writerActive) && (now - lastWorkerDispatchMs >= minIntervalMs)
         val remoteSnapDue = (prefs.webServerEnabled || prefs.cloudSyncEnabled) &&
             (now - lastRemoteSnapshotDispatchMs >= REMOTE_SNAPSHOT_INTERVAL_MS)
         if (!recordDue && !remoteSnapDue) return
@@ -325,26 +354,35 @@ class AvmRecordingPipeline(
             encodeJpeg(nv21, vw, vh, quality = 65)?.let { callbacks.onSnapshot(it, now, viewId) }
         }
 
-        // Segment rotation / protected manual clip completion
-        writer?.let {
-            if (now - writerStartMs >= writerMaxMs) {
-                finishWriter(null)
+        // Segment rotation / resolution change / protected manual clip completion
+        writer?.let { existing ->
+            val dimChanged = existing.encodedWidth != (vw and 1.inv()).coerceAtLeast(16) ||
+                existing.encodedHeight != (vh and 1.inv()).coerceAtLeast(16)
+            if (dimChanged || now - writerStartMs >= writerMaxMs) {
+                finishWriter(if (dimChanged) "Ajustando resolução da câmera…" else null)
             }
         }
 
         // Start loop recording automatically while driving (D → P)
         if (wantRecordLoop && writer == null) {
-            startWriter(vw, vh, isProtected = false, now)
+            if (now >= retryAfterMs) {
+                startWriter(vw, vh, isProtected = false, now)
+            }
         } else if (!wantRecordLoop && writer != null && !writerIsProtected) {
             finishWriter("Gravação encerrada (marcha P)")
             return
         }
 
-        // Feed the H.264 encoder at <= TARGET_FPS
+        // Feed the H.264 encoder with burned-in telemetry overlay & monotonic microsecond PTS
         val w = writer
-        if (w != null && now - lastWriteMs >= 1000L / TARGET_FPS) {
-            lastWriteMs = now
-            if (!w.writeFrame(nv21, now)) {
+        if (w != null) {
+            val telemetry = telemetryProvider().copy(
+                timestampMs = now,
+                hasAudio = w.isAudioActive
+            )
+            overlayRenderer.applyToNv21(nv21, vw, vh, telemetry)
+            val monoTimeUs = System.nanoTime() / 1000L
+            if (!w.writeFrame(nv21, monoTimeUs)) {
                 callbacks.onStatus("Falha ao codificar frame – reiniciando segmento")
                 finishWriter(null)
             }
@@ -355,12 +393,39 @@ class AvmRecordingPipeline(
         val label = if (isProtected) "avm_saved" else "avm"
         val file = manager.allocateClipFile(isProtected, label)
         val bitrate = if (w * h >= 1_000_000) 4_000_000 else 2_500_000
-        val wr = AvmMp4Writer(file, w and 1.inv(), h and 1.inv(), TARGET_FPS, bitrate)
+        val wantAudio = prefs.dashcamRecordAudio
+        val audioPermitted = hasAudioPermission()
+        val enableAudio = wantAudio && audioPermitted
+
+        writerAudioActive = false
+        writerAudioNote = when {
+            wantAudio && !audioPermitted -> "Microfone sem permissão · gravando sem áudio"
+            else -> null
+        }
+        if (wantAudio && !audioPermitted) {
+            callbacks.onAudioState(false, writerAudioNote)
+        }
+
+        val wr = AvmMp4Writer(
+            file = file,
+            width = w and 1.inv(),
+            height = h and 1.inv(),
+            fps = TARGET_FPS,
+            bitrate = bitrate,
+            enableAudio = enableAudio,
+            onAudioStateChanged = { active, note ->
+                writerAudioActive = active
+                writerAudioNote = note
+                callbacks.onAudioState(active, note)
+            }
+        )
         val res = wr.start()
         if (res.isFailure) {
             callbacks.onStatus("Erro no encoder H.264: ${res.exceptionOrNull()?.message}")
-            runCatching { file.delete() }
-            lastWriteMs = now + 5_000L
+            writerAudioActive = false
+            writerAudioNote = null
+            callbacks.onAudioState(false, null)
+            retryAfterMs = now + 5_000L
             return
         }
         writer = wr
@@ -370,11 +435,16 @@ class AvmRecordingPipeline(
         writerStartMs = now
         writerMaxMs = if (isProtected) prefs.sentryClipSeconds * 1000L else prefs.dashcamSegmentMinutes * 60_000L
         segmentCounter++
-        lastWriteMs = 0L
+        retryAfterMs = 0L
         callbacks.onRecording(true)
+        val audioSuffix = when {
+            enableAudio -> " · áudio AAC"
+            wantAudio && !audioPermitted -> " · sem permissão mic"
+            else -> ""
+        }
         callbacks.onStatus(
-            if (isProtected) "Salvando clipe protegido · AVM (${w}×${h})"
-            else "Gravando loop (D → P) · seg #$segmentCounter (${w}×${h})"
+            if (isProtected) "Salvando clipe protegido · AVM (${w}×${h})$audioSuffix"
+            else "Gravando loop (D → P) · seg #$segmentCounter (${w}×${h})$audioSuffix"
         )
     }
 
@@ -385,7 +455,10 @@ class AvmRecordingPipeline(
         writerFile = null
         writerIsProtected = false
         writerActive = false
+        writerAudioActive = false
+        writerAudioNote = null
         val ok = wr.finish()
+        callbacks.onAudioState(false, null)
         callbacks.onRecording(false)
         if (ok && file != null) {
             val pruned = manager.pruneOldClips()
@@ -393,6 +466,8 @@ class AvmRecordingPipeline(
             callbacks.onStatus(note ?: "Clipe salvo: ${file.name}$extra")
         } else if (note != null) {
             callbacks.onStatus(note)
+        } else {
+            callbacks.onStatus("Segmento descartado (sem vídeo válido)")
         }
     }
 
@@ -405,13 +480,15 @@ class AvmRecordingPipeline(
             val current = writerFile
             if (writer != null && !writerIsProtected && current != null) {
                 finishWriter(null)
-                result = current.takeIf { it.exists() && it.length() > 0 }?.let { manager.promoteClipToSentry(it, "manual") }
+                result = current.takeIf { it.isFile && manager.isValidPlayableMp4(it) }?.let {
+                    manager.promoteClipToSentry(it, "manual")
+                }
             } else {
                 result = manager.latestLoopClip()?.let { manager.promoteClipToSentry(it, "manual") }
             }
             latch.countDown()
         }
-        runCatching { latch.await(5, java.util.concurrent.TimeUnit.SECONDS) }
+        runCatching { latch.await(6, java.util.concurrent.TimeUnit.SECONDS) }
         return result
     }
 
@@ -440,7 +517,7 @@ class AvmRecordingPipeline(
             } else if (writer != null && !writerIsProtected) {
                 val current = writerFile
                 finishWriter(null)
-                val promoted = current?.takeIf { it.exists() && it.length() > 0 }?.let {
+                val promoted = current?.takeIf { it.isFile && manager.isValidPlayableMp4(it) }?.let {
                     manager.promoteClipToSentry(it, "manual")
                 }
                 result = if (promoted != null) {
@@ -466,7 +543,7 @@ class AvmRecordingPipeline(
             }
             latch.countDown()
         }
-        runCatching { latch.await(4, java.util.concurrent.TimeUnit.SECONDS) }
+        runCatching { latch.await(6, java.util.concurrent.TimeUnit.SECONDS) }
         return result
     }
 

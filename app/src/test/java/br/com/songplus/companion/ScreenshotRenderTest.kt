@@ -236,28 +236,39 @@ class ScreenshotRenderTest {
             renderAndSave(oceanSentry, 1280, 720, "sentry_ocean_live.png")
             assertTrue(File(outDir, "sentry_ocean_live.png").length() > 4096)
 
-            // 2. Ocean Translúcido — Recordings library & inline player
+            // 2. Ocean Translúcido — Live with collapsible Dashcam & Mic settings drawer open
+            oceanSentry.findViewById<View>(R.id.btnToggleDrawer).performClick()
+            renderAndSave(oceanSentry, 1280, 720, "sentry_ocean_settings_drawer.png")
+            assertTrue(File(outDir, "sentry_ocean_settings_drawer.png").length() > 4096)
+
+            // 3. Ocean Translúcido — Recordings library drawer overlaid on maximized player
             oceanSentry.findViewById<View>(R.id.btnViewRecordings).performClick()
             renderAndSave(oceanSentry, 1280, 720, "sentry_ocean_recordings.png")
             assertTrue(File(outDir, "sentry_ocean_recordings.png").length() > 4096)
 
-            // 3. Obsidian Graphite — Live 2×2 cameras grid + analyzer
+            // 4. Obsidian Graphite — Live 2×2 full-bleed cameras grid
             prefs.cockpitTheme = CockpitTheme.OBSIDIAN_DETAILED.key
             val obsidianSentry = Robolectric.buildActivity(SentryActivity::class.java, Intent()).setup().get()
             renderAndSave(obsidianSentry, 1280, 720, "sentry_obsidian_live.png")
             assertTrue(File(outDir, "sentry_obsidian_live.png").length() > 4096)
 
-            // 4. Obsidian Graphite — Single camera focus view
+            // 5. Obsidian Graphite — Single camera focus view
             obsidianSentry.findViewById<View>(R.id.btnCamModeFront).performClick()
             renderAndSave(obsidianSentry, 1280, 720, "sentry_obsidian_focus.png")
             assertTrue(File(outDir, "sentry_obsidian_focus.png").length() > 4096)
 
-            // Confirm live GPU view, D->P dashcam loop switch, protect clip, and delete-all controls are present and enabled in any gear
+            // Confirm live GPU view, mic toggle, scale toggle, telemetry HUD, D->P switch, and delete-all controls
             assertTrue(oceanSentry.findViewById<View>(R.id.avmLivePreview) != null)
+            assertTrue(oceanSentry.findViewById<View>(R.id.tvClipPlayer) != null)
+            assertTrue(oceanSentry.findViewById<View>(R.id.btnMicToggle).isEnabled)
+            assertTrue(oceanSentry.findViewById<View>(R.id.btnScaleMode).isEnabled)
+            assertTrue(oceanSentry.findViewById<View>(R.id.switchDashcamAudio).isEnabled)
             assertTrue(oceanSentry.findViewById<View>(R.id.switchDashcamLoop).isEnabled)
             assertTrue(oceanSentry.findViewById<View>(R.id.btnSentrySaveEvent).isEnabled)
             assertTrue(oceanSentry.findViewById<View>(R.id.btnDeleteAllClipsLive).isEnabled)
             assertTrue(oceanSentry.findViewById<View>(R.id.btnDeleteAllClipsLibrary).isEnabled)
+            val hudText = obsidianSentry.findViewById<TextView>(R.id.tvTelemetryHud).text.toString()
+            assertTrue("Expected GAS/EV/BAT in live telemetry HUD, got: $hudText", hudText.contains("GAS:") && hudText.contains("EV:") && hudText.contains("BAT:"))
             assertTrue(
                 oceanSentry.findViewById<TextView>(R.id.tvGearUnrestrictedBadge).text.toString()
                     .contains("Livre em qualquer marcha")

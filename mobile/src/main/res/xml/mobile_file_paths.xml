@@ -6,4 +6,7 @@
     <files-path
         name="mobile_cache"
         path="mobile_cache/" />
+    <cache-path
+        name="temp_cache"
+        path="." />
 </paths>

@@ -1,66 +1,328 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/clipPlayerRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/obsidian_bg"
-    android:orientation="vertical">
+    android:keepScreenOn="true">
 
+    <!-- Full-bleed video surface (TextureView supports matrix fit/crop + translucent overlays) -->
+    <TextureView
+        android:id="@+id/clipTextureView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_gravity="center" />
+
+    <!-- Loading indicator while preparing or re-downloading -->
+    <ProgressBar
+        android:id="@+id/clipLoadingIndicator"
+        style="?android:attr/progressBarStyleLarge"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="center"
+        android:indeterminateTint="@color/obsidian_ev_cyan"
+        android:visibility="gone" />
+
+    <!-- Translucent auto-hiding Top Overlay (does not shrink video stage) -->
     <LinearLayout
+        android:id="@+id/clipTopOverlay"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/obsidian_bg"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:padding="12dp">
+        android:layout_gravity="top"
+        android:background="#B80B0E13"
+        android:orientation="vertical"
+        android:paddingHorizontal="10dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="6dp">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnClipBack"
-            style="@style/Widget.SongPlusMobile.Button.Secondary"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Voltar" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/tvClipPlayerTitle"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
-            android:layout_weight="1"
-            android:ellipsize="middle"
-            android:singleLine="true"
-            android:text="Clipe Dashcam"
-            android:textColor="@color/text_primary"
-            android:textSize="13.5sp"
-            android:textStyle="bold" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnClipBack"
+                style="@style/Widget.SongPlusMobile.Button.Secondary"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:contentDescription="Voltar"
+                android:minHeight="38dp"
+                android:paddingHorizontal="0dp"
+                android:text="←"
+                android:textSize="16sp" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnClipShare"
-            style="@style/Widget.SongPlusMobile.Button.Primary"
-            android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="10dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvClipPlayerTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="middle"
+                    android:singleLine="true"
+                    android:text="Clipe Dashcam"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvClipMetadata"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="monospace"
+                    android:fontFeatureSettings="tnum"
+                    android:singleLine="true"
+                    android:text="MP4 · Preparando..."
+                    android:textColor="@color/text_secondary"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/btnClipShare"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="@drawable/bg_btn_primary_obsidian"
+                android:contentDescription="@string/clip_export"
+                android:padding="9dp"
+                android:src="@drawable/ic_export"
+                app:tint="@color/obsidian_on_primary" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Exportar" />
+            android:layout_marginTop="6dp"
+            android:gravity="end|center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnClipScale"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_pill_unselected"
+                android:gravity="center"
+                android:paddingHorizontal="12dp"
+                android:text="@string/clip_fit"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnClipFullscreen"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:background="@drawable/bg_pill_unselected"
+                android:gravity="center"
+                android:paddingHorizontal="12dp"
+                android:text="@string/clip_fullscreen"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
     </LinearLayout>
 
-    <FrameLayout
+    <!-- Translucent auto-hiding Bottom Controls Overlay -->
+    <LinearLayout
+        android:id="@+id/clipBottomOverlay"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="#B80B0E13"
+        android:orientation="vertical"
+        android:paddingHorizontal="12dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="10dp">
 
-        <VideoView
-            android:id="@+id/clipVideoView"
+        <!-- Scrubber Row -->
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:layout_gravity="center" />
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvClipPosition"
+                android:layout_width="46dp"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:fontFeatureSettings="tnum"
+                android:gravity="start"
+                android:text="00:00"
+                android:textColor="@color/text_primary"
+                android:textSize="11.5sp" />
+
+            <SeekBar
+                android:id="@+id/seekClipProgress"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:progressTint="@color/obsidian_primary"
+                android:thumbTint="@color/obsidian_primary" />
+
+            <TextView
+                android:id="@+id/tvClipDuration"
+                android:layout_width="46dp"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:fontFeatureSettings="tnum"
+                android:gravity="end"
+                android:text="00:00"
+                android:textColor="@color/text_secondary"
+                android:textSize="11.5sp" />
+        </LinearLayout>
+
+        <!-- Transport + Audio / Volume Row -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnClipRewind"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_pill_unselected"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="-10s"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnClipPlayPause"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_pill_selected"
+                android:gravity="center"
+                android:minWidth="86dp"
+                android:paddingHorizontal="14dp"
+                android:text="Pausar"
+                android:textColor="@color/obsidian_on_primary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnClipForward"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:background="@drawable/bg_pill_unselected"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="+10s"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <TextView
+                android:id="@+id/btnClipMute"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_pill_unselected"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="@string/clip_audio_on"
+                android:textColor="@color/obsidian_ev_cyan"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+
+            <SeekBar
+                android:id="@+id/seekClipVolume"
+                android:layout_width="86dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:max="100"
+                android:progress="100"
+                android:progressTint="@color/obsidian_ev_cyan"
+                android:thumbTint="@color/obsidian_ev_cyan" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Error Overlay Card with Retry + External Player + Export -->
+    <LinearLayout
+        android:id="@+id/clipErrorOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:layout_marginHorizontal="24dp"
+        android:background="@drawable/bg_luxury_card"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:padding="20dp"
+        android:visibility="gone">
 
         <TextView
             android:id="@+id/tvClipError"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_gravity="center"
             android:gravity="center"
-            android:padding="24dp"
-            android:textColor="@color/text_secondary"
-            android:textSize="13sp"
-            android:visibility="gone" />
-    </FrameLayout>
-</LinearLayout>
+            android:lineSpacingExtra="3dp"
+            android:textColor="@color/obsidian_on_surface"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="vertical">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnClipRetry"
+                style="@style/Widget.SongPlusMobile.Button.Primary"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:maxLines="1"
+                android:minHeight="44dp"
+                android:text="@string/clip_retry"
+                android:textSize="12.5sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnClipExternal"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:maxLines="1"
+                    android:minHeight="42dp"
+                    android:text="@string/clip_external_player"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnClipErrorShare"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="1"
+                    android:maxLines="1"
+                    android:minHeight="42dp"
+                    android:text="@string/clip_export"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

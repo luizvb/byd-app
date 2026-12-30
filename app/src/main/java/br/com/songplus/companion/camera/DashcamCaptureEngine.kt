@@ -20,6 +20,7 @@ import android.os.HandlerThread
 import android.view.Surface
 import androidx.core.content.ContextCompat
 import br.com.songplus.companion.data.AppPrefs
+import br.com.songplus.companion.data.VehicleSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,7 +52,9 @@ data class CameraLiveTelemetry(
     val lastMotionTimestampMs: Long = 0L,
     val lastMotionCameraLabel: String = "",
     val lastMotionPercent: Float = 0f,
-    val lastAlertMessage: String = ""
+    val lastAlertMessage: String = "",
+    val isAudioRecording: Boolean = false,
+    val audioStatusNote: String = ""
 )
 
 /**
@@ -109,10 +112,14 @@ class DashcamCaptureEngine(
     private val manager: DashcamSentryManager,
     private val getCurrentSocPercent: () -> Int = { 100 },
     private val getCurrentGear: () -> String = { "P" },
+    private val getTelemetrySnapshot: () -> VehicleSnapshot? = { null },
     private val onSentryAlert: ((String) -> Unit)? = null
 ) {
     private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
     private val drivingGate = DrivingLoopGate(getCurrentGear())
+
+    @Volatile
+    private var telemetrySnapshotProvider: (() -> VehicleSnapshot?)? = getTelemetrySnapshot
 
     private val _status = MutableStateFlow(
         if (prefs.dashcamEnabled) "Loop armado · inicia ao colocar em D" else "Câmera parada"
@@ -121,6 +128,12 @@ class DashcamCaptureEngine(
 
     private val _isRecording = MutableStateFlow(false)
     val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
+
+    private val _isAudioRecording = MutableStateFlow(false)
+    val isAudioRecording: StateFlow<Boolean> = _isAudioRecording.asStateFlow()
+
+    private val _audioStatusNote = MutableStateFlow<String?>(null)
+    val audioStatusNote: StateFlow<String?> = _audioStatusNote.asStateFlow()
 
     /** Always false (parked Sentry mode retired); kept for sync payload compatibility. */
     private val _isSentryMonitoring = MutableStateFlow(false)
@@ -156,6 +169,7 @@ class DashcamCaptureEngine(
     private var imageReader: ImageReader? = null
     private var mediaRecorder: MediaRecorder? = null
     private var activeClipFile: File? = null
+    private var activeTempClipFile: File? = null
     private var activeClipIsProtected: Boolean = false
     private var activeCameraDesc: CameraDescriptor? = null
     private var sessionModeIsRecording: Boolean = false
@@ -177,6 +191,15 @@ class DashcamCaptureEngine(
         override fun onTelemetry(telemetry: CameraLiveTelemetry) {
             _telemetry.value = telemetry
         }
+        override fun onAudioState(active: Boolean, note: String?) {
+            _isAudioRecording.value = active
+            _audioStatusNote.value = note
+        }
+    }
+
+    /** Attaches or clears the vehicle telemetry snapshot supplier used for burned-in overlays. */
+    fun setTelemetrySnapshotProvider(provider: (() -> VehicleSnapshot?)?) {
+        telemetrySnapshotProvider = provider ?: getTelemetrySnapshot
     }
 
     /** Attaches or detaches the direct zero-JPEG GPU live preview consumer. */
@@ -255,8 +278,38 @@ class DashcamCaptureEngine(
     fun hasCameraPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
-    private fun hasAudioPermission(): Boolean =
+    fun hasAudioPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Applies changes to [AppPrefs.dashcamRecordAudio] immediately by rotating an active unlocked segment
+     * and updating audio status feedback if microphone permission is still pending.
+     */
+    @Synchronized
+    fun onAudioPreferenceChanged() {
+        val wantAudio = prefs.dashcamRecordAudio
+        if (wantAudio && !hasAudioPermission()) {
+            _isAudioRecording.value = false
+            _audioStatusNote.value = "Microfone sem permissão · gravando sem áudio"
+        } else if (!wantAudio) {
+            _isAudioRecording.value = false
+            _audioStatusNote.value = null
+        }
+        avmPipeline?.takeIf { it.isStarted }?.let { pipeline ->
+            pipeline.rotateForAudioChange()
+            return
+        }
+        val h = cameraHandler
+        if (cameraDevice != null && sessionModeIsRecording && !activeClipIsProtected && h != null) {
+            h.post {
+                synchronized(this@DashcamCaptureEngine) {
+                    if (cameraDevice != null && sessionModeIsRecording && !activeClipIsProtected) {
+                        startRecordingSession(isProtectedEvent = false)
+                    }
+                }
+            }
+        }
+    }
 
     /**
      * Reconciles live camera hardware state with [AppPrefs.dashcamEnabled], driving gear (D → P),
@@ -290,11 +343,21 @@ class DashcamCaptureEngine(
         }
 
         if (shouldUseAvm()) {
-            val pipeline = avmPipeline ?: AvmRecordingPipeline(prefs, manager, avmCallbacks)
-                .also {
-                    it.setRawFrameListener(rawFrameListener)
-                    avmPipeline = it
+            val pipeline = avmPipeline ?: AvmRecordingPipeline(
+                prefs = prefs,
+                manager = manager,
+                callbacks = avmCallbacks,
+                hasAudioPermission = { hasAudioPermission() },
+                telemetryProvider = {
+                    RecordingOverlayRenderer.fromVehicleSnapshot(
+                        snapshot = telemetrySnapshotProvider?.invoke(),
+                        fallbackSocPercent = getCurrentSocPercent()
+                    )
                 }
+            ).also {
+                it.setRawFrameListener(rawFrameListener)
+                avmPipeline = it
+            }
             pipeline.setRawFrameListener(rawFrameListener)
             closeCamera2Only()
             if (pipeline.isStarted) {
@@ -306,6 +369,10 @@ class DashcamCaptureEngine(
         } else {
             avmPipeline?.stop("Câmera parada")
         }
+
+        manager.cleanupStaleTempFiles(
+            excludePaths = activeTempClipFile?.absolutePath?.let { setOf(it) }.orEmpty()
+        )
 
         val descriptors = manager.describeCameras()
         val chosen = manager.resolvePreferredCamera(descriptors)
@@ -401,7 +468,7 @@ class DashcamCaptureEngine(
         if (_isRecording.value && !activeClipIsProtected) {
             val current = activeClipFile
             finalizeMediaRecorder()
-            val saved = current?.takeIf { it.exists() && it.length() > 0L }?.let {
+            val saved = current?.takeIf { it.isFile && manager.isValidPlayableMp4(it) }?.let {
                 manager.promoteClipToSentry(it, label = "manual")
             }
             if (drivingGate.shouldRecord(prefs.dashcamEnabled) && cameraDevice != null) {
@@ -435,6 +502,8 @@ class DashcamCaptureEngine(
         activeCameraDesc = null
         sessionModeIsRecording = false
         _isRecording.value = false
+        _isAudioRecording.value = false
+        _audioStatusNote.value = null
         _isSentryMonitoring.value = false
         _telemetry.value = CameraLiveTelemetry()
         _status.value = reason
@@ -550,9 +619,12 @@ class DashcamCaptureEngine(
             isSentry = isProtectedEvent,
             label = if (isProtectedEvent) "saved_c${desc.id}" else "c${desc.id}"
         )
-        val recordAudio = prefs.dashcamRecordAudio && hasAudioPermission()
-        val width = desc.bestVideoWidth.coerceAtLeast(320)
-        val height = desc.bestVideoHeight.coerceAtLeast(240)
+        val tmpFile = Mp4Validator.tempFileFor(clipFile)
+        val wantAudio = prefs.dashcamRecordAudio
+        val audioPermitted = hasAudioPermission()
+        var recordAudio = wantAudio && audioPermitted
+        val width = desc.bestVideoWidth.coerceAtLeast(320) and 1.inv()
+        val height = desc.bestVideoHeight.coerceAtLeast(240) and 1.inv()
         val bitrate = if (width >= 1280) 4_000_000 else 1_800_000
         val maxDurationMs = if (isProtectedEvent) {
             prefs.sentryClipSeconds * 1000
@@ -560,56 +632,80 @@ class DashcamCaptureEngine(
             prefs.dashcamSegmentMinutes * 60 * 1000
         }
 
-        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            MediaRecorder(context)
-        } else {
-            MediaRecorder()
+        if (wantAudio && !audioPermitted) {
+            _audioStatusNote.value = "Microfone sem permissão · gravando sem áudio"
         }
 
-        val prepared = runCatching {
-            if (recordAudio) {
-                recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+        fun buildAndPrepare(withAudio: Boolean): MediaRecorder? {
+            val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(context)
+            } else {
+                MediaRecorder()
             }
-            recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
-            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            recorder.setOutputFile(clipFile.absolutePath)
-            recorder.setVideoEncodingBitRate(bitrate)
-            recorder.setVideoFrameRate(30)
-            recorder.setVideoSize(width, height)
-            recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-            if (recordAudio) {
-                recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                recorder.setAudioEncodingBitRate(96_000)
-                recorder.setAudioSamplingRate(44_100)
-            }
-            recorder.setMaxDuration(maxDurationMs)
-            recorder.setOnInfoListener { _, what, _ ->
-                if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {
-                    handler.post {
-                        if (isProtectedEvent) {
-                            protectedStopClipRunnable.run()
-                        } else {
-                            onSegmentFinished()
+            return runCatching {
+                runCatching { tmpFile.delete() }
+                if (withAudio) {
+                    rec.setAudioSource(MediaRecorder.AudioSource.MIC)
+                }
+                rec.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+                rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                rec.setOutputFile(tmpFile.absolutePath)
+                rec.setVideoEncodingBitRate(bitrate)
+                rec.setVideoFrameRate(30)
+                rec.setVideoSize(width, height)
+                rec.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+                if (withAudio) {
+                    rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                    rec.setAudioEncodingBitRate(96_000)
+                    rec.setAudioSamplingRate(44_100)
+                }
+                rec.setMaxDuration(maxDurationMs)
+                rec.setOnInfoListener { _, what, _ ->
+                    if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {
+                        handler.post {
+                            if (isProtectedEvent) {
+                                protectedStopClipRunnable.run()
+                            } else {
+                                onSegmentFinished()
+                            }
                         }
                     }
                 }
+                rec.setOnErrorListener { _, what, extra ->
+                    handler.post {
+                        _status.value = "Erro MediaRecorder ($what/$extra) – reiniciando"
+                        finishCurrentSegmentAndMaybeRestart(startNextLoop = drivingGate.shouldRecord(prefs.dashcamEnabled))
+                    }
+                }
+                rec.prepare()
+                rec
+            }.getOrElse { e ->
+                runCatching { rec.reset() }
+                runCatching { rec.release() }
+                if (!withAudio) {
+                    _status.value = "Erro ao preparar MediaRecorder: ${e.message}"
+                }
+                null
             }
-            recorder.prepare()
-            true
-        }.getOrElse { e ->
-            runCatching { recorder.release() }
-            _status.value = "Erro ao preparar MediaRecorder: ${e.message}"
-            false
         }
 
-        if (!prepared) {
-            runCatching { clipFile.delete() }
+        var recorder = buildAndPrepare(recordAudio)
+        if (recorder == null && recordAudio) {
+            recordAudio = false
+            _isAudioRecording.value = false
+            _audioStatusNote.value = "Microfone indisponível · gravando sem áudio"
+            recorder = buildAndPrepare(false)
+        }
+        if (recorder == null) {
+            runCatching { tmpFile.delete() }
             return
         }
 
         mediaRecorder = recorder
         activeClipFile = clipFile
+        activeTempClipFile = tmpFile
         activeClipIsProtected = isProtectedEvent
+        val activeAudioFlag = recordAudio
 
         val targets = mutableListOf<Surface>()
         val recSurface = recorder.surface
@@ -643,8 +739,13 @@ class DashcamCaptureEngine(
                             segmentCounter++
                             sessionModeIsRecording = true
                             _isRecording.value = true
+                            _isAudioRecording.value = activeAudioFlag
+                            if (activeAudioFlag) {
+                                _audioStatusNote.value = "Áudio ativo (AAC)"
+                            }
                             val kind = if (isProtectedEvent) "Gravando clipe protegido" else "Gravando loop (D → P) · seg #$segmentCounter"
-                            _status.value = "$kind · Câm ${desc.id} (${width}×${height})"
+                            val audioTag = if (activeAudioFlag) " · áudio AAC" else ""
+                            _status.value = "$kind · Câm ${desc.id} (${width}×${height})$audioTag"
 
                             handler.removeCallbacks(segmentRotateRunnable)
                             handler.removeCallbacks(protectedStopClipRunnable)
@@ -657,14 +758,12 @@ class DashcamCaptureEngine(
                         }.onFailure { e ->
                             _status.value = "Erro ao iniciar gravação: ${e.message}"
                             finalizeMediaRecorder()
-                            runCatching { clipFile.delete() }
                         }
                     }
 
                     override fun onConfigureFailed(session: CameraCaptureSession) {
                         _status.value = "Falha ao configurar sessão Camera2 (câm ${desc.id})."
                         finalizeMediaRecorder()
-                        runCatching { clipFile.delete() }
                     }
                 },
                 handler
@@ -672,7 +771,6 @@ class DashcamCaptureEngine(
         }.onFailure { e ->
             _status.value = "Erro na sessão de vídeo: ${e.message}"
             finalizeMediaRecorder()
-            runCatching { clipFile.delete() }
         }
     }
 
@@ -738,7 +836,7 @@ class DashcamCaptureEngine(
         closeSession()
         finalizeMediaRecorder()
         val pruned = manager.pruneOldClips()
-        if (finishedFile != null && finishedFile.exists() && finishedFile.length() > 0L) {
+        if (finishedFile != null && finishedFile.isFile && manager.isValidPlayableMp4(finishedFile)) {
             val pruneNote = if (pruned > 0) " ($pruned antigo(s) removido(s))" else ""
             _status.value = "Clipe salvo: ${finishedFile.name}$pruneNote"
         }
@@ -799,7 +897,9 @@ class DashcamCaptureEngine(
                 cameraCount = 1,
                 fps = cam2CurrentFps,
                 frameCount = cam2FrameCount,
-                lastFrameTimestampMs = now
+                lastFrameTimestampMs = now,
+                isAudioRecording = _isAudioRecording.value,
+                audioStatusNote = _audioStatusNote.value.orEmpty()
             )
         }
     }
@@ -859,16 +959,29 @@ class DashcamCaptureEngine(
         val rec = mediaRecorder ?: return
         mediaRecorder = null
         val file = activeClipFile
+        val tmpFile = activeTempClipFile
         activeClipFile = null
+        activeTempClipFile = null
         activeClipIsProtected = false
+        sessionModeIsRecording = false
         _isRecording.value = false
-        runCatching { rec.stop() }.onFailure {
-            if (file != null && file.length() < 1024L) {
-                runCatching { file.delete() }
-            }
-        }
+        _isAudioRecording.value = false
+        _audioStatusNote.value = null
+        val stopOk = runCatching {
+            rec.stop()
+            true
+        }.getOrDefault(false)
         runCatching { rec.reset() }
         runCatching { rec.release() }
+        if (tmpFile != null && file != null) {
+            if (stopOk) {
+                Mp4Validator.commitTempFile(tmpFile, file)
+            } else {
+                runCatching { tmpFile.delete() }
+            }
+        } else if (!stopOk && file != null && !Mp4Validator.isPlayableMp4(file)) {
+            runCatching { file.delete() }
+        }
     }
 
     companion object {

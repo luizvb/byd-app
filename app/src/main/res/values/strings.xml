@@ -2,4 +2,31 @@
 <resources>
     <string name="app_name">Song Plus Companion</string>
     <string name="accessibility_service_description">Abre automaticamente o cockpit do Song Plus Companion como Home e exibe a barra inferior personalizada do Android (Voltar, Home, Recentes, Split e Clima) na central BYD DiLink 3.0.</string>
+
+    <!-- Câmeras 360° & Dashcam (SentryActivity) -->
+    <string name="sentry_back_cockpit">Cockpit</string>
+    <string name="sentry_tab_live">Ao vivo</string>
+    <string name="sentry_tab_recordings">Gravações</string>
+    <string name="sentry_scale_fit">Ajustar</string>
+    <string name="sentry_scale_fill">Preencher</string>
+    <string name="sentry_mic_on">Mic ON</string>
+    <string name="sentry_mic_off">Mic OFF</string>
+    <string name="sentry_mic_no_perm">Mic s/ perm</string>
+    <string name="sentry_mic_switch_title">Gravar áudio (microfone)</string>
+    <string name="sentry_mic_hint_on">Áudio do microfone será incluído nas gravações.</string>
+    <string name="sentry_mic_hint_off">Gravando apenas vídeo (microfone desligado).</string>
+    <string name="sentry_mic_hint_perm">Permissão de microfone pendente. Toque para permitir.</string>
+    <string name="sentry_mic_perm_granted">Microfone ativado para as gravações.</string>
+    <string name="sentry_mic_perm_denied">Permissão de microfone negada. Gravando apenas vídeo.</string>
+    <string name="sentry_mic_perm_denied_settings">Permissão de microfone bloqueada. Ative em Configurações do Android para gravar áudio.</string>
+    <string name="sentry_btn_settings">Config</string>
+    <string name="sentry_player_retry">Tentar novamente</string>
+    <string name="sentry_player_force_try">Tentar abrir mesmo assim</string>
+    <string name="sentry_player_external">Abrir externo</string>
+    <string name="sentry_player_mute">Mudo</string>
+    <string name="sentry_player_unmute">Som</string>
+    <string name="sentry_player_no_audio">Sem áudio</string>
+    <string name="sentry_player_empty">Selecione uma gravação para reproduzir em tela cheia</string>
+    <string name="sentry_badge_invalid">INVÁLIDO</string>
+    <string name="sentry_badge_audio">ÁUDIO</string>
 </resources>

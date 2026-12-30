@@ -260,6 +260,139 @@ class MobileSyncServerTest {
         }
     }
 
+    @Test
+    fun webDashboardServer_supportsRangeRequestsHeadAndFiltersIncompleteClips() = runTest {
+        val store = VehicleStateStore(VehicleSnapshot(socPercent = 81, evRangeKm = 55, totalRangeKm = 900))
+        val clipsDir = File(context.cacheDir, "range_clips_${System.nanoTime()}").apply { mkdirs() }
+        val dashcam = DashcamSentryManager(context, prefs, clipsDir)
+        val payload = byteArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
+        val validClip = dashcam.createClip(isSentry = false, label = "valid", payloadBytes = payload)
+        // Create incomplete/temp/non-mp4/0-byte files inside loop directory
+        val loopDir = validClip.parentFile!!
+        File(loopDir, "LOOP_writing.mp4.tmp").writeBytes(payload)
+        File(loopDir, "LOOP_partial.mp4.part").writeBytes(payload)
+        File(loopDir, "LOOP_empty.mp4").writeBytes(ByteArray(0))
+        File(loopDir, "notes.txt").writeText("ignore me")
+
+        val server = WebDashboardServer(
+            stateStore = store,
+            dashcamManager = dashcam,
+            onAction = { "ok" }
+        )
+        try {
+            val port = server.start(0).getOrThrow()
+
+            // /api/clips filters out .tmp, .part, .txt, and 0-byte .mp4
+            val (listCode, listBody) = httpRequest("GET", "http://127.0.0.1:$port/api/clips")
+            assertEquals(200, listCode)
+            val arr = org.json.JSONArray(listBody)
+            assertEquals(1, arr.length())
+            assertEquals(validClip.name, arr.getJSONObject(0).getString("name"))
+
+            // /api/status clipsCount matches served clips
+            val (statusCode, statusBody) = httpRequest("GET", "http://127.0.0.1:$port/api/status")
+            assertEquals(200, statusCode)
+            assertEquals(1, JSONObject(statusBody).getInt("clipsCount"))
+
+            // Full GET returns 200, video/mp4, Accept-Ranges: bytes
+            val full = httpRequestBytes("GET", "http://127.0.0.1:$port/api/clips/download?name=${validClip.name}")
+            assertEquals(200, full.code)
+            assertEquals("video/mp4", full.headers["content-type"])
+            assertEquals("bytes", full.headers["accept-ranges"])
+            assertEquals("10", full.headers["content-length"])
+            assertTrue(full.headers["content-disposition"].orEmpty().contains("attachment"))
+            assertTrue(full.body.contentEquals(payload))
+
+            // HEAD returns headers and empty body
+            val head = httpRequestBytes("HEAD", "http://127.0.0.1:$port/api/clips/download?name=${validClip.name}")
+            assertEquals(200, head.code)
+            assertEquals("video/mp4", head.headers["content-type"])
+            assertEquals("bytes", head.headers["accept-ranges"])
+            assertEquals("10", head.headers["content-length"])
+            assertEquals(0, head.body.size)
+
+            // Explicit byte range returns 206 Partial Content with inline disposition
+            val partial = httpRequestBytes(
+                "GET",
+                "http://127.0.0.1:$port/api/clips/download?name=${validClip.name}",
+                mapOf("Range" to "bytes=2-5")
+            )
+            assertEquals(206, partial.code)
+            assertEquals("bytes 2-5/10", partial.headers["content-range"])
+            assertEquals("4", partial.headers["content-length"])
+            assertTrue(partial.headers["content-disposition"].orEmpty().contains("inline"))
+            assertTrue(partial.body.contentEquals(byteArrayOf(2, 3, 4, 5)))
+
+            // Open-ended range
+            val openEnd = httpRequestBytes(
+                "GET",
+                "http://127.0.0.1:$port/api/clips/download?name=${validClip.name}",
+                mapOf("Range" to "bytes=7-")
+            )
+            assertEquals(206, openEnd.code)
+            assertEquals("bytes 7-9/10", openEnd.headers["content-range"])
+            assertTrue(openEnd.body.contentEquals(byteArrayOf(7, 8, 9)))
+
+            // Suffix range
+            val suffix = httpRequestBytes(
+                "GET",
+                "http://127.0.0.1:$port/api/clips/download?name=${validClip.name}",
+                mapOf("Range" to "bytes=-3")
+            )
+            assertEquals(206, suffix.code)
+            assertEquals("bytes 7-9/10", suffix.headers["content-range"])
+            assertTrue(suffix.body.contentEquals(byteArrayOf(7, 8, 9)))
+
+            // Out-of-bounds range returns 416
+            val oob = httpRequestBytes(
+                "GET",
+                "http://127.0.0.1:$port/api/clips/download?name=${validClip.name}",
+                mapOf("Range" to "bytes=50-60")
+            )
+            assertEquals(416, oob.code)
+            assertEquals("bytes */10", oob.headers["content-range"])
+
+            // Reject .tmp, 0-byte, and path traversal
+            assertEquals(400, httpRequestBytes("GET", "http://127.0.0.1:$port/api/clips/download?name=LOOP_writing.mp4.tmp").code)
+            assertEquals(400, httpRequestBytes("GET", "http://127.0.0.1:$port/api/clips/download?name=..%2Fsecret.mp4").code)
+            assertEquals(404, httpRequestBytes("GET", "http://127.0.0.1:$port/api/clips/download?name=LOOP_empty.mp4").code)
+        } finally {
+            server.stop()
+            clipsDir.deleteRecursively()
+        }
+    }
+
+    private data class HttpBinaryResponse(
+        val code: Int,
+        val headers: Map<String, String>,
+        val body: ByteArray
+    )
+
+    private fun httpRequestBytes(
+        method: String,
+        urlStr: String,
+        reqHeaders: Map<String, String> = emptyMap()
+    ): HttpBinaryResponse {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 4000
+            readTimeout = 4000
+            reqHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
+        }
+        return try {
+            val code = conn.responseCode
+            val hdrMap = conn.headerFields
+                .filterKeys { it != null }
+                .mapKeys { it.key.lowercase() }
+                .mapValues { it.value.firstOrNull().orEmpty() }
+            val stream = if (method == "HEAD") null else if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.use { it.readBytes() } ?: ByteArray(0)
+            HttpBinaryResponse(code, hdrMap, body)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     private fun readHttpRaw(s: java.net.Socket): String {
         val input = s.getInputStream()
         val headerBuf = java.io.ByteArrayOutputStream()

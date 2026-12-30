@@ -20,7 +20,10 @@ data class ClipItem(
     val path: String,
     val sizeBytes: Long,
     val timestampMs: Long,
-    val isSentry: Boolean
+    val isSentry: Boolean,
+    val isValidMp4: Boolean = true,
+    val hasAudio: Boolean = false,
+    val durationMs: Long = 0L
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("name", name)
@@ -28,6 +31,9 @@ data class ClipItem(
         put("sizeBytes", sizeBytes)
         put("timestampMs", timestampMs)
         put("isSentry", isSentry)
+        put("isValidMp4", isValidMp4)
+        put("hasAudio", hasAudio)
+        put("durationMs", durationMs)
     }
 
     fun formattedSize(): String = when {
@@ -160,32 +166,55 @@ class DashcamSentryManager(
     }
 
     /**
-     * Copies a loop clip into `sentry/` so the ring-buffer quota pruner protects it.
+     * Copies a loop clip into `sentry/` atomically so the ring-buffer quota pruner protects it.
      */
     fun promoteClipToSentry(sourceFile: File, label: String = "event"): File? {
-        if (!sourceFile.exists() || sourceFile.length() <= 0L) return null
+        if (!sourceFile.isFile || sourceFile.length() <= 0L) return null
+        if (Mp4Validator.isTempOrIncompleteName(sourceFile.name)) return null
         val dest = allocateClipFile(isSentry = true, label = label)
+        val tmp = Mp4Validator.tempFileFor(dest)
         return runCatching {
-            sourceFile.copyTo(dest, overwrite = true)
-            dest
+            sourceFile.copyTo(tmp, overwrite = true)
+            if (tmp.length() != sourceFile.length()) {
+                runCatching { tmp.delete() }
+                return@runCatching null
+            }
+            if (tmp.renameTo(dest)) {
+                dest
+            } else {
+                tmp.copyTo(dest, overwrite = true)
+                runCatching { tmp.delete() }
+                dest.takeIf { it.isFile && it.length() == sourceFile.length() }
+            }
+        }.onFailure {
+            runCatching { tmp.delete() }
         }.getOrNull()
     }
 
-    fun latestLoopClip(): File? =
-        loopDir.listFiles()?.filter { it.isFile && it.length() > 0L }?.maxByOrNull { it.lastModified() }
+    fun isValidPlayableMp4(file: File): Boolean = Mp4Validator.isPlayableMp4(file)
+
+    fun latestLoopClip(): File? {
+        val candidates = loopDir.listFiles()?.filter { isListableClipFile(it) }.orEmpty()
+        if (candidates.isEmpty()) return null
+        return candidates.filter { Mp4Validator.isPlayableMp4(it) }.maxByOrNull { it.lastModified() }
+            ?: candidates.maxByOrNull { it.lastModified() }
+    }
 
     /**
-     * Safe lookup by bare filename (blocks path traversal like `../`).
+     * Safe lookup by bare filename (blocks path traversal like `../`, temp files, non-MP4, and 0-byte files).
      */
     fun findClipFileByName(rawName: String): File? {
         val safeName = rawName.trim()
         if (safeName.isEmpty() || safeName.contains('/') || safeName.contains('\\') || safeName.contains("..")) {
             return null
         }
+        if (Mp4Validator.isTempOrIncompleteName(safeName) || !safeName.endsWith(".mp4", ignoreCase = true)) {
+            return null
+        }
         val sentryCandidate = File(sentryDir, safeName)
-        if (sentryCandidate.isFile && sentryCandidate.exists()) return sentryCandidate
+        if (isListableClipFile(sentryCandidate)) return sentryCandidate
         val loopCandidate = File(loopDir, safeName)
-        if (loopCandidate.isFile && loopCandidate.exists()) return loopCandidate
+        if (isListableClipFile(loopCandidate)) return loopCandidate
         return null
     }
 
@@ -217,16 +246,68 @@ class DashcamSentryManager(
         return deletedCount to freedBytes
     }
 
+    /**
+     * Removes orphaned `.tmp`/`.part` files older than [maxAgeMs] and 0-byte `.mp4` files,
+     * skipping any canonical path listed in [excludePaths] (e.g. an actively recording segment).
+     */
+    fun cleanupStaleTempFiles(
+        maxAgeMs: Long = 3_600_000L,
+        excludePaths: Set<String> = emptySet(),
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
+        val excluded = excludePaths.mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }.toSet()
+        var deleted = 0
+        listOf(loopDir, sentryDir).forEach { dir ->
+            dir.listFiles()?.forEach files@{ file ->
+                if (!file.isFile) return@files
+                val canonical = runCatching { file.canonicalPath }.getOrNull() ?: return@files
+                if (canonical in excluded) return@files
+                val isTemp = Mp4Validator.isTempOrIncompleteName(file.name)
+                val isEmptyMp4 = file.name.endsWith(".mp4", ignoreCase = true) && file.length() <= 0L
+                val isStale = (nowMs - file.lastModified()) >= maxAgeMs
+                if ((isTemp && isStale) || isEmptyMp4) {
+                    if (runCatching { file.delete() }.getOrDefault(false)) {
+                        deleted++
+                    }
+                }
+            }
+        }
+        return deleted
+    }
+
     fun totalStorageBytes(): Long = listClips().sumOf { it.sizeBytes }
 
     fun listClips(): List<ClipItem> {
-        val loops = loopDir.listFiles()?.filter { it.isFile && it.length() >= 0L }?.map {
-            ClipItem(it.name, it.absolutePath, it.length(), it.lastModified(), isSentry = false)
+        val loops = loopDir.listFiles()?.filter { isListableClipFile(it) }?.map {
+            toClipItem(it, isSentry = false)
         }.orEmpty()
-        val sentries = sentryDir.listFiles()?.filter { it.isFile && it.length() >= 0L }?.map {
-            ClipItem(it.name, it.absolutePath, it.length(), it.lastModified(), isSentry = true)
+        val sentries = sentryDir.listFiles()?.filter { isListableClipFile(it) }?.map {
+            toClipItem(it, isSentry = true)
         }.orEmpty()
         return (sentries + loops).sortedByDescending { it.timestampMs }
+    }
+
+    /** Lists only clips that pass structural MP4 container validation (`ftyp` + `moov` + `mdat`). */
+    fun listPlayableClips(): List<ClipItem> = listClips().filter { it.isValidMp4 }
+
+    private fun isListableClipFile(file: File): Boolean =
+        file.isFile &&
+            file.name.endsWith(".mp4", ignoreCase = true) &&
+            !Mp4Validator.isTempOrIncompleteName(file.name) &&
+            file.length() > 0L
+
+    private fun toClipItem(file: File, isSentry: Boolean): ClipItem {
+        val info = Mp4Validator.inspect(file)
+        return ClipItem(
+            name = file.name,
+            path = file.absolutePath,
+            sizeBytes = file.length(),
+            timestampMs = file.lastModified(),
+            isSentry = isSentry,
+            isValidMp4 = info.isValid,
+            hasAudio = info.hasAudio,
+            durationMs = info.durationMs
+        )
     }
 
     fun listClipsJson(): JSONArray = JSONArray().apply {

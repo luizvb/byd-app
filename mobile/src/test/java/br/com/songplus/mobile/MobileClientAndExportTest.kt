@@ -240,6 +240,143 @@ class MobileClientAndExportTest {
         }
     }
 
+    @Test
+    fun clipValidation_streamUrl_andAtomicDownloadRejectBadPayloads() = runTest {
+        val tempDir = File(context.cacheDir, "mp4_val_${System.nanoTime()}").apply { mkdirs() }
+        val mock = ServerSocket(0)
+        try {
+            // Filename filtering
+            assertTrue(CarRemoteClient.isTempOrIncompleteClipName("LOOP_1.mp4.tmp"))
+            assertTrue(CarRemoteClient.isTempOrIncompleteClipName("LOOP_1.mp4.part"))
+            assertTrue(CarRemoteClient.isTempOrIncompleteClipName("notes.txt"))
+            assertTrue(!CarRemoteClient.isTempOrIncompleteClipName("SENTRY_1.mp4"))
+
+            // Extra metadata registry
+            val metaArr = org.json.JSONArray().put(
+                JSONObject()
+                    .put("name", "SENTRY_AUDIO.mp4")
+                    .put("isValidMp4", true)
+                    .put("hasAudio", true)
+                    .put("durationMs", 15_000L)
+            )
+            CarRemoteClient.captureClipExtraMeta(metaArr)
+            val meta = CarRemoteClient.getClipExtraMeta("SENTRY_AUDIO.mp4")
+            assertNotNull(meta)
+            assertEquals(true, meta!!.hasAudio)
+            assertEquals(true, meta.isValidMp4)
+            assertEquals(15_000L, meta.durationMs)
+            assertEquals("00:15", CarRemoteClient.formatDurationMs(meta.durationMs))
+
+            // Valid synthetic MP4 with ftyp + moov(mvhd + vide + soun) + mdat
+            val validFile = File(tempDir, "valid.mp4")
+            validFile.writeBytes(buildSyntheticMp4(durationMs = 12_000, includeMoov = true, includeAudio = true))
+            val validCheck = CarRemoteClient.validateMp4File(validFile)
+            assertTrue(validCheck.isValidHeader)
+            assertTrue(validCheck.isPlayable)
+            assertTrue(validCheck.hasVideo)
+            assertTrue(validCheck.hasAudio)
+            assertEquals(12_000L, validCheck.durationMs)
+
+            // Truncated MP4 with ftyp + mdat but no moov
+            val noMoovFile = File(tempDir, "no_moov.mp4")
+            noMoovFile.writeBytes(buildSyntheticMp4(durationMs = 0, includeMoov = false, includeAudio = false))
+            val noMoovCheck = CarRemoteClient.validateMp4File(noMoovFile)
+            assertTrue(!noMoovCheck.isValidHeader)
+            assertTrue(!noMoovCheck.isPlayable)
+
+            // MP4 with ftyp + moov but missing mdat
+            val noMdatFile = File(tempDir, "no_mdat.mp4")
+            noMdatFile.writeBytes(buildSyntheticMp4(durationMs = 5_000, includeMoov = true, includeAudio = false, includeMdat = false))
+            val noMdatCheck = CarRemoteClient.validateMp4File(noMdatFile)
+            assertTrue(!noMdatCheck.isPlayable)
+            assertTrue(!noMdatCheck.hasMdat)
+
+            // Stream URL includes inline=1 and token
+            prefs.connectionMode = ConnectionMode.DIRECT_HTTP
+            prefs.directCarUrl = "http://127.0.0.1:${mock.localPort}"
+            prefs.apiToken = "TKN 1"
+            val client = CarRemoteClient(prefs)
+            val streamUrl = client.buildClipStreamUrl("LOOP 1.mp4")
+            assertNotNull(streamUrl)
+            assertTrue(streamUrl!!.contains("inline=1"))
+            assertTrue(streamUrl.contains("token=TKN+1"))
+
+            // Reject HTML error page and truncated Content-Length without leaving cached file behind
+            val serverJob = async(Dispatchers.IO) {
+                mock.accept().use { s ->
+                    readHttpRaw(s)
+                    writeHttp(s, "text/html; charset=utf-8", "<html>error</html>".toByteArray())
+                }
+                mock.accept().use { s ->
+                    readHttpRaw(s)
+                    val hdr = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: 100\r\n\r\n".toByteArray()
+                    s.getOutputStream().write(hdr + byteArrayOf(0, 0, 0, 16, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte()))
+                    s.getOutputStream().flush()
+                }
+            }
+            val htmlDest = File(tempDir, "html_err.mp4")
+            assertTrue(client.downloadClip("html_err.mp4", htmlDest).isFailure)
+            assertTrue(!htmlDest.exists())
+            assertTrue(!File(tempDir, "html_err.mp4.part").exists())
+
+            val truncDest = File(tempDir, "trunc.mp4")
+            assertTrue(client.downloadClip("trunc.mp4", truncDest).isFailure)
+            assertTrue(!truncDest.exists())
+            assertTrue(!File(tempDir, "trunc.mp4.part").exists())
+            serverJob.await()
+        } finally {
+            mock.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    private fun buildBox(type: String, payload: ByteArray): ByteArray {
+        val total = 8 + payload.size
+        val out = ByteArray(total)
+        out[0] = ((total shr 24) and 0xFF).toByte()
+        out[1] = ((total shr 16) and 0xFF).toByte()
+        out[2] = ((total shr 8) and 0xFF).toByte()
+        out[3] = (total and 0xFF).toByte()
+        val tb = type.toByteArray(Charsets.US_ASCII)
+        System.arraycopy(tb, 0, out, 4, 4)
+        System.arraycopy(payload, 0, out, 8, payload.size)
+        return out
+    }
+
+    private fun buildSyntheticMp4(
+        durationMs: Int,
+        includeMoov: Boolean,
+        includeAudio: Boolean,
+        includeMdat: Boolean = true
+    ): ByteArray {
+        val ftyp = buildBox("ftyp", "isom\u0000\u0000\u0002\u0000isom".toByteArray(Charsets.US_ASCII))
+        val mdat = if (includeMdat) buildBox("mdat", byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)) else ByteArray(0)
+        if (!includeMoov) return ftyp + mdat
+
+        val mvhdPayload = ByteArray(24)
+        // version=0, timescale=1000 at offset 12, duration=durationMs at offset 16
+        mvhdPayload[14] = 0x03.toByte()
+        mvhdPayload[15] = 0xE8.toByte()
+        mvhdPayload[16] = ((durationMs shr 24) and 0xFF).toByte()
+        mvhdPayload[17] = ((durationMs shr 16) and 0xFF).toByte()
+        mvhdPayload[18] = ((durationMs shr 8) and 0xFF).toByte()
+        mvhdPayload[19] = (durationMs and 0xFF).toByte()
+        val mvhd = buildBox("mvhd", mvhdPayload)
+
+        fun trakFor(handler: String): ByteArray {
+            val hdlrPayload = ByteArray(16)
+            val hb = handler.toByteArray(Charsets.US_ASCII)
+            System.arraycopy(hb, 0, hdlrPayload, 8, 4)
+            val hdlr = buildBox("hdlr", hdlrPayload)
+            val mdia = buildBox("mdia", hdlr)
+            return buildBox("trak", mdia)
+        }
+
+        val moovPayload = mvhd + trakFor("vide") + (if (includeAudio) trakFor("soun") else ByteArray(0))
+        val moov = buildBox("moov", moovPayload)
+        return ftyp + moov + mdat
+    }
+
     private fun readHttpRaw(s: Socket): String {
         val input = s.getInputStream()
         val headerBuf = java.io.ByteArrayOutputStream()

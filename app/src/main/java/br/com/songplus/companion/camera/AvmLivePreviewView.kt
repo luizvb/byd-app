@@ -61,6 +61,19 @@ class AvmLivePreviewView @JvmOverloads constructor(
         }
     }
 
+    /** Viewport scaling mode: preserve full camera FOV (FIT) or fill edge-to-edge without distortion (FILL). */
+    enum class ScaleMode(val prefValue: String, val labelPt: String) {
+        FIT_CENTER("FIT", "Ajustar"),
+        COVER_CROP("FILL", "Preencher");
+
+        fun next(): ScaleMode = if (this == FIT_CENTER) COVER_CROP else FIT_CENTER
+
+        companion object {
+            fun fromPref(raw: String?): ScaleMode =
+                values().firstOrNull { it.prefValue.equals(raw?.trim(), ignoreCase = true) } ?: FIT_CENTER
+        }
+    }
+
     init {
         if (isInEditMode || isRobolectric()) {
             glView = null
@@ -95,6 +108,13 @@ class AvmLivePreviewView @JvmOverloads constructor(
     fun setLensMode(mode: LensMode) {
         val r = renderer ?: return
         r.lensK1 = mode.k1
+        glView?.requestRender()
+    }
+
+    /** Selects fit-center (full FOV) vs cover-crop (fills entire screen) and redraws immediately. */
+    fun setScaleMode(mode: ScaleMode) {
+        val r = renderer ?: return
+        r.scaleMode = mode
         glView?.requestRender()
     }
 
@@ -201,6 +221,9 @@ class AvmLivePreviewView @JvmOverloads constructor(
 
         @Volatile
         var lensK1: Float = LensMode.NORMAL.k1
+
+        @Volatile
+        var scaleMode: ScaleMode = ScaleMode.FIT_CENTER
 
         @Volatile
         var gridHalfGapPx: Float = 0f
@@ -392,10 +415,11 @@ class AvmLivePreviewView @JvmOverloads constructor(
             GLES20.glUniform1f(uK1Loc, k1)
             GLES20.glUniform1f(uSrcAspectLoc, srcAspect)
 
+            val mode = scaleMode
             if (camCount == 1 || focus in 1..camCount) {
                 val camIdx = if (camCount == 1) 0 else (focus - 1).coerceIn(0, camCount - 1)
                 bindTexturesForCamera(useTileMode, camIdx)
-                drawSingleFitCenter(useTileMode, camIdx, camCount, stripW, srcAspect)
+                drawSingle(useTileMode, camIdx, camCount, stripW, srcAspect, mode)
             } else {
                 val halfGapX = (gridHalfGapPx * 2f / viewW.toFloat()).coerceIn(0f, 0.08f)
                 val halfGapY = (gridHalfGapPx * 2f / viewH.toFloat()).coerceIn(0f, 0.08f)
@@ -412,7 +436,7 @@ class AvmLivePreviewView @JvmOverloads constructor(
                     val bottom = if (camIdx < 2) halfGapY else -1f
 
                     bindTexturesForCamera(useTileMode, camIdx)
-                    drawTileFitCenter(
+                    drawTile(
                         left = left,
                         bottom = bottom,
                         right = right,
@@ -422,7 +446,8 @@ class AvmLivePreviewView @JvmOverloads constructor(
                         camCount = camCount,
                         stripW = stripW,
                         srcAspect = srcAspect,
-                        dstAspect = dstAspect
+                        dstAspect = dstAspect,
+                        mode = mode
                     )
                 }
             }
@@ -551,22 +576,29 @@ class AvmLivePreviewView @JvmOverloads constructor(
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, uvId)
         }
 
-        private fun drawSingleFitCenter(
+        private fun drawSingle(
             useTileMode: Boolean,
             camIdx: Int,
             camCount: Int,
             stripW: Int,
-            srcAspect: Float
+            srcAspect: Float,
+            mode: ScaleMode
         ) {
             val viewAspect = viewW.toFloat() / viewH.toFloat()
-            val (l, b, r, t) = fitCenterRect(-1f, -1f, 1f, 1f, srcAspect, viewAspect)
-            val (u0, u1) = sliceRangeU(useTileMode, camIdx, camCount, stripW, 0f, 1f)
-            GLES20.glUniform1f(uSliceOriginLoc, u0)
-            GLES20.glUniform1f(uSliceSpanLoc, (u1 - u0).coerceAtLeast(1e-5f))
-            drawQuad(l, b, r, t, u0, 0f, u1, 1f)
+            val (base0, base1) = sliceRangeU(useTileMode, camIdx, camCount, stripW, 0f, 1f)
+            GLES20.glUniform1f(uSliceOriginLoc, base0)
+            GLES20.glUniform1f(uSliceSpanLoc, (base1 - base0).coerceAtLeast(1e-5f))
+            if (mode == ScaleMode.COVER_CROP) {
+                val uv = coverCropUv(srcAspect, viewAspect)
+                val (u0, u1) = sliceRangeU(useTileMode, camIdx, camCount, stripW, uv[0], uv[2])
+                drawQuad(-1f, -1f, 1f, 1f, u0, uv[1], u1, uv[3])
+            } else {
+                val (l, b, r, t) = fitCenterRect(-1f, -1f, 1f, 1f, srcAspect, viewAspect)
+                drawQuad(l, b, r, t, base0, 0f, base1, 1f)
+            }
         }
 
-        private fun drawTileFitCenter(
+        private fun drawTile(
             left: Float,
             bottom: Float,
             right: Float,
@@ -576,14 +608,22 @@ class AvmLivePreviewView @JvmOverloads constructor(
             camCount: Int,
             stripW: Int,
             srcAspect: Float,
-            dstAspect: Float
+            dstAspect: Float,
+            mode: ScaleMode
         ) {
-            // Preserve the full original camera FOV without center-cropping ("lupa" zoom)
-            val (l, b, r, t) = fitCenterRect(left, bottom, right, top, srcAspect, dstAspect)
-            val (u0, u1) = sliceRangeU(useTileMode, camIdx, camCount, stripW, 0f, 1f)
-            GLES20.glUniform1f(uSliceOriginLoc, u0)
-            GLES20.glUniform1f(uSliceSpanLoc, (u1 - u0).coerceAtLeast(1e-5f))
-            drawQuad(l, b, r, t, u0, 0f, u1, 1f)
+            val (base0, base1) = sliceRangeU(useTileMode, camIdx, camCount, stripW, 0f, 1f)
+            GLES20.glUniform1f(uSliceOriginLoc, base0)
+            GLES20.glUniform1f(uSliceSpanLoc, (base1 - base0).coerceAtLeast(1e-5f))
+            if (mode == ScaleMode.COVER_CROP) {
+                // Fill quadrant edge-to-edge without distortion while preserving lens center for dewarp
+                val uv = coverCropUv(srcAspect, dstAspect)
+                val (u0, u1) = sliceRangeU(useTileMode, camIdx, camCount, stripW, uv[0], uv[2])
+                drawQuad(left, bottom, right, top, u0, uv[1], u1, uv[3])
+            } else {
+                // Preserve the full original camera FOV without center-cropping ("lupa" zoom)
+                val (l, b, r, t) = fitCenterRect(left, bottom, right, top, srcAspect, dstAspect)
+                drawQuad(l, b, r, t, base0, 0f, base1, 1f)
+            }
         }
 
         /** Maps local [0, 1] U coords into a camera slice with a 1-texel inset to prevent strip bleed. */
@@ -723,6 +763,25 @@ class AvmLivePreviewView @JvmOverloads constructor(
                 }
             }
             return floatArrayOf(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
+        }
+
+        /**
+         * Returns symmetric local `[u0, v0, u1, v1]` crop coordinates within `[0, 1]` so a source
+         * frame of aspect [srcAspect] fills a destination box of aspect [dstAspect] without distortion.
+         */
+        internal fun coverCropUv(srcAspect: Float, dstAspect: Float): FloatArray {
+            if (srcAspect <= 0f || dstAspect <= 0f) return floatArrayOf(0f, 0f, 1f, 1f)
+            return if (dstAspect > srcAspect) {
+                val visV = (srcAspect / dstAspect).coerceIn(0.1f, 1f)
+                val padV = (1f - visV) * 0.5f
+                floatArrayOf(0f, padV, 1f, 1f - padV)
+            } else if (dstAspect < srcAspect) {
+                val visU = (dstAspect / srcAspect).coerceIn(0.1f, 1f)
+                val padU = (1f - visU) * 0.5f
+                floatArrayOf(padU, 0f, 1f - padU, 1f)
+            } else {
+                floatArrayOf(0f, 0f, 1f, 1f)
+            }
         }
 
         /**

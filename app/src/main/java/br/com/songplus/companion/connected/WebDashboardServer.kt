@@ -15,6 +15,9 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
@@ -131,8 +134,9 @@ class WebDashboardServer(
                 val hdr = buildString {
                     append("HTTP/1.1 204 No Content\r\n")
                     append("Access-Control-Allow-Origin: *\r\n")
-                    append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
-                    append("Access-Control-Allow-Headers: Authorization, X-SongPlus-Token, Content-Type, Mcp-Session-Id\r\n")
+                    append("Access-Control-Allow-Methods: GET, HEAD, POST, OPTIONS\r\n")
+                    append("Access-Control-Allow-Headers: Authorization, X-SongPlus-Token, Content-Type, Mcp-Session-Id, Range\r\n")
+                    append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Disposition\r\n")
                     append("Content-Length: 0\r\n")
                     append("Connection: close\r\n\r\n")
                 }
@@ -162,7 +166,8 @@ class WebDashboardServer(
                         append("Content-Type: application/json; charset=utf-8\r\n")
                         append("Content-Length: ${errBody.size}\r\n")
                         append("Access-Control-Allow-Origin: *\r\n")
-                        append("Access-Control-Allow-Headers: Authorization, X-SongPlus-Token, Content-Type, Mcp-Session-Id\r\n")
+                        append("Access-Control-Allow-Headers: Authorization, X-SongPlus-Token, Content-Type, Mcp-Session-Id, Range\r\n")
+                        append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Disposition\r\n")
                         append("Connection: close\r\n\r\n")
                     }
                     out.write(hdr.toByteArray(Charsets.UTF_8))
@@ -200,7 +205,7 @@ class WebDashboardServer(
                 }
                 method == "GET" && path == "/api/status" -> {
                     val json = stateStore.toJson().apply {
-                        put("clipsCount", dashcamManager.listClips().size)
+                        put("clipsCount", dashcamManager.listClips().count { isServedClipName(it.name) && it.sizeBytes > 0L })
                         tripRepo?.let { put("tripCount", it.getTotals().tripCount) }
                         autonomyRepo?.let { put("autonomySampleCount", it.loadSamples().size) }
                         put("vehicleName", vehicleNameProvider())
@@ -297,12 +302,22 @@ class WebDashboardServer(
                     }
                 }
                 method == "GET" && path == "/api/clips" -> {
-                    Triple("200 OK", "application/json; charset=utf-8", dashcamManager.listClipsJson().toString())
+                    val filtered = org.json.JSONArray()
+                    val all = dashcamManager.listClipsJson()
+                    for (i in 0 until all.length()) {
+                        val obj = all.optJSONObject(i) ?: continue
+                        val clipName = obj.optString("name", "")
+                        val sizeBytes = obj.optLong("sizeBytes", 0L)
+                        if (isServedClipName(clipName) && sizeBytes > 0L) {
+                            filtered.put(obj)
+                        }
+                    }
+                    Triple("200 OK", "application/json; charset=utf-8", filtered.toString())
                 }
                 method == "POST" && path == "/api/clips/protect" -> {
                     val name = params["name"].orEmpty()
-                    val file = dashcamManager.findClipFileByName(name)
-                    if (file == null) {
+                    val file = if (isServedClipName(name)) dashcamManager.findClipFileByName(name) else null
+                    if (file == null || !isValidServedClipFile(file)) {
                         Triple("404 Not Found", "application/json; charset=utf-8", JSONObject().put("ok", false).put("error", "Clipe não encontrado").toString())
                     } else {
                         val promoted = dashcamManager.promoteClipToSentry(file, label = "remote")
@@ -315,7 +330,7 @@ class WebDashboardServer(
                 }
                 method == "POST" && path == "/api/clips/delete" -> {
                     val name = params["name"].orEmpty()
-                    val file = dashcamManager.findClipFileByName(name)
+                    val file = if (isSafeBareClipName(name)) dashcamManager.findClipFileByName(name) else null
                     if (file == null) {
                         Triple("404 Not Found", "application/json; charset=utf-8", JSONObject().put("ok", false).put("error", "Clipe não encontrado").toString())
                     } else {
@@ -327,25 +342,18 @@ class WebDashboardServer(
                         )
                     }
                 }
-                method == "GET" && path == "/api/clips/download" -> {
+                (method == "GET" || method == "HEAD") && path == "/api/clips/download" -> {
                     val name = params["name"].orEmpty()
-                    val file = dashcamManager.findClipFileByName(name)
-                    if (file == null) {
-                        Triple("404 Not Found", "application/json; charset=utf-8", JSONObject().put("error", "Clip not found").toString())
+                    if (!isServedClipName(name)) {
+                        Triple("400 Bad Request", "application/json; charset=utf-8", JSONObject().put("error", "Nome de clipe inválido").toString())
                     } else {
-                        val out = s.getOutputStream()
-                        val hdr = buildString {
-                            append("HTTP/1.1 200 OK\r\n")
-                            append("Content-Type: video/mp4\r\n")
-                            append("Content-Length: ${file.length()}\r\n")
-                            append("Content-Disposition: attachment; filename=\"${file.name}\"\r\n")
-                            append("Access-Control-Allow-Origin: *\r\n")
-                            append("Connection: close\r\n\r\n")
+                        val file = dashcamManager.findClipFileByName(name)
+                        if (file == null || !isValidServedClipFile(file)) {
+                            Triple("404 Not Found", "application/json; charset=utf-8", JSONObject().put("error", "Clipe não encontrado ou incompleto").toString())
+                        } else {
+                            serveMp4Clip(s, file, method == "HEAD", headers["range"], params)
+                            return
                         }
-                        out.write(hdr.toByteArray(Charsets.UTF_8))
-                        file.inputStream().use { it.copyTo(out) }
-                        out.flush()
-                        return
                     }
                 }
                 method == "GET" && path == "/api/history" -> {
@@ -432,6 +440,100 @@ class WebDashboardServer(
             out.write(responseHeaders.toByteArray(Charsets.UTF_8))
             out.write(bytes)
             out.flush()
+        }
+    }
+
+    private fun serveMp4Clip(
+        socket: Socket,
+        file: File,
+        isHead: Boolean,
+        rangeHeader: String?,
+        params: Map<String, String>
+    ) {
+        val totalLength = file.length()
+        if (totalLength <= 0L) {
+            val err = JSONObject().put("error", "Clipe vazio ou incompleto").toString().toByteArray(Charsets.UTF_8)
+            val hdr = buildString {
+                append("HTTP/1.1 404 Not Found\r\n")
+                append("Content-Type: application/json; charset=utf-8\r\n")
+                append("Content-Length: ${err.size}\r\n")
+                append("Access-Control-Allow-Origin: *\r\n")
+                append("Connection: close\r\n\r\n")
+            }
+            val out = socket.getOutputStream()
+            out.write(hdr.toByteArray(Charsets.UTF_8))
+            if (!isHead) out.write(err)
+            out.flush()
+            return
+        }
+
+        val parsed = parseByteRange(rangeHeader, totalLength)
+        val out = socket.getOutputStream()
+        if (parsed is ByteRangeResult.Unsatisfiable) {
+            val hdr = buildString {
+                append("HTTP/1.1 416 Range Not Satisfiable\r\n")
+                append("Content-Range: bytes */$totalLength\r\n")
+                append("Accept-Ranges: bytes\r\n")
+                append("Content-Length: 0\r\n")
+                append("Access-Control-Allow-Origin: *\r\n")
+                append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Disposition\r\n")
+                append("Connection: close\r\n\r\n")
+            }
+            out.write(hdr.toByteArray(Charsets.UTF_8))
+            out.flush()
+            return
+        }
+
+        val isPartial = parsed is ByteRangeResult.Partial
+        val start = if (parsed is ByteRangeResult.Partial) parsed.start else 0L
+        val end = if (parsed is ByteRangeResult.Partial) parsed.end else totalLength - 1L
+        val contentLength = (end - start + 1L).coerceAtLeast(0L)
+        val inline = params["inline"] == "1" ||
+            params["inline"].equals("true", ignoreCase = true) ||
+            params["stream"] == "1" ||
+            isPartial
+        val disposition = if (inline) "inline" else "attachment"
+        val safeFilename = sanitizeHeaderFilename(file.name)
+
+        // Streaming MP4 over LAN/tunnel can exceed the default 5s control timeout
+        runCatching { socket.soTimeout = 30_000 }
+
+        val hdr = buildString {
+            append(if (isPartial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
+            append("Content-Type: video/mp4\r\n")
+            append("Accept-Ranges: bytes\r\n")
+            if (isPartial) {
+                append("Content-Range: bytes $start-$end/$totalLength\r\n")
+            }
+            append("Content-Length: $contentLength\r\n")
+            append("Content-Disposition: $disposition; filename=\"$safeFilename\"\r\n")
+            append("Cache-Control: private, max-age=60\r\n")
+            append("Access-Control-Allow-Origin: *\r\n")
+            append("Access-Control-Allow-Headers: Authorization, X-SongPlus-Token, Content-Type, Mcp-Session-Id, Range\r\n")
+            append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Disposition\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        out.write(hdr.toByteArray(Charsets.UTF_8))
+        out.flush()
+
+        if (isHead || contentLength == 0L) return
+
+        try {
+            RandomAccessFile(file, "r").use { raf ->
+                raf.seek(start)
+                val buffer = ByteArray(64 * 1024)
+                var remaining = contentLength
+                while (remaining > 0L) {
+                    val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+                    val read = raf.read(buffer, 0, toRead)
+                    if (read <= 0) break
+                    out.write(buffer, 0, read)
+                    remaining -= read
+                }
+                out.flush()
+            }
+        } catch (_: IOException) {
+            // Client closed socket mid-stream (normal during video seek/scrubbing)
         }
     }
 
@@ -624,4 +726,66 @@ refresh(); setInterval(refresh, 4000);
 </body>
 </html>
     """.trimIndent()
+
+    sealed class ByteRangeResult {
+        data object Full : ByteRangeResult()
+        data class Partial(val start: Long, val end: Long) : ByteRangeResult()
+        data object Unsatisfiable : ByteRangeResult()
+    }
+
+    companion object {
+        fun isSafeBareClipName(rawName: String): Boolean {
+            val name = rawName.trim()
+            if (name.isEmpty()) return false
+            if (name.contains('/') || name.contains('\\') || name.contains("..")) return false
+            if (name.any { it == '\u0000' || it == '\r' || it == '\n' }) return false
+            return true
+        }
+
+        fun isServedClipName(rawName: String): Boolean {
+            if (!isSafeBareClipName(rawName)) return false
+            val lower = rawName.trim().lowercase()
+            if (lower.endsWith(".tmp") || lower.endsWith(".part")) return false
+            return lower.endsWith(".mp4")
+        }
+
+        fun isValidServedClipFile(file: File): Boolean =
+            file.exists() && file.isFile && isServedClipName(file.name) && file.length() > 0L
+
+        fun sanitizeHeaderFilename(rawName: String): String =
+            rawName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "clip.mp4" }
+
+        fun parseByteRange(rangeHeader: String?, totalLength: Long): ByteRangeResult {
+            val raw = rangeHeader?.trim().orEmpty()
+            if (raw.isEmpty()) return ByteRangeResult.Full
+            if (!raw.startsWith("bytes=", ignoreCase = true)) return ByteRangeResult.Full
+            if (totalLength <= 0L) return ByteRangeResult.Unsatisfiable
+            val spec = raw.substring(6).trim()
+            // Multi-range requests fall back to full 200 OK for embedded player compatibility
+            if (spec.contains(',')) return ByteRangeResult.Full
+            val dashIdx = spec.indexOf('-')
+            if (dashIdx < 0) return ByteRangeResult.Unsatisfiable
+            val startStr = spec.substring(0, dashIdx).trim()
+            val endStr = spec.substring(dashIdx + 1).trim()
+            if (startStr.isEmpty() && endStr.isEmpty()) return ByteRangeResult.Unsatisfiable
+
+            return if (startStr.isEmpty()) {
+                val suffix = endStr.toLongOrNull() ?: return ByteRangeResult.Unsatisfiable
+                if (suffix <= 0L) return ByteRangeResult.Unsatisfiable
+                val start = (totalLength - suffix).coerceAtLeast(0L)
+                ByteRangeResult.Partial(start, totalLength - 1L)
+            } else {
+                val start = startStr.toLongOrNull() ?: return ByteRangeResult.Unsatisfiable
+                if (start < 0L || start >= totalLength) return ByteRangeResult.Unsatisfiable
+                val end = if (endStr.isEmpty()) {
+                    totalLength - 1L
+                } else {
+                    val requestedEnd = endStr.toLongOrNull() ?: return ByteRangeResult.Unsatisfiable
+                    if (requestedEnd < start) return ByteRangeResult.Unsatisfiable
+                    minOf(requestedEnd, totalLength - 1L)
+                }
+                ByteRangeResult.Partial(start, end)
+            }
+        }
+    }
 }
