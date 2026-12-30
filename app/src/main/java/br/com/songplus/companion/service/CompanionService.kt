@@ -75,14 +75,18 @@ class CompanionService : Service() {
         private const val TAG_BOOT = "SongPlusBoot"
         const val ACTION_START = "br.com.songplus.companion.action.START"
         const val ACTION_BOOT_AUTOMATION = "br.com.songplus.companion.action.BOOT_AUTOMATION"
+        const val ACTION_WAKE_ENSURE = "br.com.songplus.companion.action.WAKE_ENSURE"
         const val EXTRA_OPEN_TRIP_SUMMARY = "extra_open_trip_summary"
         const val EXTRA_OPEN_CLIMATE = "extra_open_climate"
         const val EXTRA_OPEN_WIDGETS = "extra_open_widgets"
         const val EXTRA_OPEN_GEMINI_LIVE_BOOT = "extra_open_gemini_live_boot"
         private const val CHANNEL_ID = "song_plus_companion_channel"
         private const val TRIP_CHANNEL_ID = "song_plus_trip_summary_channel"
+        private const val WAKE_LAUNCH_CHANNEL_ID = "song_plus_wake_launch_channel"
         private const val NOTIFICATION_ID = 1001
         private const val TRIP_NOTIFICATION_ID = 1002
+        private const val WAKE_LAUNCH_NOTIFICATION_ID = 1003
+        private const val BOOT_AUTOMATION_DEBOUNCE_MS = 15_000L
     }
 
     inner class LocalBinder : Binder() {
@@ -109,6 +113,9 @@ class CompanionService : Service() {
 
     @Volatile
     private var lastWakeLaunchMs = 0L
+
+    @Volatile
+    private var lastBootAutomationMs = 0L
 
     @Volatile
     private var lastFullPollMs: Long = 0L
@@ -212,14 +219,19 @@ class CompanionService : Service() {
     private val screenWakeReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: Intent?) {
             val action = intent?.action ?: return
-            if (action != Intent.ACTION_SCREEN_ON && action != Intent.ACTION_USER_PRESENT) return
+            val isWakeAction = action == Intent.ACTION_SCREEN_ON ||
+                action == Intent.ACTION_USER_PRESENT ||
+                action == "com.byd.action.ACC_ON" ||
+                action == "com.byd.action.IGN_ON" ||
+                action == "com.byd.accmode.ACC_MODE_CHANGED"
+            if (!isWakeAction) return
             if (!OfficialHomeManager.canAutoOpenCockpitNow(prefs)) return
             wakeLaunchJob?.cancel()
             wakeLaunchJob = serviceScope.launch {
                 // Allow DiLink 3.0 display & accessibility to finish waking from ACC standby (STR)
                 delay(1_200L)
                 if (!isAnyActivityInForeground()) {
-                    launchCockpitFromBackground("screen_wake")
+                    launchCockpitFromBackground("wake:$action")
                 }
             }
         }
@@ -503,6 +515,9 @@ class CompanionService : Service() {
         val wakeFilter = android.content.IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
+            addAction("com.byd.action.ACC_ON")
+            addAction("com.byd.action.IGN_ON")
+            addAction("com.byd.accmode.ACC_MODE_CHANGED")
         }
         runCatching { registerReceiver(screenWakeReceiver, wakeFilter) }
 
@@ -529,6 +544,7 @@ class CompanionService : Service() {
     fun onActivityForeground() {
         foregroundActivities.incrementAndGet()
         pendingBootCockpitOpen = false
+        cancelWakeLaunchNotification()
         overlayManager.hideTripSummaryOverlay()
         requestTelemetryRefreshIfStale(maxAgeMs = 2_000L)
     }
@@ -1243,7 +1259,36 @@ class CompanionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_WAKE_ENSURE) {
+            android.util.Log.i(
+                TAG_BOOT,
+                "ACTION_WAKE_ENSURE autoOpen=${prefs.autoOpenCockpitOnBoot} split=${prefs.autoLaunchSplitOnBoot} " +
+                    "fg='${SongPlusAccessibilityService.currentForegroundPackage}'"
+            )
+            if (OfficialHomeManager.canAutoOpenCockpitNow(prefs) &&
+                !prefs.autoLaunchSplitOnBoot &&
+                !isAnyActivityInForeground() &&
+                SongPlusAccessibilityService.currentForegroundPackage != "com.android.settings"
+            ) {
+                wakeLaunchJob?.cancel()
+                wakeLaunchJob = serviceScope.launch {
+                    delay(1_200L)
+                    if (!isAnyActivityInForeground() &&
+                        SongPlusAccessibilityService.currentForegroundPackage != "com.android.settings"
+                    ) {
+                        launchCockpitFromBackground("wake_ensure")
+                    }
+                }
+            }
+            return START_STICKY
+        }
         if (intent?.action == ACTION_BOOT_AUTOMATION) {
+            val nowMs = System.currentTimeMillis()
+            if (lastBootAutomationMs > 0L && nowMs - lastBootAutomationMs in 0 until BOOT_AUTOMATION_DEBOUNCE_MS) {
+                android.util.Log.i(TAG_BOOT, "ACTION_BOOT_AUTOMATION debounced (already triggered ${nowMs - lastBootAutomationMs}ms ago)")
+                return START_STICKY
+            }
+            lastBootAutomationMs = nowMs
             android.util.Log.i(
                 TAG_BOOT,
                 "ACTION_BOOT_AUTOMATION autoOpen=${prefs.autoOpenCockpitOnBoot} split=${prefs.autoLaunchSplitOnBoot} " +
@@ -1253,7 +1298,8 @@ class CompanionService : Service() {
             if (prefs.autoOpenCockpitOnBoot && !prefs.autoLaunchSplitOnBoot) {
                 pendingBootCockpitOpen = true
                 serviceScope.launch {
-                    delay(2_500L)
+                    // Wait ~4s so BYD's stock launcher settles before bringing the Cockpit forward.
+                    delay(4_000L)
                     if (pendingBootCockpitOpen && !isAnyActivityInForeground()) {
                         launchCockpitFromBackground("boot")
                     }
@@ -1333,6 +1379,19 @@ class CompanionService : Service() {
                 val preserveHomeIntercept = prefs.officialHomeEnabled || prefs.homeButtonInterceptEnabled
                 runCatching { enableHomeAccessibilityViaAdb(enableHomeIntercept = preserveHomeIntercept) }
             }
+            // Reuse WazeNotificationListenerService as a DiLink 3.0 QuickBoot anchor (Android binds
+            // enabled listeners at boot even when BroadcastQueue drops BOOT_COMPLETED).
+            if (wantsHomeOrAutoOpen &&
+                !br.com.songplus.companion.launcher.BydAutoStartManager.isNotificationListenerGranted(this@CompanionService)
+            ) {
+                runCatching {
+                    adbClient.shell(
+                        br.com.songplus.companion.launcher.BydAutoStartManager.buildAllowBootAnchorListenerCommand(),
+                        prefs.adbHost,
+                        prefs.adbPort
+                    )
+                }
+            }
         }
     }
 
@@ -1341,10 +1400,11 @@ class CompanionService : Service() {
             SongPlusAccessibilityService.currentForegroundPackage == packageName
 
     /**
-     * Opens the Cockpit ([LauncherActivity]) safely across Android 10 background launch limits:
+     * Opens the Cockpit ([LauncherActivity]) safely across Android 10 & BYD DiLink 3.0 launch limits:
      * 1) Privileged AccessibilityService context (verified to actually foreground)
      * 2) Direct startActivity when SYSTEM_ALERT_WINDOW is granted (verified to actually foreground)
-     * 3) Local ADB `am start` fallback (checks stdout/stderr for errors)
+     * 3) Local ADB `am start` via DUMP-protected [WakeActivity] (with direct [LauncherActivity] fallback)
+     * 4) Silent high-priority FullScreenIntent notification (DiAuto pattern)
      */
     private suspend fun launchCockpitFromBackground(reason: String): Boolean {
         val now = System.currentTimeMillis()
@@ -1393,6 +1453,18 @@ class CompanionService : Service() {
         }
 
         if (adbClient.isConnected()) {
+            val wakeRes = withContext(Dispatchers.IO) {
+                adbClient.shell(
+                    OfficialHomeManager.buildWakeLaunchCockpitAdbCommand(),
+                    prefs.adbHost,
+                    prefs.adbPort
+                )
+            }
+            if (OfficialHomeManager.isAdbLaunchSuccessful(wakeRes.exitCode, wakeRes.output, wakeRes.error)) {
+                pendingBootCockpitOpen = false
+                android.util.Log.i(TAG_BOOT, "launched cockpit via adb WakeActivity reason=$reason")
+                return true
+            }
             val res = withContext(Dispatchers.IO) {
                 adbClient.shell(
                     OfficialHomeManager.buildLaunchCockpitAdbCommand(),
@@ -1405,7 +1477,7 @@ class CompanionService : Service() {
                 android.util.Log.i(TAG_BOOT, "launched cockpit via adb reason=$reason")
                 return true
             }
-            val detail = "exit=${res.exitCode} out=${res.output.take(120)} err=${res.error.take(120)}"
+            val detail = "wake=${wakeRes.exitCode}/${wakeRes.output.take(80)} direct=${res.exitCode}/${res.output.take(80)} err=${res.error.take(80)}"
             android.util.Log.w(TAG_BOOT, "adb am start failed reason=$reason $detail")
             vehicleController.writeLogger.recordError(
                 actionLabel = "AUTO_OPEN_COCKPIT",
@@ -1414,7 +1486,12 @@ class CompanionService : Service() {
                 throttleKey = "auto_open_adb_fail",
                 throttleMs = 60_000L
             )
-            return false
+        }
+
+        val fullScreenPosted = postWakeFullScreenNotification(reason)
+        if (fullScreenPosted) {
+            android.util.Log.i(TAG_BOOT, "posted FullScreenIntent fallback notification reason=$reason")
+            return true
         }
 
         android.util.Log.w(
@@ -1562,8 +1639,55 @@ class CompanionService : Service() {
         ).apply {
             description = "Exibe resumo de consumo e autonomia ao estacionar em P."
         }
+        val wakeChannel = NotificationChannel(
+            WAKE_LAUNCH_CHANNEL_ID,
+            "Abertura Automática do Cockpit",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Fallback silencioso (FullScreenIntent) para abrir o Cockpit ao ligar a multimídia."
+            setSound(null, null)
+            enableVibration(false)
+            enableLights(false)
+        }
         manager.createNotificationChannel(channel)
         manager.createNotificationChannel(tripChannel)
+        manager.createNotificationChannel(wakeChannel)
+    }
+
+    private fun postWakeFullScreenNotification(reason: String): Boolean {
+        return runCatching {
+            val manager = getSystemService(NotificationManager::class.java) ?: return false
+            val launchIntent = OfficialHomeManager.createLaunchCockpitIntent(this)
+            val pendingIntent = PendingIntent.getActivity(
+                this,
+                WAKE_LAUNCH_NOTIFICATION_ID,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = NotificationCompat.Builder(this, WAKE_LAUNCH_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setContentTitle("Song Plus Companion")
+                .setContentText("Toque para abrir o Cockpit ($reason)")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setSilent(true)
+                .setAutoCancel(true)
+                .setTimeoutAfter(8_000L)
+                .setContentIntent(pendingIntent)
+                .setFullScreenIntent(pendingIntent, true)
+                .build()
+            manager.notify(WAKE_LAUNCH_NOTIFICATION_ID, notif)
+            true
+        }.onFailure { err ->
+            android.util.Log.w(TAG_BOOT, "FullScreenIntent notification failed reason=$reason: ${err.message}")
+        }.getOrDefault(false)
+    }
+
+    private fun cancelWakeLaunchNotification() {
+        runCatching {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager?.cancel(WAKE_LAUNCH_NOTIFICATION_ID)
+        }
     }
 
     private fun updateForegroundNotification(text: String) {

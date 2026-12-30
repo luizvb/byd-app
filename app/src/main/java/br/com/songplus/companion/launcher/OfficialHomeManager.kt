@@ -125,6 +125,11 @@ object OfficialHomeManager {
     fun buildLaunchCockpitAdbCommand(): String =
         "am start -n $LAUNCHER_COMPONENT"
 
+    fun buildWakeLaunchCockpitAdbCommand(): String =
+        "am start -n ${br.com.songplus.companion.ui.WakeActivity.COMPONENT} " +
+            "--es ${br.com.songplus.companion.ui.WakeActivity.EXTRA_OPEN} " +
+            br.com.songplus.companion.ui.WakeActivity.OPEN_HOME
+
     fun isAdbLaunchSuccessful(exitCode: Int, output: String, error: String = ""): Boolean {
         if (exitCode != 0) return false
         val combined = "$output\n$error".lowercase()

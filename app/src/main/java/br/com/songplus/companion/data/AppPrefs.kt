@@ -100,6 +100,14 @@ class AppPrefs(context: Context) {
         }
         set(value) = prefs.edit().putBoolean("auto_open_cockpit_on_boot", value).apply()
 
+    /**
+     * Stores `sourceDir@versionCode` for the last APK install where the user acknowledged or
+     * opened BYD's `com.byd.appstartmanagement` screen (BYD re-blocks apps when sourceDir changes).
+     */
+    var autostartRemindedFor: String
+        get() = prefs.getString("byd_autostart_reminded_for", "") ?: ""
+        set(value) = prefs.edit().putString("byd_autostart_reminded_for", value).apply()
+
     // --- Custom Android bottom navigation bar replacement ---
     var customNavBarEnabled: Boolean
         get() = prefs.getBoolean("custom_nav_bar_enabled", false)

@@ -2464,6 +2464,33 @@
                                 android:layout_height="wrap_content"
                                 android:text="Abrir Cockpit automaticamente ao ligar a multimídia" />
 
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:layout_marginBottom="10dp"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:layout_marginEnd="12dp"
+                                    android:text="BYD DiLink: na tela 'Desativar Inicialização Automática', deixe Song Plus em DESL (permitido). O sistema pode resetar após atualizar o APK."
+                                    android:textColor="@color/ocean_muted"
+                                    android:textSize="11.5sp" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnOpenBydAutostart"
+                                    style="@style/Widget.SongPlus.Button.Ocean.Ghost"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="40dp"
+                                    android:maxLines="1"
+                                    android:minHeight="40dp"
+                                    android:text="Autostart BYD" />
+                            </LinearLayout>
+
                             <View
                                 android:layout_width="match_parent"
                                 android:layout_height="1dp"

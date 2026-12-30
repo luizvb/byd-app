@@ -38,6 +38,7 @@ import br.com.songplus.companion.data.TripAndBatteryRepository
 import br.com.songplus.companion.data.VehicleSnapshot
 import br.com.songplus.companion.data.VehicleStateStore
 import br.com.songplus.companion.databinding.ActivityMainBinding
+import br.com.songplus.companion.launcher.BydAutoStartManager
 import br.com.songplus.companion.launcher.LauncherActivity
 import br.com.songplus.companion.launcher.OfficialHomeManager
 import br.com.songplus.companion.overlay.SystemNavBarController
@@ -61,6 +62,7 @@ class MainActivity : AppCompatActivity() {
     private var isResumed = false
     private var serviceForegroundNotified = false
     private var isSyncingUi = false
+    private var bydAutostartDialogShownThisSession = false
     private var adbStateJob: Job? = null
     private var tripSummaryJob: Job? = null
     private var cameraStatusJob: Job? = null
@@ -216,6 +218,7 @@ class MainActivity : AppCompatActivity() {
             }
             maybeShowPendingTripSummary()
         }
+        maybeShowBydAutostartReminder()
     }
 
     override fun onPause() {
@@ -734,6 +737,10 @@ class MainActivity : AppCompatActivity() {
             toast(msg)
         }
 
+        binding.btnOpenBydAutostart.setOnClickListener {
+            openBydAutostartSettings()
+        }
+
         binding.switchCustomNavBar.setOnCheckedChangeListener { _, checked ->
             if (isSyncingUi) return@setOnCheckedChangeListener
             binding.switchHideSystemNavBar.isEnabled = checked
@@ -791,6 +798,39 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openBydAutostartSettings() {
+        BydAutoStartManager.markReminded(this, prefs)
+        val openedByd = BydAutoStartManager.open(this)
+        refreshHomeAndNavStatus()
+        if (openedByd) {
+            toast("Deixe Song Plus em DESL (permitido) em 'Desativar Inicialização Automática'.")
+        } else {
+            toast("Tela BYD indisponível — abrimos as informações do app no Android.")
+        }
+    }
+
+    private fun maybeShowBydAutostartReminder() {
+        if (bydAutostartDialogShownThisSession) return
+        if (!BydAutoStartManager.hasAnyBootFeatureEnabled(prefs)) return
+        if (!BydAutoStartManager.shouldRemind(this, prefs)) return
+        bydAutostartDialogShownThisSession = true
+        ObsidianDialogs.showConfirm(
+            context = this,
+            title = "Inicialização Automática BYD",
+            subtitle = "Recomendado após instalar ou atualizar o APK",
+            message = "Na central BYD DiLink, a lista 'Desativar Inicialização Automática' é vinculada ao diretório do APK e volta a bloquear o app após atualizações.\n\nO interruptor é invertido: deixe Song Plus Companion em DESL (desligado) para PERMITIR que ele inicie sozinho ao ligar o carro.",
+            positiveText = "Abrir Tela BYD",
+            negativeText = "Agora não",
+            onNegative = {
+                BydAutoStartManager.markReminded(this, prefs)
+                refreshHomeAndNavStatus()
+            },
+            onPositive = {
+                openBydAutostartSettings()
+            }
+        )
+    }
+
     private fun launchDefaultHomeChooser() {
         runCatching {
             startActivity(OfficialHomeManager.createRequestDefaultHomeIntent(this))
@@ -815,7 +855,16 @@ class MainActivity : AppCompatActivity() {
         val barLabel = companionService?.customNavBarOverlay?.getStatusLabel()
             ?: if (prefs.customNavBarEnabled) "Ativa (aguardando serviço)" else "Desativada"
         val autoOpenLabel = if (prefs.autoOpenCockpitOnBoot) "ativada" else "desativada"
-        binding.tvHomeAndNavStatus.text = "Home: $homeLabel · Acessibilidade: $a11yLabel\nAuto-abrir ao ligar: $autoOpenLabel · Barra inferior: $barLabel (${prefs.systemNavBarHideMode})"
+        val autostartBydLabel = when {
+            !BydAutoStartManager.isAvailable(this) -> "indisponível"
+            BydAutoStartManager.shouldRemind(this, prefs) -> "revisar (pós-update)"
+            else -> "verificado"
+        }
+        val anchorLabel = if (BydAutoStartManager.isNotificationListenerGranted(this)) "ativo" else "off"
+        binding.tvHomeAndNavStatus.text =
+            "Home: $homeLabel · Acessibilidade: $a11yLabel\n" +
+                "Auto-abrir ao ligar: $autoOpenLabel · Autostart BYD: $autostartBydLabel · Âncora boot: $anchorLabel\n" +
+                "Barra inferior: $barLabel (${prefs.systemNavBarHideMode})"
     }
 
     private fun openAccessibilitySettingsFallback() {
