@@ -43,6 +43,7 @@ class MobileSyncServerTest {
         prefs.remoteApiToken = ""
         prefs.cloudSyncEnabled = false
         prefs.cloudSyncUrl = ""
+        prefs.webAllowedOrigins = ""
     }
 
     @Test
@@ -517,11 +518,270 @@ class MobileSyncServerTest {
         assertFalse(freshPrefs.hasSavedGeminiApiKey())
     }
 
+    @Test
+    fun appPrefs_parsedWebAllowedOrigins_parsesSeparatorsAndIgnoresInvalidEntries() {
+        assertEquals(emptySet<String>(), prefs.parsedWebAllowedOrigins())
+
+        prefs.webAllowedOrigins = """
+            https://songplus.vercel.app/ , https://*.vercel.app
+            http://localhost:3000 ; invalid.example.com, *, ftp://files.example.com, https://, http://
+        """.trimIndent()
+
+        assertEquals(
+            setOf(
+                "https://songplus.vercel.app",
+                "https://*.vercel.app",
+                "http://localhost:3000"
+            ),
+            prefs.parsedWebAllowedOrigins()
+        )
+
+        prefs.webAllowedOrigins = "   "
+        assertEquals(emptySet<String>(), prefs.parsedWebAllowedOrigins())
+    }
+
+    @Test
+    fun webDashboardServer_enforcesCorsAllowlistExactAndHttpsWildcardOrigins() = runTest {
+        val store = VehicleStateStore(VehicleSnapshot(socPercent = 77, evRangeKm = 51, totalRangeKm = 860))
+        val clipsDir = File(context.cacheDir, "cors_clips_${System.nanoTime()}").apply { mkdirs() }
+        val routeDir = File(context.cacheDir, "cors_route_${System.nanoTime()}").apply { mkdirs() }
+        val dashcam = DashcamSentryManager(context, prefs, clipsDir)
+        val routeRepo = RouteRepository(routeDir)
+        val routeSession = routeRepo.createSession(name = "Rota CORS")
+        val clip = dashcam.createClip(isSentry = false, label = "cors", payloadBytes = byteArrayOf(1, 2, 3, 4))
+        val fakeJpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())
+
+        prefs.webAllowedOrigins = "https://songplus.vercel.app, https://*.vercel.app"
+        val server = WebDashboardServer(
+            stateStore = store,
+            dashcamManager = dashcam,
+            routeRepo = routeRepo,
+            apiTokenProvider = { "CORS_SECRET" },
+            onAction = { cmd -> "executed:$cmd" },
+            latestJpegProvider = { 123456L to fakeJpeg },
+            allowedOriginsProvider = { prefs.parsedWebAllowedOrigins() + "*" },
+            prefs = prefs
+        )
+        try {
+            val port = server.start(0).getOrThrow()
+            val exactOrigin = "https://songplus.vercel.app"
+            val wildcardOrigin = "https://byd-app-preview-123.vercel.app"
+            val evilOrigin = "https://evil.example.com"
+            val authTokenHeader = "X-SongPlus-Token" to "CORS_SECRET"
+
+            // Exact allowlisted origin: OPTIONS preflight, GET endpoints, POST /api/action, and gemini-key
+            val exactOpt = rawHttpRequest(
+                port,
+                "OPTIONS",
+                "/api/sync/bundle",
+                mapOf("Origin" to exactOrigin)
+            )
+            assertEquals(204, exactOpt.code)
+            assertEquals(exactOrigin, exactOpt.headers["access-control-allow-origin"])
+            assertEquals("Origin", exactOpt.headers["vary"])
+
+            val exactBundle = rawHttpRequest(
+                port,
+                "GET",
+                "/api/sync/bundle?includeSnapshot=false",
+                mapOf("Origin" to exactOrigin, authTokenHeader)
+            )
+            assertEquals(200, exactBundle.code)
+            assertEquals(exactOrigin, exactBundle.headers["access-control-allow-origin"])
+
+            val exactAction = rawHttpRequest(
+                port,
+                "POST",
+                "/api/action?cmd=DOORS_LOCK",
+                mapOf("Origin" to exactOrigin, authTokenHeader)
+            )
+            assertEquals(200, exactAction.code)
+            assertEquals(exactOrigin, exactAction.headers["access-control-allow-origin"])
+            assertTrue(JSONObject(String(exactAction.body, Charsets.UTF_8)).getBoolean("ok"))
+
+            val exactSnap = rawHttpRequest(
+                port,
+                "GET",
+                "/api/cameras/snapshot",
+                mapOf("Origin" to exactOrigin, authTokenHeader)
+            )
+            assertEquals(200, exactSnap.code)
+            assertEquals(exactOrigin, exactSnap.headers["access-control-allow-origin"])
+
+            val exactClip = rawHttpRequest(
+                port,
+                "GET",
+                "/api/clips/download?name=${clip.name}",
+                mapOf("Origin" to exactOrigin, authTokenHeader)
+            )
+            assertEquals(200, exactClip.code)
+            assertEquals(exactOrigin, exactClip.headers["access-control-allow-origin"])
+
+            val exactRoute = rawHttpRequest(
+                port,
+                "GET",
+                "/api/routes/detail?id=${routeSession.id}",
+                mapOf("Origin" to exactOrigin, authTokenHeader)
+            )
+            assertEquals(200, exactRoute.code)
+            assertEquals(exactOrigin, exactRoute.headers["access-control-allow-origin"])
+
+            val exactGeminiGet = rawHttpRequest(
+                port,
+                "GET",
+                "/api/config/gemini-key",
+                mapOf("Origin" to exactOrigin, authTokenHeader)
+            )
+            assertEquals(200, exactGeminiGet.code)
+            assertEquals(exactOrigin, exactGeminiGet.headers["access-control-allow-origin"])
+
+            // Explicit HTTPS wildcard subdomain pattern (https://*.vercel.app)
+            val wildOpt = rawHttpRequest(
+                port,
+                "OPTIONS",
+                "/api/action?cmd=DOORS_LOCK",
+                mapOf("Origin" to wildcardOrigin)
+            )
+            assertEquals(204, wildOpt.code)
+            assertEquals(wildcardOrigin, wildOpt.headers["access-control-allow-origin"])
+
+            val wildBundle = rawHttpRequest(
+                port,
+                "GET",
+                "/api/sync/bundle?includeSnapshot=false",
+                mapOf("Origin" to wildcardOrigin, authTokenHeader)
+            )
+            assertEquals(200, wildBundle.code)
+            assertEquals(wildcardOrigin, wildBundle.headers["access-control-allow-origin"])
+
+            val wildAction = rawHttpRequest(
+                port,
+                "POST",
+                "/api/action?cmd=DOORS_LOCK",
+                mapOf("Origin" to wildcardOrigin, authTokenHeader)
+            )
+            assertEquals(200, wildAction.code)
+            assertEquals(wildcardOrigin, wildAction.headers["access-control-allow-origin"])
+
+            // Non-allowlisted origin (even with bare "*" present in allowlist) is rejected with 403
+            val evilOpt = rawHttpRequest(
+                port,
+                "OPTIONS",
+                "/api/action",
+                mapOf("Origin" to evilOrigin)
+            )
+            assertEquals(403, evilOpt.code)
+            assertFalse(evilOpt.headers.containsKey("access-control-allow-origin"))
+
+            val evilPost = rawHttpRequest(
+                port,
+                "POST",
+                "/api/action?cmd=DOORS_LOCK",
+                mapOf("Origin" to evilOrigin, authTokenHeader)
+            )
+            assertEquals(403, evilPost.code)
+            assertFalse(evilPost.headers.containsKey("access-control-allow-origin"))
+
+            val evilGet = rawHttpRequest(
+                port,
+                "GET",
+                "/api/sync/bundle?includeSnapshot=false",
+                mapOf("Origin" to evilOrigin, authTokenHeader)
+            )
+            assertEquals(200, evilGet.code)
+            assertFalse(evilGet.headers.containsKey("access-control-allow-origin"))
+
+            // Wildcard safety checks: reject HTTP scheme, bare apex domain, and injection characters
+            val rejectedOrigins = listOf(
+                "http://byd-app.vercel.app",
+                "https://vercel.app",
+                "https://evil.com@good.vercel.app",
+                "https://a..b.vercel.app",
+                "https://good.vercel.app/path",
+                "https://evil.vercel.app.attacker.com"
+            )
+            rejectedOrigins.forEach { badOrigin ->
+                val res = rawHttpRequest(
+                    port,
+                    "POST",
+                    "/api/action?cmd=DOORS_LOCK",
+                    mapOf("Origin" to badOrigin, authTokenHeader)
+                )
+                assertEquals("Expected 403 for origin $badOrigin", 403, res.code)
+                assertFalse(res.headers.containsKey("access-control-allow-origin"))
+            }
+        } finally {
+            server.stop()
+            clipsDir.deleteRecursively()
+            routeDir.deleteRecursively()
+        }
+    }
+
     private data class HttpBinaryResponse(
         val code: Int,
         val headers: Map<String, String>,
         val body: ByteArray
     )
+
+    private fun rawHttpRequest(
+        port: Int,
+        method: String,
+        path: String,
+        headers: Map<String, String> = emptyMap(),
+        body: String = ""
+    ): HttpBinaryResponse {
+        val bodyBytes = body.toByteArray(Charsets.UTF_8)
+        java.net.Socket("127.0.0.1", port).use { socket ->
+            socket.soTimeout = 4000
+            val req = buildString {
+                append("$method $path HTTP/1.1\r\n")
+                if (headers.keys.none { it.equals("Host", ignoreCase = true) }) {
+                    append("Host: 127.0.0.1:$port\r\n")
+                }
+                headers.forEach { (k, v) -> append("$k: $v\r\n") }
+                if (bodyBytes.isNotEmpty() || method == "POST") {
+                    append("Content-Length: ${bodyBytes.size}\r\n")
+                }
+                append("Connection: close\r\n\r\n")
+            }
+            val out = socket.getOutputStream()
+            out.write(req.toByteArray(Charsets.UTF_8))
+            if (bodyBytes.isNotEmpty()) out.write(bodyBytes)
+            out.flush()
+
+            val raw = socket.getInputStream().readBytes()
+            val sep = byteArrayOf('\r'.code.toByte(), '\n'.code.toByte(), '\r'.code.toByte(), '\n'.code.toByte())
+            var headerEnd = -1
+            for (i in 0..(raw.size - sep.size)) {
+                if (raw[i] == sep[0] && raw[i + 1] == sep[1] && raw[i + 2] == sep[2] && raw[i + 3] == sep[3]) {
+                    headerEnd = i
+                    break
+                }
+            }
+            val headerText = if (headerEnd >= 0) {
+                String(raw, 0, headerEnd, Charsets.UTF_8)
+            } else {
+                String(raw, Charsets.UTF_8)
+            }
+            val respBody = if (headerEnd >= 0 && headerEnd + 4 <= raw.size) {
+                raw.copyOfRange(headerEnd + 4, raw.size)
+            } else {
+                ByteArray(0)
+            }
+            val lines = headerText.split("\r\n")
+            val statusCode = lines.firstOrNull()?.split(" ")?.getOrNull(1)?.toIntOrNull() ?: -1
+            val respHeaders = LinkedHashMap<String, String>()
+            lines.drop(1).forEach { line ->
+                val colon = line.indexOf(':')
+                if (colon > 0) {
+                    val k = line.substring(0, colon).trim().lowercase()
+                    val v = line.substring(colon + 1).trim()
+                    respHeaders[k] = v
+                }
+            }
+            return HttpBinaryResponse(statusCode, respHeaders, respBody)
+        }
+    }
 
     private fun httpRequestBytes(
         method: String,

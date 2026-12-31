@@ -406,6 +406,17 @@ class AppPrefs(context: Context) {
         get() = prefs.getString("web_tunnel_url", "") ?: ""
         set(value) = prefs.edit().putString("web_tunnel_url", value.trim()).apply()
 
+    /** Comma- or newline-separated CORS origins allowed to access WebDashboardServer (e.g. https://byd-app.vercel.app). */
+    var webAllowedOrigins: String
+        get() = prefs.getString("web_allowed_origins", "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString("web_allowed_origins", value.trim()).apply()
+
+    fun parsedWebAllowedOrigins(): Set<String> = webAllowedOrigins
+        .split(',', '\n', ';', ' ')
+        .map { it.trim().trimEnd('/') }
+        .filter { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }
+        .toSet()
+
     // --- Mobile companion internet sync & remote authentication ---
     var cloudSyncEnabled: Boolean
         get() = prefs.getBoolean("cloud_sync_enabled", false)

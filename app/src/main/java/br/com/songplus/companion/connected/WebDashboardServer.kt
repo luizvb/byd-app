@@ -193,8 +193,17 @@ class WebDashboardServer(
                 }
             }
 
+            val originHeader = headers["origin"].orEmpty().trim()
+            val hostHeader = headers["host"].orEmpty().trim()
+            val corsOrigin = resolveAllowedCorsOrigin(originHeader, hostHeader)
+
             if (isChunked) {
-                writeSimpleError(s, "411 Length Required", "Transfer-Encoding chunked não suportado; envie Content-Length.")
+                writeSimpleError(
+                    s,
+                    "411 Length Required",
+                    "Transfer-Encoding chunked não suportado; envie Content-Length.",
+                    corsOrigin = corsOrigin
+                )
                 return
             }
 
@@ -216,13 +225,9 @@ class WebDashboardServer(
             val query = rawTarget.substringAfter("?", "")
             val params = parseQuery(query)
             if (params == null) {
-                writeSimpleError(s, "400 Bad Request", "Parâmetros de query malformados.")
+                writeSimpleError(s, "400 Bad Request", "Parâmetros de query malformados.", corsOrigin = corsOrigin)
                 return
             }
-
-            val originHeader = headers["origin"].orEmpty().trim()
-            val hostHeader = headers["host"].orEmpty().trim()
-            val corsOrigin = resolveAllowedCorsOrigin(originHeader, hostHeader)
 
             // Handle CORS preflight
             if (method == "OPTIONS") {
@@ -237,7 +242,8 @@ class WebDashboardServer(
                     appendSecurityHeaders()
                     append("Access-Control-Allow-Methods: GET, HEAD, POST, OPTIONS\r\n")
                     append("Access-Control-Allow-Headers: Authorization, X-SongPlus-Token, Content-Type, Mcp-Session-Id, Range, MCP-Protocol-Version\r\n")
-                    append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Disposition\r\n")
+                    append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Disposition, X-Snapshot-Timestamp, X-Camera-Id\r\n")
+                    append("Access-Control-Max-Age: 600\r\n")
                     append("Content-Length: 0\r\n")
                     append("Connection: close\r\n\r\n")
                 }
@@ -400,6 +406,9 @@ class WebDashboardServer(
                             if (!camId.isNullOrBlank()) append("X-Camera-Id: $camId\r\n")
                             append("Cache-Control: no-store\r\n")
                             appendCorsHeaders(corsOrigin)
+                            if (!corsOrigin.isNullOrBlank()) {
+                                append("Access-Control-Expose-Headers: X-Snapshot-Timestamp, X-Camera-Id\r\n")
+                            }
                             appendSecurityHeaders()
                             append("Connection: close\r\n\r\n")
                         }
@@ -655,6 +664,9 @@ class WebDashboardServer(
                 append("Content-Length: ${bytes.size}\r\n")
                 if (extraHeaders.isNotEmpty()) append(extraHeaders)
                 appendCorsHeaders(corsOrigin)
+                if (!corsOrigin.isNullOrBlank() && extraHeaders.contains("Content-Disposition:", ignoreCase = true)) {
+                    append("Access-Control-Expose-Headers: Content-Disposition\r\n")
+                }
                 appendSecurityHeaders()
                 append("Cache-Control: no-store\r\n")
                 append("Connection: close\r\n\r\n")
@@ -865,18 +877,19 @@ class WebDashboardServer(
     }
 
     private fun resolveAllowedCorsOrigin(origin: String, host: String): String? {
-        if (origin.isBlank()) return null
-        val normalizedOrigin = origin.trimEnd('/')
+        if (origin.isBlank() || origin.any { it == '\r' || it == '\n' }) return null
+        val trimmedOrigin = origin.trim()
+        val normalizedOrigin = trimmedOrigin.trimEnd('/')
         val expectedHttp = if (host.isNotBlank()) "http://$host" else ""
         val expectedHttps = if (host.isNotBlank()) "https://$host" else ""
         if (normalizedOrigin.equals(expectedHttp, ignoreCase = true) ||
             normalizedOrigin.equals(expectedHttps, ignoreCase = true)
         ) {
-            return origin
+            return trimmedOrigin
         }
         val allowlist = allowedOriginsProvider()
-        return if (allowlist.any { it.trim().trimEnd('/').equals(normalizedOrigin, ignoreCase = true) }) {
-            origin
+        return if (allowlist.any { matchesAllowedOriginPattern(normalizedOrigin, it) }) {
+            trimmedOrigin
         } else {
             null
         }
@@ -1369,6 +1382,35 @@ startEvents();
         private const val MJPEG_BOUNDARY = "songplusframe"
         private const val MJPEG_FRAME_INTERVAL_MS = 200L
         private const val MJPEG_MAX_LIFETIME_MS = 5 * 60_000L
+        private val WILDCARD_DOMAIN_REGEX =
+            Regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
+        private val SUBDOMAIN_REGEX =
+            Regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
+
+        internal fun matchesAllowedOriginPattern(normalizedOrigin: String, rawPattern: String): Boolean {
+            val pattern = rawPattern.trim().trimEnd('/')
+            if (pattern.isEmpty() || pattern == "*") return false
+            if (!pattern.contains('*')) {
+                return pattern.equals(normalizedOrigin, ignoreCase = true)
+            }
+            // Only explicit HTTPS wildcard subdomain patterns (https://*.domain.tld) are permitted
+            val wildcardPrefix = "https://*."
+            if (!pattern.startsWith(wildcardPrefix, ignoreCase = true)) return false
+            val baseDomain = pattern.substring(wildcardPrefix.length).lowercase()
+            if (!WILDCARD_DOMAIN_REGEX.matches(baseDomain)) return false
+
+            val httpsPrefix = "https://"
+            if (!normalizedOrigin.startsWith(httpsPrefix, ignoreCase = true)) return false
+            val originHost = normalizedOrigin.substring(httpsPrefix.length).lowercase()
+            if (originHost.contains('/') || originHost.contains('@') || originHost.contains("..")) return false
+            val suffix = ".$baseDomain"
+            if (!originHost.endsWith(suffix) || originHost.length <= suffix.length) return false
+            val subdomain = originHost.substring(0, originHost.length - suffix.length)
+            if (subdomain.isEmpty() || subdomain.contains('/') || subdomain.contains('@') || subdomain.contains("..")) {
+                return false
+            }
+            return SUBDOMAIN_REGEX.matches(subdomain)
+        }
 
         fun generateSecureToken(): String {
             val bytes = ByteArray(24)

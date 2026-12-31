@@ -1,0 +1,19 @@
+{
+  "name": "Song Plus Companion · BYD DM-i",
+  "short_name": "Song Plus",
+  "description": "Controle remoto, telemetria, autonomia, rotas e câmeras do BYD Song Plus DM-i 2024.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0B0E13",
+  "theme_color": "#0B0E13",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "/app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

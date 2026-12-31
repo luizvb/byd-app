@@ -1923,6 +1923,7 @@ class MainActivity : AppCompatActivity() {
         val etCloudUrl = ObsidianDialogs.styledInput(this, "https://...firebaseio.com/songplus", prefs.cloudSyncUrl, urlInputType)
         val etApiToken = ObsidianDialogs.styledInput(this, "Token de API / Secret (opcional, recomendado)", prefs.remoteApiToken, pwInputType)
         val etTunnelUrl = ObsidianDialogs.styledInput(this, "https://carro.trycloudflare.com", prefs.webTunnelUrl, urlInputType)
+        val etAllowedOrigins = ObsidianDialogs.styledInput(this, "https://seu-app.vercel.app (opcional, vírgula)", prefs.webAllowedOrigins, urlInputType)
         val etIntervalSec = ObsidianDialogs.styledInput(
             this,
             "Intervalo em segundos (5-300)",
@@ -1940,6 +1941,7 @@ class MainActivity : AppCompatActivity() {
             "URL NUVEM / FIREBASE RTDB" to etCloudUrl,
             "TOKEN DE API / SECRET" to etApiToken,
             "URL TÚNEL / CLOUDFLARE / TAILSCALE" to etTunnelUrl,
+            "ORIGENS WEB PERMITIDAS (VERCEL / CORS)" to etAllowedOrigins,
             "INTERVALO SYNC NUVEM (SEG)" to etIntervalSec,
             "TELEGRAM BOT TOKEN" to etTgToken,
             "TELEGRAM CHAT ID" to etTgChat,
@@ -1971,6 +1973,7 @@ class MainActivity : AppCompatActivity() {
             if (isValidOptionalHttpUrl(cloud)) prefs.cloudSyncUrl = cloud
             if (isValidOptionalHttpUrl(tunnel)) prefs.webTunnelUrl = tunnel
             if (isValidOptionalHttpUrl(lan)) prefs.lanBackupUrl = lan
+            prefs.webAllowedOrigins = etAllowedOrigins.text.toString().trim()
             prefs.remoteApiToken = etApiToken.text.toString().trim()
             etIntervalSec.text.toString().toIntOrNull()?.let { prefs.cloudSyncIntervalSec = it.coerceIn(5, 300) }
             prefs.telegramBotToken = etTgToken.text.toString().trim()

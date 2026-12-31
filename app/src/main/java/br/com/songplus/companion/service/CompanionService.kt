@@ -586,6 +586,7 @@ class CompanionService : Service() {
             mcpHandler = { body -> mcpServer.handleJsonRpc(body, source = "http_mcp") },
             onAction = { cmdKey -> executeRemoteCommandKey(cmdKey) },
             latestJpegProvider = { dashcamEngine.getLatestJpegWithSeq() },
+            allowedOriginsProvider = { prefs.parsedWebAllowedOrigins() },
             prefs = prefs,
             onGeminiKeyChanged = {
                 val statusMsg = if (prefs.geminiApiKey.isNotBlank()) {
