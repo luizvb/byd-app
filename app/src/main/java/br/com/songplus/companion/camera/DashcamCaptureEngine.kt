@@ -28,15 +28,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
-data class SentryMotionEvent(
-    val timestampMs: Long,
-    val cameraIndex: Int, // 0 = general/grid, 1..4 = Frontal/Traseira/Esquerda/Direita
-    val cameraLabel: String,
-    val diffPercent: Float,
-    val message: String,
-    val clipName: String? = null
-)
-
 data class CameraLiveTelemetry(
     val isAvm: Boolean = false,
     val isStreaming: Boolean = false,
@@ -135,7 +126,7 @@ class DashcamCaptureEngine(
     private val _audioStatusNote = MutableStateFlow<String?>(null)
     val audioStatusNote: StateFlow<String?> = _audioStatusNote.asStateFlow()
 
-    /** Always false (parked Sentry mode retired); kept for sync payload compatibility. */
+    @Deprecated("Parked Sentry mode retired in commit 625b738; always false for sync payload compatibility.")
     private val _isSentryMonitoring = MutableStateFlow(false)
     val isSentryMonitoring: StateFlow<Boolean> = _isSentryMonitoring.asStateFlow()
 
@@ -144,9 +135,6 @@ class DashcamCaptureEngine(
 
     private val _telemetry = MutableStateFlow(CameraLiveTelemetry())
     val telemetry: StateFlow<CameraLiveTelemetry> = _telemetry.asStateFlow()
-
-    private val _motionEvents = MutableStateFlow<List<SentryMotionEvent>>(emptyList())
-    val motionEvents: StateFlow<List<SentryMotionEvent>> = _motionEvents.asStateFlow()
 
     val isDrivingSessionActive: Boolean get() = drivingGate.isDrivingSessionActive
     val currentGear: String get() = drivingGate.currentGear
@@ -187,6 +175,7 @@ class DashcamCaptureEngine(
             latestSnapshotJpeg = jpeg
             latestSnapshotTimestampMs = timestampMs
             latestSnapshotCameraId = cameraId
+            latestSnapshotSeq++
         }
         override fun onTelemetry(telemetry: CameraLiveTelemetry) {
             _telemetry.value = telemetry
@@ -208,8 +197,26 @@ class DashcamCaptureEngine(
         avmPipeline?.setRawFrameListener(listener)
     }
 
-    fun clearMotionEvents() {
-        _motionEvents.value = emptyList()
+    /** Temporarily pauses dashcam microphone capture so Gemini Live can hold AudioRecord exclusively. */
+    fun pauseMicForVoice() {
+        avmPipeline?.pauseMicForVoice()
+    }
+
+    /** Resumes dashcam microphone capture after a Gemini Live / voice session finishes. */
+    fun resumeMicAfterVoice() {
+        avmPipeline?.resumeMicAfterVoice()
+    }
+
+    /** Emergency shutdown flush hook (`ACTION_SHUTDOWN`): finalizes active segment quickly and recovers fMP4 `.tmp` files. */
+    fun finalizeAndFlushQuickly() {
+        val pipeline = avmPipeline
+        if (pipeline != null && pipeline.isStarted) {
+            pipeline.finalizeAndFlushQuickly()
+        } else {
+            manager.finalizeAndFlushQuickly(
+                excludePaths = activeTempClipFile?.absolutePath?.let { setOf(it) }.orEmpty()
+            )
+        }
     }
 
     /**
@@ -258,13 +265,25 @@ class DashcamCaptureEngine(
     @Volatile
     private var latestSnapshotCameraId: String? = null
 
+    @Volatile
+    private var latestSnapshotSeq: Long = 0L
+
     /**
      * Returns the latest cached JPEG frame for Web Dashboard / Cloud Sync:
      * (jpegBytes, timestampMs, cameraId), or null if none captured yet.
      */
     fun getLatestSnapshot(): Triple<ByteArray, Long, String?>? {
+        val bytes = avmPipeline?.latestJpegBytes ?: latestSnapshotJpeg ?: return null
+        val ts = avmPipeline?.latestJpegTimestampMs?.takeIf { it > 0L } ?: latestSnapshotTimestampMs
+        return if (bytes.isNotEmpty()) Triple(bytes, ts, latestSnapshotCameraId) else null
+    }
+
+    /** Returns `(monotonicSeq, jpegBytes)` for `/api/cameras/mjpeg` consumers. */
+    fun getLatestJpegWithSeq(): Pair<Long, ByteArray>? {
+        avmPipeline?.getLatestJpegWithSeq()?.let { return it }
         val bytes = latestSnapshotJpeg ?: return null
-        return if (bytes.isNotEmpty()) Triple(bytes, latestSnapshotTimestampMs, latestSnapshotCameraId) else null
+        val seq = latestSnapshotSeq
+        return if (bytes.isNotEmpty() && seq > 0L) seq to bytes else null
     }
 
     private val segmentRotateRunnable = Runnable {
@@ -418,9 +437,25 @@ class DashcamCaptureEngine(
         return result
     }
 
-    /** No-op: parked Sentry battery cutoff was retired (dashcam only records while driving D → P). */
-    fun onBatterySocUpdated(@Suppress("UNUSED_PARAMETER") socPercent: Int) {
-        // Intentionally empty: recording is controlled exclusively by D → P gear transitions.
+    /**
+     * Non-blocking wrapper for UI callers (avoids main-thread waits while finishing active segment).
+     */
+    fun recordManualSentryClipAsync(onDone: (Boolean, String) -> Unit) {
+        val avm = avmPipeline?.takeIf { it.isStarted }
+        if (avm != null) {
+            avm.startManualProtectedRecordingAsync { ok, msg ->
+                if (ok) {
+                    _status.value = msg
+                    onSentryAlert?.invoke(msg)
+                }
+                onDone(ok, msg)
+            }
+            return
+        }
+        Thread({
+            val (ok, msg) = recordManualSentryClip()
+            onDone(ok, msg)
+        }, "DashcamProtectAsync").start()
     }
 
     /**
@@ -881,6 +916,7 @@ class DashcamCaptureEngine(
                         latestSnapshotJpeg = jpeg
                         latestSnapshotTimestampMs = now
                         latestSnapshotCameraId = activeCameraDesc?.id
+                        latestSnapshotSeq++
                     }
                 }
             }
@@ -985,7 +1021,6 @@ class DashcamCaptureEngine(
     }
 
     companion object {
-        const val MAX_MOTION_EVENTS = 30
-        private const val REMOTE_SNAPSHOT_INTERVAL_MS = 2_000L
+        private const val REMOTE_SNAPSHOT_INTERVAL_MS = 1_000L
     }
 }

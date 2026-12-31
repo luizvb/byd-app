@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Política de segurança de rede do módulo :mobile.
+  Exige HTTPS por padrão para qualquer tráfego remoto (Cloud Relay, túneis Cloudflare/Zrok, OTA).
+  NOTA: Android network_security_config não suporta curingas CIDR (ex.: 192.168.0.0/16).
+  Para acessar o carro fora de HTTPS, prefira Tailscale/WireGuard/Cloudflare Tunnel ou adicione
+  o IP LAN/Tailscale exato em <domain-config> abaixo durante o build local.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

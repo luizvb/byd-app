@@ -127,19 +127,37 @@ object ObsidianTokens {
 
     // Ocean Translúcido palette (aligned 1:1 with colors.xml)
     val OCEAN_DEEP: Int = Color.parseColor("#061325")
-    val OCEAN_GLASS: Int = Color.parseColor("#CC0C1D36")
-    val OCEAN_MODAL_BG: Int = Color.parseColor("#F00A1A30")
+    val OCEAN_GLASS: Int = Color.parseColor("#EB0C1D36")
+    val OCEAN_MODAL_BG: Int = Color.parseColor("#F20A1A30")
     val OCEAN_SURFACE_LOW: Int = Color.parseColor("#1494D2FF")
     val OCEAN_SURFACE_HIGH: Int = Color.parseColor("#2494D2FF")
     val OCEAN_TONAL_ACTIVE: Int = Color.parseColor("#2922D3EE")
     val OCEAN_TONAL_DANGER: Int = Color.parseColor("#3393000A")
-    val OCEAN_BORDER: Int = Color.parseColor("#3894D2FF")
-    val OCEAN_BORDER_SUBTLE: Int = Color.parseColor("#2294D2FF")
+    val OCEAN_BORDER: Int = Color.parseColor("#5294D2FF")
+    val OCEAN_BORDER_SUBTLE: Int = Color.parseColor("#2E94D2FF")
     val OCEAN_CYAN: Int = Color.parseColor("#22D3EE")
     val OCEAN_MINT: Int = Color.parseColor("#34D399")
     val OCEAN_INK: Int = Color.parseColor("#F0F9FF")
-    val OCEAN_MUTED: Int = Color.parseColor("#94A3B8")
-    val OCEAN_PILL_FILL: Int = Color.parseColor("#1AFFFFFF")
+    val OCEAN_MUTED: Int = Color.parseColor("#B4C2D4")
+    val OCEAN_PILL_FILL: Int = Color.parseColor("#1F94D2FF")
+    val OCEAN_ROW_FILL: Int = Color.parseColor("#1294D2FF")
+
+    // High-contrast matte daylight tokens (zero pure #000000 / #FFFFFF for anti-glare driving)
+    val DAY_STAGE_BG: Int = Color.parseColor("#DCE4EE")
+    val DAY_CHROME_BG: Int = Color.parseColor("#E8EEF5")
+    val DAY_SURFACE_CARD: Int = Color.parseColor("#F2E8EEF5")
+    val DAY_SURFACE_LOW: Int = Color.parseColor("#D5E0EC")
+    val DAY_SURFACE_HIGH: Int = Color.parseColor("#C6D4E3")
+    val DAY_INK: Int = Color.parseColor("#0F172A")
+    val DAY_MUTED: Int = Color.parseColor("#334155")
+    val DAY_BORDER: Int = Color.parseColor("#64748B")
+    val DAY_PRIMARY_CYAN: Int = Color.parseColor("#0369A1")
+    val DAY_PRIMARY_MINT: Int = Color.parseColor("#047857")
+    val DAY_SECONDARY_AMBER: Int = Color.parseColor("#B45309")
+    val DAY_ERROR: Int = Color.parseColor("#B91C1C")
+    val DAY_ON_ACCENT: Int = Color.parseColor("#F1F5F9")
+    const val PREF_FILE_NAME = "song_plus_companion_prefs"
+    const val PREF_HIGH_CONTRAST_DAY = "high_contrast_day_mode"
 
     // Shape tokens (dp)
     const val RADIUS_SM_DP = 6f
@@ -188,6 +206,32 @@ object ObsidianTokens {
         segInactiveDrawableRes = 0
     )
 
+    val PALETTE_OCEAN_DAY = PALETTE_OCEAN.copy(
+        stageBg = DAY_STAGE_BG,
+        chromeBg = DAY_CHROME_BG,
+        modalBg = DAY_CHROME_BG,
+        surfaceCard = DAY_SURFACE_CARD,
+        surfaceLow = DAY_SURFACE_LOW,
+        surfaceHigh = DAY_SURFACE_HIGH,
+        primary = DAY_PRIMARY_CYAN,
+        onPrimary = DAY_ON_ACCENT,
+        secondary = DAY_SECONDARY_AMBER,
+        onSecondary = DAY_ON_ACCENT,
+        cyan = DAY_PRIMARY_CYAN,
+        onCyan = DAY_ON_ACCENT,
+        mint = DAY_PRIMARY_MINT,
+        onMint = DAY_ON_ACCENT,
+        warning = DAY_SECONDARY_AMBER,
+        error = DAY_ERROR,
+        onSurface = DAY_INK,
+        onSurfaceVariant = DAY_MUTED,
+        outline = DAY_BORDER,
+        outlineVariant = DAY_BORDER,
+        tonalActiveBg = Color.parseColor("#290369A1"),
+        tonalDangerBg = Color.parseColor("#26B91C1C"),
+        cardDrawableRes = R.drawable.bg_ocean_glass_card_day
+    )
+
     val PALETTE_OBSIDIAN = HmiPalette(
         theme = CockpitTheme.OBSIDIAN_DETAILED,
         isOcean = false,
@@ -226,11 +270,54 @@ object ObsidianTokens {
         segInactiveDrawableRes = R.drawable.bg_seg_inactive
     )
 
-    fun palette(theme: CockpitTheme): HmiPalette =
-        if (theme == CockpitTheme.OCEAN_SPATIAL) PALETTE_OCEAN else PALETTE_OBSIDIAN
+    val PALETTE_OBSIDIAN_DAY = PALETTE_OBSIDIAN.copy(
+        stageBg = DAY_STAGE_BG,
+        chromeBg = DAY_CHROME_BG,
+        modalBg = DAY_CHROME_BG,
+        surfaceCard = DAY_SURFACE_CARD,
+        surfaceLow = DAY_SURFACE_LOW,
+        surfaceHigh = DAY_SURFACE_HIGH,
+        primary = DAY_PRIMARY_MINT,
+        onPrimary = DAY_ON_ACCENT,
+        secondary = DAY_SECONDARY_AMBER,
+        onSecondary = DAY_ON_ACCENT,
+        cyan = DAY_PRIMARY_CYAN,
+        onCyan = DAY_ON_ACCENT,
+        mint = DAY_PRIMARY_MINT,
+        onMint = DAY_ON_ACCENT,
+        warning = DAY_SECONDARY_AMBER,
+        error = DAY_ERROR,
+        onSurface = DAY_INK,
+        onSurfaceVariant = DAY_MUTED,
+        outline = DAY_BORDER,
+        outlineVariant = DAY_BORDER,
+        tonalActiveBg = Color.parseColor("#26047857"),
+        tonalDangerBg = Color.parseColor("#26B91C1C")
+    )
+
+    fun isHighContrastDay(context: Context): Boolean = runCatching {
+        context.getSharedPreferences(PREF_FILE_NAME, Context.MODE_PRIVATE)
+            .getBoolean(PREF_HIGH_CONTRAST_DAY, false)
+    }.getOrDefault(false)
+
+    fun setHighContrastDay(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREF_FILE_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(PREF_HIGH_CONTRAST_DAY, enabled)
+            .apply()
+    }
+
+    fun palette(theme: CockpitTheme): HmiPalette = palette(theme, highContrastDay = false)
+
+    fun palette(theme: CockpitTheme, highContrastDay: Boolean): HmiPalette = when {
+        theme == CockpitTheme.OCEAN_SPATIAL && highContrastDay -> PALETTE_OCEAN_DAY
+        theme == CockpitTheme.OCEAN_SPATIAL -> PALETTE_OCEAN
+        highContrastDay -> PALETTE_OBSIDIAN_DAY
+        else -> PALETTE_OBSIDIAN
+    }
 
     fun palette(context: Context): HmiPalette =
-        palette(AppPrefs(context).activeCockpitTheme)
+        palette(AppPrefs(context).activeCockpitTheme, isHighContrastDay(context))
 
     fun withAlpha(color: Int, alpha: Int): Int =
         Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))

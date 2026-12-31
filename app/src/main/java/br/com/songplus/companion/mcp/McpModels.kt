@@ -77,6 +77,7 @@ data class McpToolDefinition(
     val description: String,
     val inputSchema: JSONObject,
     val annotations: McpToolAnnotations = McpToolAnnotations(),
+    val displayLabelPt: String? = null,
     val requiresParkForArgs: ((JSONObject) -> String?)? = null,
     val confirmationPromptForArgs: ((JSONObject) -> String?)? = null,
     val handler: suspend (JSONObject) -> McpToolResult

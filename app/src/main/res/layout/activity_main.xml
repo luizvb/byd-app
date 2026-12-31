@@ -966,7 +966,7 @@
                                     android:text="Detectar Sessões" />
                             </LinearLayout>
 
-                            <!-- Preset Pills Row (Flat / Bass / Vocal / Rock) -->
+                            <!-- Preset Pills Row 1 (Flat / Bass / Vocal / Rock / A/B Bypass / Import AutoEq) -->
                             <LinearLayout
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
@@ -977,13 +977,13 @@
                                 <TextView
                                     android:id="@+id/btnEqFlat"
                                     android:layout_width="wrap_content"
-                                    android:layout_height="40dp"
+                                    android:layout_height="44dp"
                                     android:background="@drawable/bg_ocean_pill_ghost"
                                     android:clickable="true"
                                     android:focusable="true"
                                     android:gravity="center"
                                     android:maxLines="1"
-                                    android:paddingHorizontal="20dp"
+                                    android:paddingHorizontal="18dp"
                                     android:text="Flat"
                                     android:textColor="@color/ocean_ink"
                                     android:textSize="13sp" />
@@ -991,14 +991,14 @@
                                 <TextView
                                     android:id="@+id/btnEqBass"
                                     android:layout_width="wrap_content"
-                                    android:layout_height="40dp"
+                                    android:layout_height="44dp"
                                     android:layout_marginStart="8dp"
                                     android:background="@drawable/bg_ocean_pill_mint"
                                     android:clickable="true"
                                     android:focusable="true"
                                     android:gravity="center"
                                     android:maxLines="1"
-                                    android:paddingHorizontal="20dp"
+                                    android:paddingHorizontal="18dp"
                                     android:text="Bass"
                                     android:textColor="@color/ocean_deep"
                                     android:textSize="13sp"
@@ -1007,14 +1007,14 @@
                                 <TextView
                                     android:id="@+id/btnEqVocal"
                                     android:layout_width="wrap_content"
-                                    android:layout_height="40dp"
+                                    android:layout_height="44dp"
                                     android:layout_marginStart="8dp"
                                     android:background="@drawable/bg_ocean_pill_ghost"
                                     android:clickable="true"
                                     android:focusable="true"
                                     android:gravity="center"
                                     android:maxLines="1"
-                                    android:paddingHorizontal="20dp"
+                                    android:paddingHorizontal="18dp"
                                     android:text="Vocal"
                                     android:textColor="@color/ocean_ink"
                                     android:textSize="13sp" />
@@ -1022,15 +1022,109 @@
                                 <TextView
                                     android:id="@+id/btnEqRock"
                                     android:layout_width="wrap_content"
-                                    android:layout_height="40dp"
+                                    android:layout_height="44dp"
                                     android:layout_marginStart="8dp"
                                     android:background="@drawable/bg_ocean_pill_ghost"
                                     android:clickable="true"
                                     android:focusable="true"
                                     android:gravity="center"
                                     android:maxLines="1"
-                                    android:paddingHorizontal="20dp"
+                                    android:paddingHorizontal="18dp"
                                     android:text="Rock"
+                                    android:textColor="@color/ocean_ink"
+                                    android:textSize="13sp" />
+
+                                <View
+                                    android:layout_width="0dp"
+                                    android:layout_height="1dp"
+                                    android:layout_weight="1" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnEqBypass"
+                                    style="@style/Widget.SongPlus.Button.Ocean.Ghost"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="44dp"
+                                    android:contentDescription="Alternar A/B Bypass para comparar com e sem equalização"
+                                    android:maxLines="1"
+                                    android:minHeight="44dp"
+                                    android:text="A/B Bypass" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnImportAutoEq"
+                                    style="@style/Widget.SongPlus.Button.Ocean.Ghost"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="44dp"
+                                    android:layout_marginStart="8dp"
+                                    android:contentDescription="Importar curva AutoEq .txt via armazenamento"
+                                    android:maxLines="1"
+                                    android:minHeight="44dp"
+                                    android:text="Importar AutoEq" />
+                            </LinearLayout>
+
+                            <!-- Preset Pills Row 2 (Electronic / Podcast / Cabine / Estrada) -->
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/btnEqElectronic"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="44dp"
+                                    android:background="@drawable/bg_ocean_pill_ghost"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:paddingHorizontal="18dp"
+                                    android:text="Electronic"
+                                    android:textColor="@color/ocean_ink"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:id="@+id/btnEqPodcast"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="44dp"
+                                    android:layout_marginStart="8dp"
+                                    android:background="@drawable/bg_ocean_pill_ghost"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:paddingHorizontal="18dp"
+                                    android:text="Podcast"
+                                    android:textColor="@color/ocean_ink"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:id="@+id/btnEqCabine"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="44dp"
+                                    android:layout_marginStart="8dp"
+                                    android:background="@drawable/bg_ocean_pill_ghost"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:paddingHorizontal="18dp"
+                                    android:text="Cabine"
+                                    android:textColor="@color/ocean_ink"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:id="@+id/btnEqEstrada"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="44dp"
+                                    android:layout_marginStart="8dp"
+                                    android:background="@drawable/bg_ocean_pill_ghost"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:paddingHorizontal="18dp"
+                                    android:text="Estrada"
                                     android:textColor="@color/ocean_ink"
                                     android:textSize="13sp" />
                             </LinearLayout>
@@ -1083,8 +1177,8 @@
                                     <SeekBar
                                         android:id="@+id/seekBassBoost"
                                         android:layout_width="match_parent"
-                                        android:layout_height="wrap_content"
-                                        android:layout_marginTop="4dp"
+                                        android:layout_height="48dp"
+                                        android:layout_marginTop="2dp"
                                         android:max="1000"
                                         android:progress="400"
                                         android:progressTint="@color/ocean_mint"
@@ -1112,8 +1206,8 @@
                                     <SeekBar
                                         android:id="@+id/seekLoudness"
                                         android:layout_width="match_parent"
-                                        android:layout_height="wrap_content"
-                                        android:layout_marginTop="4dp"
+                                        android:layout_height="48dp"
+                                        android:layout_marginTop="2dp"
                                         android:max="1000"
                                         android:progress="0"
                                         android:progressTint="@color/ocean_cyan"
@@ -1986,6 +2080,17 @@
                                         android:text="DiLink 3.0 · Firmware 13.1.32.2608 · Song Plus Companion"
                                         android:textColor="@color/ocean_muted"
                                         android:textSize="13sp" />
+
+                                    <TextView
+                                        android:id="@+id/tvOtaSecurityInfo"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="4dp"
+                                        android:fontFamily="monospace"
+                                        android:fontFeatureSettings="tnum"
+                                        android:text="OTA seguro: SHA-256 + verificação de assinatura ativos"
+                                        android:textColor="@color/ocean_mint"
+                                        android:textSize="11sp" />
                                 </LinearLayout>
 
                                 <com.google.android.material.button.MaterialButton
@@ -2202,6 +2307,234 @@
                         android:layout_height="wrap_content"
                         android:orientation="vertical"
                         android:visibility="gone">
+
+                        <!-- Article 0: Checklist Inicial (DiLink 3.0) -->
+                        <LinearLayout
+                            android:id="@+id/cardInitialChecklist"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="16dp"
+                            android:background="@drawable/bg_ocean_glass_card"
+                            android:orientation="vertical"
+                            android:padding="22dp">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <LinearLayout
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:orientation="vertical">
+
+                                    <TextView
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:text="Checklist Inicial (DiLink 3.0)"
+                                        android:textColor="@color/ocean_ink"
+                                        android:textSize="18sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/tvChecklistProgress"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:fontFamily="monospace"
+                                        android:fontFeatureSettings="tnum"
+                                        android:text="Verificando 5 passos essenciais (sem category.HOME)..."
+                                        android:textColor="@color/ocean_muted"
+                                        android:textSize="12sp" />
+                                </LinearLayout>
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnRefreshChecklist"
+                                    style="@style/Widget.SongPlus.Button.Ocean.Ghost"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="44dp"
+                                    android:maxLines="1"
+                                    android:minHeight="44dp"
+                                    android:text="Rever status" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:id="@+id/rowCheckAdb"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="12dp"
+                                android:background="@drawable/bg_ocean_input"
+                                android:clickable="true"
+                                android:contentDescription="Conectar ADB Local"
+                                android:focusable="true"
+                                android:foreground="?attr/selectableItemBackground"
+                                android:gravity="center_vertical"
+                                android:minHeight="48dp"
+                                android:orientation="horizontal"
+                                android:paddingHorizontal="14dp"
+                                android:paddingVertical="10dp">
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="1. ADB Local (127.0.0.1:5555) · autoservice e Split Freeform"
+                                    android:textColor="@color/ocean_ink"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:id="@+id/tvCheckAdbStatus"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="monospace"
+                                    android:text="PENDENTE"
+                                    android:textColor="@color/ocean_muted"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:id="@+id/rowCheckA11y"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:background="@drawable/bg_ocean_input"
+                                android:clickable="true"
+                                android:contentDescription="Ativar Acessibilidade do botão Home"
+                                android:focusable="true"
+                                android:foreground="?attr/selectableItemBackground"
+                                android:gravity="center_vertical"
+                                android:minHeight="48dp"
+                                android:orientation="horizontal"
+                                android:paddingHorizontal="14dp"
+                                android:paddingVertical="10dp">
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="2. Acessibilidade (Botão Home seguro e barra inferior)"
+                                    android:textColor="@color/ocean_ink"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:id="@+id/tvCheckA11yStatus"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="monospace"
+                                    android:text="PENDENTE"
+                                    android:textColor="@color/ocean_muted"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:id="@+id/rowCheckWazeNotif"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:background="@drawable/bg_ocean_input"
+                                android:clickable="true"
+                                android:contentDescription="Conceder acesso às notificações para Waze e mídia"
+                                android:focusable="true"
+                                android:foreground="?attr/selectableItemBackground"
+                                android:gravity="center_vertical"
+                                android:minHeight="48dp"
+                                android:orientation="horizontal"
+                                android:paddingHorizontal="14dp"
+                                android:paddingVertical="10dp">
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="3. Notificação Waze &amp; Mídia (acesso a notificações)"
+                                    android:textColor="@color/ocean_ink"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:id="@+id/tvCheckWazeNotifStatus"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="monospace"
+                                    android:text="PENDENTE"
+                                    android:textColor="@color/ocean_muted"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:id="@+id/rowCheckAutoStart"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:background="@drawable/bg_ocean_input"
+                                android:clickable="true"
+                                android:contentDescription="Abrir tela de inicialização automática BYD DiLink"
+                                android:focusable="true"
+                                android:foreground="?attr/selectableItemBackground"
+                                android:gravity="center_vertical"
+                                android:minHeight="48dp"
+                                android:orientation="horizontal"
+                                android:paddingHorizontal="14dp"
+                                android:paddingVertical="10dp">
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="4. Auto-Start DiLink (deixe Song Plus em DESL = permitido)"
+                                    android:textColor="@color/ocean_ink"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:id="@+id/tvCheckAutoStartStatus"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="monospace"
+                                    android:text="REVISAR"
+                                    android:textColor="@color/ocean_muted"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:id="@+id/rowCheckMobilePair"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:background="@drawable/bg_ocean_input"
+                                android:clickable="true"
+                                android:contentDescription="Abrir configurações de pareamento mobile"
+                                android:focusable="true"
+                                android:foreground="?attr/selectableItemBackground"
+                                android:gravity="center_vertical"
+                                android:minHeight="48dp"
+                                android:orientation="horizontal"
+                                android:paddingHorizontal="14dp"
+                                android:paddingVertical="10dp">
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="5. Pareamento Mobile (Web local, Túnel ou Nuvem + token)"
+                                    android:textColor="@color/ocean_ink"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:id="@+id/tvCheckMobilePairStatus"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="monospace"
+                                    android:text="OPCIONAL"
+                                    android:textColor="@color/ocean_muted"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+                        </LinearLayout>
 
                         <!-- Article 1: Tema do Cockpit -->
                         <LinearLayout

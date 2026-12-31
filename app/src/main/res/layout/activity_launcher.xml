@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/launcherRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -65,8 +66,6 @@
                         android:layout_width="320dp"
                         android:layout_height="wrap_content"
                         android:background="@drawable/bg_ocean_glass_card"
-                        android:clickable="true"
-                        android:focusable="true"
                         android:orientation="vertical"
                         android:padding="16dp">
 
@@ -84,7 +83,7 @@
                                 android:maxLines="1"
                                 android:text="ALCANCE TOTAL"
                                 android:textColor="@color/ocean_cyan"
-                                android:textSize="10.5sp"
+                                android:textSize="11.5sp"
                                 android:textStyle="bold" />
 
                             <TextView
@@ -95,33 +94,39 @@
                                 android:focusable="true"
                                 android:fontFamily="monospace"
                                 android:fontFeatureSettings="tnum"
+                                android:gravity="center"
                                 android:maxLines="1"
-                                android:paddingHorizontal="6dp"
+                                android:minHeight="36dp"
+                                android:paddingHorizontal="8dp"
                                 android:paddingVertical="4dp"
-                                android:text="TPMS 2,47 bar"
+                                android:text="TPMS --"
                                 android:textColor="@color/ocean_muted"
-                                android:textSize="11sp" />
+                                android:textSize="11.5sp" />
 
                             <ImageView
                                 android:id="@+id/btnOceanAutonomyExpand"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="44dp"
+                                android:layout_height="44dp"
                                 android:layout_marginStart="6dp"
                                 android:background="@drawable/bg_ocean_pill_ghost"
                                 android:clickable="true"
                                 android:contentDescription="Recolher detalhes de autonomia e assistência"
                                 android:focusable="true"
-                                android:padding="7dp"
+                                android:padding="11dp"
                                 android:rotation="180"
                                 android:src="@drawable/ic_arrow_down"
-                                android:tint="@color/ocean_cyan" />
+                                app:tint="@color/ocean_cyan" />
                         </LinearLayout>
 
                         <LinearLayout
+                            android:id="@+id/oceanAutonomyKpiTap"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
+                            android:layout_marginTop="4dp"
+                            android:clickable="true"
+                            android:focusable="true"
                             android:gravity="bottom"
+                            android:minHeight="48dp"
                             android:orientation="horizontal">
 
                             <TextView
@@ -344,7 +349,7 @@
 
                             <LinearLayout
                                 android:layout_width="match_parent"
-                                android:layout_height="40dp"
+                                android:layout_height="46dp"
                                 android:layout_marginTop="5dp"
                                 android:background="@drawable/bg_ocean_seg_track"
                                 android:orientation="horizontal"
@@ -362,7 +367,7 @@
                                     android:maxLines="1"
                                     android:text="Off"
                                     android:textColor="@color/ocean_deep"
-                                    android:textSize="11sp"
+                                    android:textSize="12sp"
                                     android:textStyle="bold" />
 
                                 <TextView
@@ -376,7 +381,7 @@
                                     android:maxLines="1"
                                     android:text="30%"
                                     android:textColor="@color/ocean_muted"
-                                    android:textSize="11sp" />
+                                    android:textSize="12sp" />
 
                                 <TextView
                                     android:id="@+id/btnOceanSoc50"
@@ -389,7 +394,7 @@
                                     android:maxLines="1"
                                     android:text="50%"
                                     android:textColor="@color/ocean_muted"
-                                    android:textSize="11sp" />
+                                    android:textSize="12sp" />
 
                                 <TextView
                                     android:id="@+id/btnOceanSoc70"
@@ -402,7 +407,7 @@
                                     android:maxLines="1"
                                     android:text="70%"
                                     android:textColor="@color/ocean_muted"
-                                    android:textSize="11sp" />
+                                    android:textSize="12sp" />
                             </LinearLayout>
 
                             <!-- Assistência de Faixa & Direção -->
@@ -414,12 +419,12 @@
                                 android:maxLines="1"
                                 android:text="ASSISTÊNCIA DE FAIXA &amp; DIREÇÃO"
                                 android:textColor="@color/ocean_muted"
-                                android:textSize="9.5sp"
+                                android:textSize="10.5sp"
                                 android:textStyle="bold" />
 
                             <LinearLayout
                                 android:layout_width="match_parent"
-                                android:layout_height="40dp"
+                                android:layout_height="46dp"
                                 android:layout_marginTop="5dp"
                                 android:baselineAligned="false"
                                 android:orientation="horizontal">
@@ -445,7 +450,7 @@
                                         android:maxLines="1"
                                         android:text="Faixa (LKA)"
                                         android:textColor="@color/ocean_deep"
-                                        android:textSize="11sp"
+                                        android:textSize="11.5sp"
                                         android:textStyle="bold" />
 
                                     <TextView
@@ -456,7 +461,7 @@
                                         android:maxLines="1"
                                         android:text="Ativo"
                                         android:textColor="@color/ocean_deep"
-                                        android:textSize="10.5sp"
+                                        android:textSize="11sp"
                                         android:textStyle="bold" />
                                 </LinearLayout>
 
@@ -480,7 +485,7 @@
                                         android:maxLines="1"
                                         android:text="Conforto"
                                         android:textColor="@color/ocean_deep"
-                                        android:textSize="10.5sp"
+                                        android:textSize="11.5sp"
                                         android:textStyle="bold" />
 
                                     <TextView
@@ -494,7 +499,7 @@
                                         android:maxLines="1"
                                         android:text="Sport"
                                         android:textColor="@color/ocean_muted"
-                                        android:textSize="10.5sp" />
+                                        android:textSize="11.5sp" />
                                 </LinearLayout>
                             </LinearLayout>
                         </LinearLayout>
@@ -505,7 +510,7 @@
                         android:layout_height="1dp"
                         android:layout_weight="1" />
 
-                    <!-- Top-Center: Shared Canonical 5-Tab Spatial Pill Nav + Quick Profile/Voice Pill -->
+                    <!-- Top-Center: Shared Canonical 6-Tab Spatial Pill Nav + Quick Profile/BYD/Voice Pill -->
                     <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -524,35 +529,36 @@
                             android:background="@drawable/bg_ocean_glass_pill"
                             android:gravity="center_vertical"
                             android:orientation="horizontal"
-                            android:paddingHorizontal="6dp">
+                            android:paddingHorizontal="5dp">
 
                             <TextView
                                 android:id="@+id/btnOceanParkedProfile"
                                 android:layout_width="wrap_content"
-                                android:layout_height="32dp"
+                                android:layout_height="40dp"
                                 android:background="@drawable/bg_ocean_pill_ghost"
                                 android:clickable="true"
                                 android:focusable="true"
                                 android:fontFeatureSettings="tnum"
                                 android:gravity="center"
-                                android:paddingHorizontal="10dp"
+                                android:minWidth="44dp"
+                                android:paddingHorizontal="11dp"
                                 android:text="P1"
                                 android:textColor="@color/ocean_ink"
-                                android:textSize="11.5sp"
+                                android:textSize="12sp"
                                 android:textStyle="bold" />
 
                             <ImageView
                                 android:id="@+id/btnOceanParkedVoice"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
+                                android:layout_width="40dp"
+                                android:layout_height="40dp"
                                 android:layout_marginStart="4dp"
                                 android:background="@drawable/bg_ocean_pill_ghost"
                                 android:clickable="true"
                                 android:contentDescription="Comando de voz PT-BR"
                                 android:focusable="true"
-                                android:padding="7dp"
+                                android:padding="9dp"
                                 android:src="@drawable/ic_mic"
-                                android:tint="@color/ocean_cyan" />
+                                app:tint="@color/ocean_cyan" />
                         </LinearLayout>
                     </LinearLayout>
 
@@ -564,7 +570,7 @@
                     <!-- Top-Right Column: Propulsion DM-i + Fast-Access Waze & YouTube Widgets -->
                     <LinearLayout
                         android:id="@+id/oceanRightColumn"
-                        android:layout_width="304dp"
+                        android:layout_width="312dp"
                         android:layout_height="wrap_content"
                         android:orientation="vertical">
 
@@ -591,13 +597,13 @@
                                     android:maxLines="1"
                                     android:text="PROPULSÃO DM-I"
                                     android:textColor="@color/ocean_mint"
-                                    android:textSize="10.5sp"
+                                    android:textSize="11sp"
                                     android:textStyle="bold" />
 
                                 <TextView
                                     android:id="@+id/btnOceanParkedGearStatus"
                                     android:layout_width="wrap_content"
-                                    android:layout_height="24dp"
+                                    android:layout_height="34dp"
                                     android:layout_marginEnd="6dp"
                                     android:background="@drawable/bg_ocean_badge_cyan"
                                     android:clickable="true"
@@ -606,10 +612,10 @@
                                     android:fontFeatureSettings="tnum"
                                     android:gravity="center"
                                     android:maxLines="1"
-                                    android:paddingHorizontal="8dp"
+                                    android:paddingHorizontal="10dp"
                                     android:text="P · Widgets"
                                     android:textColor="@color/ocean_cyan"
-                                    android:textSize="10sp"
+                                    android:textSize="11sp"
                                     android:textStyle="bold" />
 
                                 <TextView
@@ -621,9 +627,11 @@
                                     android:fontFamily="monospace"
                                     android:fontFeatureSettings="tnum"
                                     android:maxLines="1"
-                                    android:text="12V: 13,7V"
+                                    android:minHeight="34dp"
+                                    android:gravity="center"
+                                    android:text="12V --"
                                     android:textColor="@color/ocean_muted"
-                                    android:textSize="10.5sp" />
+                                    android:textSize="11sp" />
                             </LinearLayout>
 
                             <LinearLayout
@@ -635,7 +643,7 @@
                                 <TextView
                                     android:id="@+id/btnOceanEco"
                                     android:layout_width="0dp"
-                                    android:layout_height="36dp"
+                                    android:layout_height="44dp"
                                     android:layout_marginEnd="6dp"
                                     android:layout_weight="1"
                                     android:background="@drawable/bg_ocean_btn_cyan"
@@ -645,13 +653,13 @@
                                     android:maxLines="1"
                                     android:text="Eco"
                                     android:textColor="@color/ocean_deep"
-                                    android:textSize="12sp"
+                                    android:textSize="12.5sp"
                                     android:textStyle="bold" />
 
                                 <TextView
                                     android:id="@+id/btnOceanNormal"
                                     android:layout_width="0dp"
-                                    android:layout_height="36dp"
+                                    android:layout_height="44dp"
                                     android:layout_marginEnd="6dp"
                                     android:layout_weight="1"
                                     android:background="@drawable/bg_ocean_btn_ghost"
@@ -661,12 +669,12 @@
                                     android:maxLines="1"
                                     android:text="Normal"
                                     android:textColor="@color/ocean_ink"
-                                    android:textSize="12sp" />
+                                    android:textSize="12.5sp" />
 
                                 <TextView
                                     android:id="@+id/btnOceanSport"
                                     android:layout_width="0dp"
-                                    android:layout_height="36dp"
+                                    android:layout_height="44dp"
                                     android:layout_marginEnd="6dp"
                                     android:layout_weight="1"
                                     android:background="@drawable/bg_ocean_btn_ghost"
@@ -676,12 +684,12 @@
                                     android:maxLines="1"
                                     android:text="Sport"
                                     android:textColor="@color/ocean_ink"
-                                    android:textSize="12sp" />
+                                    android:textSize="12.5sp" />
 
                                 <TextView
                                     android:id="@+id/btnOceanSnow"
                                     android:layout_width="0dp"
-                                    android:layout_height="36dp"
+                                    android:layout_height="44dp"
                                     android:layout_weight="1"
                                     android:background="@drawable/bg_ocean_btn_ghost"
                                     android:clickable="true"
@@ -690,7 +698,7 @@
                                     android:maxLines="1"
                                     android:text="Neve"
                                     android:textColor="@color/ocean_ink"
-                                    android:textSize="12sp" />
+                                    android:textSize="12.5sp" />
                             </LinearLayout>
 
                             <LinearLayout
@@ -702,7 +710,7 @@
 
                                 <LinearLayout
                                     android:layout_width="0dp"
-                                    android:layout_height="36dp"
+                                    android:layout_height="44dp"
                                     android:layout_marginEnd="6dp"
                                     android:layout_weight="1"
                                     android:background="@drawable/bg_ocean_seg_track"
@@ -720,7 +728,7 @@
                                         android:maxLines="1"
                                         android:text="EV"
                                         android:textColor="@color/ocean_muted"
-                                        android:textSize="12sp" />
+                                        android:textSize="12.5sp" />
 
                                     <TextView
                                         android:id="@+id/btnOceanHev"
@@ -734,13 +742,13 @@
                                         android:maxLines="1"
                                         android:text="HEV"
                                         android:textColor="@color/ocean_deep"
-                                        android:textSize="12sp"
+                                        android:textSize="12.5sp"
                                         android:textStyle="bold" />
                                 </LinearLayout>
 
                                 <LinearLayout
                                     android:layout_width="0dp"
-                                    android:layout_height="36dp"
+                                    android:layout_height="44dp"
                                     android:layout_weight="1"
                                     android:background="@drawable/bg_ocean_seg_track"
                                     android:orientation="horizontal"
@@ -800,7 +808,7 @@
                                     android:contentDescription="Waze"
                                     android:padding="6dp"
                                     android:src="@drawable/ic_navigation"
-                                    android:tint="@color/ocean_cyan" />
+                                    app:tint="@color/ocean_cyan" />
 
                                 <TextView
                                     android:layout_width="0dp"
@@ -829,13 +837,13 @@
                                 <LinearLayout
                                     android:id="@+id/btnOceanWazeOpen"
                                     android:layout_width="wrap_content"
-                                    android:layout_height="26dp"
+                                    android:layout_height="36dp"
                                     android:background="@drawable/bg_ocean_pill_ghost"
                                     android:clickable="true"
                                     android:focusable="true"
                                     android:gravity="center_vertical"
                                     android:orientation="horizontal"
-                                    android:paddingHorizontal="9dp">
+                                    android:paddingHorizontal="11dp">
 
                                     <TextView
                                         android:layout_width="wrap_content"
@@ -843,16 +851,16 @@
                                         android:maxLines="1"
                                         android:text="Abrir"
                                         android:textColor="@color/ocean_ink"
-                                        android:textSize="11sp"
+                                        android:textSize="12sp"
                                         android:textStyle="bold" />
 
                                     <ImageView
-                                        android:layout_width="13dp"
-                                        android:layout_height="13dp"
+                                        android:layout_width="14dp"
+                                        android:layout_height="14dp"
                                         android:layout_marginStart="4dp"
                                         android:contentDescription="Abrir Waze"
                                         android:src="@drawable/ic_open_in_new"
-                                        android:tint="@color/ocean_cyan" />
+                                        app:tint="@color/ocean_cyan" />
                                 </LinearLayout>
                             </LinearLayout>
 
@@ -865,6 +873,7 @@
                                 android:clickable="true"
                                 android:focusable="true"
                                 android:gravity="center_vertical"
+                                android:minHeight="48dp"
                                 android:orientation="horizontal"
                                 android:paddingHorizontal="9dp"
                                 android:paddingVertical="7dp">
@@ -876,7 +885,7 @@
                                     android:contentDescription="Direção"
                                     android:padding="6dp"
                                     android:src="@drawable/ic_turn_right"
-                                    android:tint="@color/ocean_deep" />
+                                    app:tint="@color/ocean_deep" />
 
                                 <LinearLayout
                                     android:layout_width="0dp"
@@ -905,13 +914,13 @@
                                         android:maxLines="1"
                                         android:text="Toque para abrir o Waze ao vivo"
                                         android:textColor="@color/ocean_muted"
-                                        android:textSize="10.5sp" />
+                                        android:textSize="11sp" />
                                 </LinearLayout>
                             </LinearLayout>
 
                             <LinearLayout
                                 android:layout_width="match_parent"
-                                android:layout_height="32dp"
+                                android:layout_height="42dp"
                                 android:layout_marginTop="8dp"
                                 android:baselineAligned="false"
                                 android:orientation="horizontal">
@@ -930,11 +939,11 @@
                                     android:paddingHorizontal="6dp">
 
                                     <ImageView
-                                        android:layout_width="13dp"
-                                        android:layout_height="13dp"
+                                        android:layout_width="14dp"
+                                        android:layout_height="14dp"
                                         android:contentDescription="Casa"
                                         android:src="@drawable/ic_nav_home"
-                                        android:tint="@color/ocean_cyan" />
+                                        app:tint="@color/ocean_cyan" />
 
                                     <TextView
                                         android:layout_width="wrap_content"
@@ -943,7 +952,7 @@
                                         android:maxLines="1"
                                         android:text="Casa"
                                         android:textColor="@color/ocean_ink"
-                                        android:textSize="11sp"
+                                        android:textSize="12sp"
                                         android:textStyle="bold" />
                                 </LinearLayout>
 
@@ -961,11 +970,11 @@
                                     android:paddingHorizontal="6dp">
 
                                     <ImageView
-                                        android:layout_width="13dp"
-                                        android:layout_height="13dp"
+                                        android:layout_width="14dp"
+                                        android:layout_height="14dp"
                                         android:contentDescription="Trabalho"
                                         android:src="@drawable/ic_work"
-                                        android:tint="@color/ocean_cyan" />
+                                        app:tint="@color/ocean_cyan" />
 
                                     <TextView
                                         android:layout_width="wrap_content"
@@ -974,7 +983,7 @@
                                         android:maxLines="1"
                                         android:text="Trabalho"
                                         android:textColor="@color/ocean_ink"
-                                        android:textSize="11sp"
+                                        android:textSize="12sp"
                                         android:textStyle="bold" />
                                 </LinearLayout>
 
@@ -991,11 +1000,11 @@
                                     android:paddingHorizontal="6dp">
 
                                     <ImageView
-                                        android:layout_width="13dp"
-                                        android:layout_height="13dp"
+                                        android:layout_width="14dp"
+                                        android:layout_height="14dp"
                                         android:contentDescription="Carga"
                                         android:src="@drawable/ic_ev_station"
-                                        android:tint="@color/ocean_mint" />
+                                        app:tint="@color/ocean_mint" />
 
                                     <TextView
                                         android:layout_width="wrap_content"
@@ -1004,7 +1013,7 @@
                                         android:maxLines="1"
                                         android:text="Carga"
                                         android:textColor="@color/ocean_ink"
-                                        android:textSize="11sp"
+                                        android:textSize="12sp"
                                         android:textStyle="bold" />
                                 </LinearLayout>
                             </LinearLayout>
@@ -1033,7 +1042,7 @@
                                     android:contentDescription="YouTube"
                                     android:padding="6dp"
                                     android:src="@drawable/ic_smart_display"
-                                    android:tint="@color/ocean_rose" />
+                                    app:tint="@color/ocean_rose" />
 
                                 <TextView
                                     android:layout_width="0dp"
@@ -1044,7 +1053,7 @@
                                     android:maxLines="1"
                                     android:text="YOUTUBE"
                                     android:textColor="@color/ocean_rose_light"
-                                    android:textSize="10.5sp"
+                                    android:textSize="11sp"
                                     android:textStyle="bold" />
 
                                 <TextView
@@ -1056,18 +1065,18 @@
                                     android:maxLines="1"
                                     android:text="ReVanced"
                                     android:textColor="@color/ocean_muted"
-                                    android:textSize="10.5sp" />
+                                    android:textSize="11sp" />
 
                                 <LinearLayout
                                     android:id="@+id/btnOceanYtOpen"
                                     android:layout_width="wrap_content"
-                                    android:layout_height="26dp"
+                                    android:layout_height="36dp"
                                     android:background="@drawable/bg_ocean_pill_ghost"
                                     android:clickable="true"
                                     android:focusable="true"
                                     android:gravity="center_vertical"
                                     android:orientation="horizontal"
-                                    android:paddingHorizontal="9dp">
+                                    android:paddingHorizontal="11dp">
 
                                     <TextView
                                         android:layout_width="wrap_content"
@@ -1075,16 +1084,16 @@
                                         android:maxLines="1"
                                         android:text="Abrir"
                                         android:textColor="@color/ocean_ink"
-                                        android:textSize="11sp"
+                                        android:textSize="12sp"
                                         android:textStyle="bold" />
 
                                     <ImageView
-                                        android:layout_width="13dp"
-                                        android:layout_height="13dp"
+                                        android:layout_width="14dp"
+                                        android:layout_height="14dp"
                                         android:layout_marginStart="4dp"
                                         android:contentDescription="Abrir YouTube"
                                         android:src="@drawable/ic_open_in_new"
-                                        android:tint="@color/ocean_rose_light" />
+                                        app:tint="@color/ocean_rose_light" />
                                 </LinearLayout>
                             </LinearLayout>
 
@@ -1096,13 +1105,13 @@
                                 android:orientation="horizontal">
 
                                 <ImageView
-                                    android:layout_width="42dp"
-                                    android:layout_height="36dp"
+                                    android:layout_width="40dp"
+                                    android:layout_height="40dp"
                                     android:background="@drawable/bg_ocean_yt_art"
                                     android:contentDescription="Mídia"
-                                    android:padding="9dp"
+                                    android:padding="10dp"
                                     android:src="@drawable/ic_music_note"
-                                    android:tint="@color/ocean_ink" />
+                                    app:tint="@color/ocean_ink" />
 
                                 <LinearLayout
                                     android:layout_width="0dp"
@@ -1120,7 +1129,7 @@
                                         android:maxLines="1"
                                         android:text="YouTube ReVanced"
                                         android:textColor="@color/ocean_ink"
-                                        android:textSize="12sp"
+                                        android:textSize="12.5sp"
                                         android:textStyle="bold" />
 
                                     <TextView
@@ -1132,25 +1141,25 @@
                                         android:maxLines="1"
                                         android:text="Toque play ou Abrir"
                                         android:textColor="@color/ocean_muted"
-                                        android:textSize="10.5sp" />
+                                        android:textSize="11sp" />
                                 </LinearLayout>
 
                                 <ImageView
                                     android:id="@+id/btnOceanYtPrev"
-                                    android:layout_width="30dp"
-                                    android:layout_height="30dp"
+                                    android:layout_width="40dp"
+                                    android:layout_height="40dp"
                                     android:background="@drawable/bg_ocean_pill_ghost"
                                     android:clickable="true"
                                     android:contentDescription="Faixa anterior"
                                     android:focusable="true"
-                                    android:padding="7dp"
+                                    android:padding="10dp"
                                     android:src="@drawable/ic_skip_previous"
-                                    android:tint="@color/ocean_ink" />
+                                    app:tint="@color/ocean_ink" />
 
                                 <FrameLayout
                                     android:id="@+id/btnOceanYtPlayPause"
-                                    android:layout_width="32dp"
-                                    android:layout_height="32dp"
+                                    android:layout_width="42dp"
+                                    android:layout_height="42dp"
                                     android:layout_marginHorizontal="4dp"
                                     android:background="@drawable/bg_ocean_pill_cyan"
                                     android:clickable="true"
@@ -1159,46 +1168,48 @@
 
                                     <ImageView
                                         android:id="@+id/ivOceanYtPlayPause"
-                                        android:layout_width="16dp"
-                                        android:layout_height="16dp"
+                                        android:layout_width="20dp"
+                                        android:layout_height="20dp"
                                         android:layout_gravity="center"
                                         android:contentDescription="Reproduzir ou pausar"
                                         android:src="@drawable/ic_play_arrow"
-                                        android:tint="@color/ocean_deep" />
+                                        app:tint="@color/ocean_deep" />
                                 </FrameLayout>
 
                                 <ImageView
                                     android:id="@+id/btnOceanYtNext"
-                                    android:layout_width="30dp"
-                                    android:layout_height="30dp"
+                                    android:layout_width="40dp"
+                                    android:layout_height="40dp"
                                     android:background="@drawable/bg_ocean_pill_ghost"
                                     android:clickable="true"
                                     android:contentDescription="Próxima faixa"
                                     android:focusable="true"
-                                    android:padding="7dp"
+                                    android:padding="10dp"
                                     android:src="@drawable/ic_skip_next"
-                                    android:tint="@color/ocean_ink" />
+                                    app:tint="@color/ocean_ink" />
                             </LinearLayout>
 
                             <LinearLayout
+                                android:id="@+id/oceanYtProgressContainer"
                                 android:layout_width="match_parent"
                                 android:layout_height="4dp"
                                 android:layout_marginTop="9dp"
                                 android:background="@drawable/bg_ocean_pill_ghost"
-                                android:orientation="horizontal">
+                                android:orientation="horizontal"
+                                android:visibility="gone">
 
                                 <View
                                     android:id="@+id/barOceanYtProgress"
                                     android:layout_width="0dp"
                                     android:layout_height="match_parent"
-                                    android:layout_weight="33"
+                                    android:layout_weight="0"
                                     android:background="@drawable/bg_ocean_yt_progress" />
 
                                 <View
                                     android:id="@+id/barOceanYtEmpty"
                                     android:layout_width="0dp"
                                     android:layout_height="match_parent"
-                                    android:layout_weight="67"
+                                    android:layout_weight="100"
                                     android:background="@android:color/transparent" />
                             </LinearLayout>
                         </LinearLayout>
@@ -1242,17 +1253,17 @@
                     <TextView
                         android:id="@+id/btnOceanRoadGearBadge"
                         android:layout_width="wrap_content"
-                        android:layout_height="28dp"
+                        android:layout_height="38dp"
                         android:background="@drawable/bg_ocean_pill_cyan"
                         android:clickable="true"
                         android:focusable="true"
                         android:gravity="center"
                         android:letterSpacing="0.06"
                         android:maxLines="1"
-                        android:paddingHorizontal="12dp"
+                        android:paddingHorizontal="14dp"
                         android:text="D · EM ROTA"
                         android:textColor="@color/ocean_deep"
-                        android:textSize="11sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <LinearLayout
@@ -1273,7 +1284,7 @@
                             android:fontFeatureSettings="tnum"
                             android:includeFontPadding="false"
                             android:maxLines="1"
-                            android:text="887 km"
+                            android:text="-- km"
                             android:textColor="@color/ocean_ink"
                             android:textSize="20sp"
                             android:textStyle="bold" />
@@ -1286,7 +1297,7 @@
                             android:maxLines="1"
                             android:text="autonomia"
                             android:textColor="@color/ocean_muted"
-                            android:textSize="11.5sp" />
+                            android:textSize="12sp" />
                     </LinearLayout>
 
                     <View
@@ -1304,7 +1315,9 @@
                         android:fontFamily="monospace"
                         android:fontFeatureSettings="tnum"
                         android:maxLines="1"
-                        android:text="19,2 km/L"
+                        android:minHeight="38dp"
+                        android:gravity="center"
+                        android:text="--"
                         android:textColor="@color/ocean_mint"
                         android:textSize="13sp"
                         android:textStyle="bold" />
@@ -1317,9 +1330,9 @@
                         android:fontFamily="monospace"
                         android:fontFeatureSettings="tnum"
                         android:maxLines="1"
-                        android:text="EV 18% · Tanque 92%"
+                        android:text="EV -- · Tanque --"
                         android:textColor="@color/ocean_muted"
-                        android:textSize="11.5sp" />
+                        android:textSize="12sp" />
 
                     <View
                         android:layout_width="0dp"
@@ -1350,7 +1363,7 @@
                             android:fontFamily="monospace"
                             android:fontFeatureSettings="tnum"
                             android:maxLines="1"
-                            android:text="31°C · "
+                            android:text="--°C · "
                             android:textColor="@color/ocean_muted"
                             android:textSize="12.5sp" />
 
@@ -1367,16 +1380,16 @@
 
                         <ImageView
                             android:id="@+id/btnOceanRoadMic"
-                            android:layout_width="36dp"
-                            android:layout_height="36dp"
+                            android:layout_width="42dp"
+                            android:layout_height="42dp"
                             android:layout_marginStart="10dp"
                             android:background="@drawable/bg_ocean_pill_ghost"
                             android:clickable="true"
                             android:contentDescription="Comando de voz"
                             android:focusable="true"
-                            android:padding="8dp"
+                            android:padding="10dp"
                             android:src="@drawable/ic_mic"
-                            android:tint="@color/ocean_cyan" />
+                            app:tint="@color/ocean_cyan" />
                     </LinearLayout>
                 </LinearLayout>
 
@@ -1571,7 +1584,7 @@
                                 android:layout_height="18dp"
                                 android:contentDescription="Waze"
                                 android:src="@drawable/ic_navigation"
-                                android:tint="@color/ocean_deep" />
+                                app:tint="@color/ocean_deep" />
 
                             <TextView
                                 android:layout_width="wrap_content"
@@ -1604,7 +1617,7 @@
                                 android:layout_height="18dp"
                                 android:contentDescription="Clima"
                                 android:src="@drawable/ic_climate"
-                                android:tint="@color/ocean_cyan" />
+                                app:tint="@color/ocean_cyan" />
 
                             <TextView
                                 android:id="@+id/tvOceanRoadClimateBtn"
@@ -1638,7 +1651,7 @@
                                 android:layout_height="18dp"
                                 android:contentDescription="Bass EQ"
                                 android:src="@drawable/ic_equalizer"
-                                android:tint="@color/ocean_mint" />
+                                app:tint="@color/ocean_mint" />
 
                             <TextView
                                 android:id="@+id/tvOceanRoadBassEq"
@@ -1670,7 +1683,7 @@
                                 android:layout_height="18dp"
                                 android:contentDescription="YT ReVanced"
                                 android:src="@drawable/ic_play_circle"
-                                android:tint="@color/ocean_cyan" />
+                                app:tint="@color/ocean_cyan" />
 
                             <TextView
                                 android:layout_width="wrap_content"
@@ -1700,7 +1713,7 @@
                                 android:layout_height="18dp"
                                 android:contentDescription="Split"
                                 android:src="@drawable/ic_split"
-                                android:tint="@color/ocean_deep" />
+                                app:tint="@color/ocean_deep" />
 
                             <TextView
                                 android:id="@+id/tvOceanRoadSplit"
@@ -1788,7 +1801,7 @@
                                     android:layout_height="13dp"
                                     android:contentDescription="DM-i"
                                     android:src="@drawable/ic_ev"
-                                    android:tint="@color/obsidian_primary" />
+                                    app:tint="@color/obsidian_primary" />
 
                                 <TextView
                                     android:layout_width="wrap_content"
@@ -2158,7 +2171,7 @@
                                     android:layout_height="18dp"
                                     android:contentDescription="Bateria 12V"
                                     android:src="@drawable/ic_battery"
-                                    android:tint="@color/obsidian_primary" />
+                                    app:tint="@color/obsidian_primary" />
 
                                 <LinearLayout
                                     android:layout_width="wrap_content"
@@ -2226,7 +2239,7 @@
                                     android:layout_height="18dp"
                                     android:contentDescription="Pneus"
                                     android:src="@drawable/ic_tire"
-                                    android:tint="@color/obsidian_on_surface_variant" />
+                                    app:tint="@color/obsidian_on_surface_variant" />
 
                                 <LinearLayout
                                     android:layout_width="wrap_content"
@@ -2287,7 +2300,7 @@
                                     android:layout_height="18dp"
                                     android:contentDescription="Vidros"
                                     android:src="@drawable/ic_window"
-                                    android:tint="@color/obsidian_on_surface_variant" />
+                                    app:tint="@color/obsidian_on_surface_variant" />
 
                                 <TextView
                                     android:id="@+id/tvTileWindowsState"
@@ -2320,7 +2333,7 @@
                                     android:layout_height="18dp"
                                     android:contentDescription="Teto Solar"
                                     android:src="@drawable/ic_sunroof"
-                                    android:tint="@color/obsidian_on_surface_variant" />
+                                    app:tint="@color/obsidian_on_surface_variant" />
 
                                 <TextView
                                     android:id="@+id/tvTileSunroofState"
@@ -2353,7 +2366,7 @@
                                     android:layout_height="18dp"
                                     android:contentDescription="Cortina"
                                     android:src="@drawable/ic_sunshade"
-                                    android:tint="@color/obsidian_on_surface_variant" />
+                                    app:tint="@color/obsidian_on_surface_variant" />
 
                                 <TextView
                                     android:id="@+id/tvTileSunshadeState"
@@ -2385,7 +2398,7 @@
                                     android:layout_height="18dp"
                                     android:contentDescription="Porta-Malas"
                                     android:src="@drawable/ic_trunk"
-                                    android:tint="@color/obsidian_on_surface_variant" />
+                                    app:tint="@color/obsidian_on_surface_variant" />
 
                                 <TextView
                                     android:id="@+id/tvTileTrunkState"
@@ -2424,7 +2437,7 @@
                                     android:layout_height="18dp"
                                     android:contentDescription="Travas"
                                     android:src="@drawable/ic_lock"
-                                    android:tint="@color/obsidian_on_primary_container" />
+                                    app:tint="@color/obsidian_on_primary_container" />
 
                                 <TextView
                                     android:id="@+id/tvTileLocksState"
@@ -2457,7 +2470,7 @@
                                     android:layout_height="18dp"
                                     android:contentDescription="Clima"
                                     android:src="@drawable/ic_climate"
-                                    android:tint="@color/obsidian_ev_cyan" />
+                                    app:tint="@color/obsidian_ev_cyan" />
 
                                 <TextView
                                     android:id="@+id/tvTileClimateState"
@@ -2491,7 +2504,7 @@
                                     android:layout_height="18dp"
                                     android:contentDescription="Bancos"
                                     android:src="@drawable/ic_seat"
-                                    android:tint="@color/obsidian_on_surface_variant" />
+                                    app:tint="@color/obsidian_on_surface_variant" />
 
                                 <TextView
                                     android:id="@+id/tvTileSeatsState"
@@ -2523,7 +2536,7 @@
                                     android:layout_height="18dp"
                                     android:contentDescription="Farol"
                                     android:src="@drawable/ic_lights"
-                                    android:tint="@color/obsidian_secondary" />
+                                    app:tint="@color/obsidian_secondary" />
 
                                 <TextView
                                     android:id="@+id/tvTileLightsState"
@@ -3174,20 +3187,20 @@
                         <TextView
                             android:id="@+id/tabParked"
                             android:layout_width="wrap_content"
-                            android:layout_height="36dp"
+                            android:layout_height="42dp"
                             android:background="@drawable/bg_seg_active"
                             android:gravity="center"
                             android:maxLines="1"
                             android:paddingHorizontal="14dp"
                             android:text="Estacionado"
                             android:textColor="@color/obsidian_on_primary"
-                            android:textSize="12sp"
+                            android:textSize="12.5sp"
                             android:textStyle="bold" />
 
                         <TextView
                             android:id="@+id/tabDriving"
                             android:layout_width="wrap_content"
-                            android:layout_height="36dp"
+                            android:layout_height="42dp"
                             android:layout_marginStart="2dp"
                             android:background="@drawable/bg_seg_inactive"
                             android:gravity="center"
@@ -3195,13 +3208,13 @@
                             android:paddingHorizontal="14dp"
                             android:text="Dirigindo"
                             android:textColor="@color/obsidian_on_surface_variant"
-                            android:textSize="12sp"
+                            android:textSize="12.5sp"
                             android:textStyle="bold" />
 
                         <TextView
                             android:id="@+id/tabCharging"
                             android:layout_width="wrap_content"
-                            android:layout_height="36dp"
+                            android:layout_height="42dp"
                             android:layout_marginStart="2dp"
                             android:background="@drawable/bg_seg_inactive"
                             android:gravity="center"
@@ -3209,7 +3222,7 @@
                             android:paddingHorizontal="14dp"
                             android:text="Carregando"
                             android:textColor="@color/obsidian_on_surface_variant"
-                            android:textSize="12sp"
+                            android:textSize="12.5sp"
                             android:textStyle="bold" />
                     </LinearLayout>
 
@@ -3221,7 +3234,7 @@
                     <TextView
                         android:id="@+id/btnAddWidget"
                         android:layout_width="wrap_content"
-                        android:layout_height="40dp"
+                        android:layout_height="44dp"
                         android:layout_marginEnd="8dp"
                         android:background="@drawable/bg_btn_secondary_obsidian"
                         android:gravity="center"
@@ -3235,7 +3248,7 @@
                     <TextView
                         android:id="@+id/btnEditDock"
                         android:layout_width="wrap_content"
-                        android:layout_height="40dp"
+                        android:layout_height="44dp"
                         android:layout_marginEnd="8dp"
                         android:background="@drawable/bg_btn_secondary_obsidian"
                         android:gravity="center"
@@ -3249,7 +3262,7 @@
                     <TextView
                         android:id="@+id/btnResetWidgets"
                         android:layout_width="wrap_content"
-                        android:layout_height="40dp"
+                        android:layout_height="44dp"
                         android:layout_marginEnd="8dp"
                         android:background="@drawable/bg_btn_secondary_obsidian"
                         android:gravity="center"
@@ -3263,7 +3276,7 @@
                     <TextView
                         android:id="@+id/btnToggleEditMode"
                         android:layout_width="wrap_content"
-                        android:layout_height="40dp"
+                        android:layout_height="44dp"
                         android:background="@drawable/bg_btn_secondary_obsidian"
                         android:gravity="center"
                         android:maxLines="1"
@@ -3276,7 +3289,7 @@
                     <TextView
                         android:id="@+id/btnBackToCockpit"
                         android:layout_width="wrap_content"
-                        android:layout_height="40dp"
+                        android:layout_height="44dp"
                         android:background="@drawable/bg_seg_active"
                         android:gravity="center"
                         android:maxLines="1"
@@ -3298,7 +3311,7 @@
                     android:paddingBottom="6dp" />
             </LinearLayout>
 
-            <!-- Bottom Customizable Dock Footer (adapts to Oceano capsule or Obsidian 52dp strip) -->
+            <!-- Bottom Customizable Dock Footer (adapts to Oceano capsule or Obsidian 58dp strip) -->
             <View
                 android:id="@+id/widgetsDockDivider"
                 android:layout_width="match_parent"
@@ -3308,7 +3321,7 @@
             <LinearLayout
                 android:id="@+id/widgetsDockFooter"
                 android:layout_width="match_parent"
-                android:layout_height="52dp"
+                android:layout_height="58dp"
                 android:background="@color/obsidian_surface_lowest"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"

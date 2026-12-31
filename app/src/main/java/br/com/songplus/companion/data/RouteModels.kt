@@ -350,6 +350,8 @@ data class RouteSession(
 object RouteGeometry {
     private const val EARTH_RADIUS_M = 6_371_000.0
     const val MIN_SLOPE_HORIZONTAL_DIST_M = 10.0
+    /** Recommended sliding-window baseline for automotive GPS grade to avoid ±30% jitter spikes. */
+    const val SLIDING_SLOPE_MIN_DIST_M = 50.0
     const val MAX_ABS_SLOPE_PERCENT = 45.0f
     const val ELEVATION_HYSTERESIS_M = 2.0
 
@@ -393,7 +395,7 @@ object RouteGeometry {
     /**
      * Exponential Moving Average smoothing for noisy automotive GPS altitude values.
      */
-    fun smoothAltitude(previousSmoothed: Double?, rawAltitude: Double, alpha: Double = 0.35): Double {
+    fun smoothAltitude(previousSmoothed: Double?, rawAltitude: Double, alpha: Double = 0.25): Double {
         if (previousSmoothed == null) return rawAltitude
         val a = alpha.coerceIn(0.05, 1.0)
         return previousSmoothed + a * (rawAltitude - previousSmoothed)
@@ -445,7 +447,71 @@ object RouteGeometry {
     }
 
     /**
+     * Pure-Kotlin Ramer-Douglas-Peucker simplification for map polyline rendering (zero Play Services).
+     * Always preserves start and end points.
+     */
+    fun simplifyRdp(points: List<RoutePoint>, epsilonMeters: Double): List<RoutePoint> {
+        if (points.size <= 2 || epsilonMeters <= 0.0) return points
+        val keep = BooleanArray(points.size)
+        keep[0] = true
+        keep[points.lastIndex] = true
+
+        // Iterative stack prevents StackOverflowError on long highway drives
+        val stack = ArrayDeque<Pair<Int, Int>>()
+        stack.addLast(0 to points.lastIndex)
+
+        while (stack.isNotEmpty()) {
+            val (start, end) = stack.removeLast()
+            if (end - start <= 1) continue
+            val a = points[start]
+            val b = points[end]
+            var maxDist = -1.0
+            var splitIdx = -1
+            for (i in (start + 1) until end) {
+                val d = perpendicularDistanceMeters(points[i], a, b)
+                if (d > maxDist) {
+                    maxDist = d
+                    splitIdx = i
+                }
+            }
+            if (maxDist > epsilonMeters && splitIdx > start && splitIdx < end) {
+                keep[splitIdx] = true
+                stack.addLast(start to splitIdx)
+                stack.addLast(splitIdx to end)
+            }
+        }
+
+        val out = ArrayList<RoutePoint>()
+        for (i in points.indices) {
+            if (keep[i]) out.add(points[i])
+        }
+        return out
+    }
+
+    private fun perpendicularDistanceMeters(p: RoutePoint, a: RoutePoint, b: RoutePoint): Double {
+        val midLatRad = Math.toRadians((a.latitude + b.latitude) * 0.5)
+        val mPerDegLat = 111_132.92
+        val mPerDegLon = 111_412.84 * cos(midLatRad)
+        val ax = a.longitude * mPerDegLon
+        val ay = a.latitude * mPerDegLat
+        val bx = b.longitude * mPerDegLon
+        val by = b.latitude * mPerDegLat
+        val px = p.longitude * mPerDegLon
+        val py = p.latitude * mPerDegLat
+        val dx = bx - ax
+        val dy = by - ay
+        val lenSq = dx * dx + dy * dy
+        if (lenSq < 1e-6) return sqrt((px - ax) * (px - ax) + (py - ay) * (py - ay))
+        val t = (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0.0, 1.0)
+        val projX = ax + t * dx
+        val projY = ay + t * dy
+        return sqrt((px - projX) * (px - projX) + (py - projY) * (py - projY))
+    }
+
+    /**
      * Recomputes aggregate statistics for a session from its ordered points.
+     * Uses distance-weighted harmonic mean for km/L and distance-weighted mean for kWh/100km
+     * so low-speed/idle stops don't distort trip fuel economy.
      */
     fun computeSessionStats(base: RouteSession, points: List<RoutePoint>): RouteSession {
         if (points.isEmpty()) {
@@ -475,12 +541,23 @@ object RouteGeometry {
         var maxPitch: Float? = null
         var maxRoll: Float? = null
 
-        var kmLSum = 0f
+        var kmLWeightedDist = 0.0
+        var kmLLitersSum = 0.0
+        var kmLSumFallback = 0.0
         var kmLCount = 0
-        var kwhSum = 0f
+
+        var kwhWeightedDist = 0.0
+        var kwhEnergySum = 0.0
+        var kwhSumFallback = 0.0
         var kwhCount = 0
 
-        for (p in points) {
+        var prevDistKm = points.first().distanceKm
+
+        for (i in points.indices) {
+            val p = points[i]
+            val segDistKm = if (i == 0) 0.0 else (p.distanceKm - prevDistKm).toDouble().coerceAtLeast(0.0)
+            prevDistKm = p.distanceKm
+
             p.altitudeM?.let { alt ->
                 minAlt = if (minAlt == null) alt else min(minAlt!!, alt)
                 maxAlt = if (maxAlt == null) alt else max(maxAlt!!, alt)
@@ -523,13 +600,21 @@ object RouteGeometry {
                 maxRoll = if (maxRoll == null) a else max(maxRoll!!, a)
             }
 
-            p.kmPerL?.takeIf { it in 0.5f..99.9f }?.let {
-                kmLSum += it
+            p.kmPerL?.takeIf { it.isFinite() && it in 0.5f..99.9f }?.let { kmL ->
+                kmLSumFallback += kmL
                 kmLCount++
+                if (segDistKm > 0.001) {
+                    kmLWeightedDist += segDistKm
+                    kmLLitersSum += segDistKm / kmL
+                }
             }
-            p.elecKwhPer100Km?.takeIf { it in -60f..120f }?.let {
-                kwhSum += it
+            p.elecKwhPer100Km?.takeIf { it.isFinite() && it in -60f..120f }?.let { kwh100 ->
+                kwhSumFallback += kwh100
                 kwhCount++
+                if (segDistKm > 0.001) {
+                    kwhWeightedDist += segDistKm
+                    kwhEnergySum += kwh100 * segDistKm
+                }
             }
         }
 
@@ -537,6 +622,17 @@ object RouteGeometry {
             distKm / (durationSec / 3600f)
         } else {
             speedSum / points.size
+        }
+
+        val avgKmPerL = when {
+            kmLWeightedDist > 0.01 && kmLLitersSum > 1e-5 -> (kmLWeightedDist / kmLLitersSum).toFloat().coerceIn(0.5f, 99.9f)
+            kmLCount > 0 -> (kmLSumFallback / kmLCount).toFloat()
+            else -> null
+        }
+        val avgKwhPer100 = when {
+            kwhWeightedDist > 0.01 -> (kwhEnergySum / kwhWeightedDist).toFloat()
+            kwhCount > 0 -> (kwhSumFallback / kwhCount).toFloat()
+            else -> null
         }
 
         return base.copy(
@@ -556,8 +652,8 @@ object RouteGeometry {
             maxRegenKw = maxRegenKw,
             startSocPercent = first.socExactPercent ?: base.startSocPercent,
             endSocPercent = last.socExactPercent ?: base.endSocPercent,
-            avgKmPerL = if (kmLCount > 0) kmLSum / kmLCount else null,
-            avgKwhPer100Km = if (kwhCount > 0) kwhSum / kwhCount else null,
+            avgKmPerL = avgKmPerL,
+            avgKwhPer100Km = avgKwhPer100,
             maxPitchDeg = maxPitch,
             maxRollDeg = maxRoll
         )
@@ -641,24 +737,20 @@ object RouteGeometry {
         return when (metric) {
             RouteColorMetric.CONSUMPTION -> {
                 when {
-                    // Regen / negative power or negative kWh/100km -> electric cyan
                     (point.elecKwhPer100Km != null && point.elecKwhPer100Km < -0.5f) ||
                         (point.powerKw != null && point.powerKw < -1.5f) -> Color.parseColor("#38BDF8")
-                    // Fuel economy available
                     point.kmPerL != null && point.kmPerL > 0.1f -> when {
                         point.kmPerL >= 20f -> Color.parseColor("#22C55E")
                         point.kmPerL >= 14f -> Color.parseColor("#84CC16")
                         point.kmPerL >= 10f -> Color.parseColor("#F59E0B")
                         else -> Color.parseColor("#F43F5E")
                     }
-                    // Electric consumption (kWh/100km)
                     point.elecKwhPer100Km != null -> when {
                         point.elecKwhPer100Km <= 13f -> Color.parseColor("#22C55E")
                         point.elecKwhPer100Km <= 18f -> Color.parseColor("#84CC16")
                         point.elecKwhPer100Km <= 25f -> Color.parseColor("#F59E0B")
                         else -> Color.parseColor("#F43F5E")
                     }
-                    // Fallback by power kW
                     point.powerKw != null -> when {
                         point.powerKw <= 15f -> Color.parseColor("#22C55E")
                         point.powerKw <= 40f -> Color.parseColor("#F59E0B")
@@ -671,12 +763,12 @@ object RouteGeometry {
             RouteColorMetric.SLOPE -> {
                 val s = point.slopePercent ?: return Color.parseColor("#75777D")
                 when {
-                    s <= -7f -> Color.parseColor("#38BDF8")   // steep downhill (high regen)
-                    s <= -2.5f -> Color.parseColor("#38BDF8") // moderate downhill
-                    s < 2.5f -> Color.parseColor("#22C55E")   // flat
-                    s < 6f -> Color.parseColor("#F59E0B")     // moderate uphill
-                    s < 10f -> Color.parseColor("#F97316")    // strong uphill
-                    else -> Color.parseColor("#F43F5E")       // steep uphill
+                    s <= -7f -> Color.parseColor("#38BDF8")
+                    s <= -2.5f -> Color.parseColor("#38BDF8")
+                    s < 2.5f -> Color.parseColor("#22C55E")
+                    s < 6f -> Color.parseColor("#F59E0B")
+                    s < 10f -> Color.parseColor("#F97316")
+                    else -> Color.parseColor("#F43F5E")
                 }
             }
 
@@ -714,12 +806,17 @@ object RouteGeometry {
     }
 
     /**
-     * Generates a GPX 1.1 XML string with BYD Song Plus DM-i extensions (slope, kW, SoC, consumption).
+     * Generates a NaN/Infinity-safe GPX 1.1 XML string with BYD Song Plus DM-i extensions.
      */
     fun exportToGpx(session: RouteSession, points: List<RoutePoint>): String {
         val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
+        fun fmtF(v: Float, dec: Int): String? =
+            if (v.isFinite()) String.format(Locale.US, "%.${dec}f", v) else null
+        fun fmtD(v: Double, dec: Int): String? =
+            if (v.isFinite()) String.format(Locale.US, "%.${dec}f", v) else null
+
         val sb = StringBuilder()
         sb.appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
         sb.appendLine("""<gpx version="1.1" creator="Song Plus Companion" xmlns="http://www.topografix.com/GPX/1/1" xmlns:byd="http://songplus.local/gpx/1">""")
@@ -731,20 +828,21 @@ object RouteGeometry {
         sb.appendLine("    <name>${xmlEscape(session.name)}</name>")
         sb.appendLine("    <trkseg>")
         for (p in points) {
-            sb.appendLine("""      <trkpt lat="${String.format(Locale.US, "%.7f", p.latitude)}" lon="${String.format(Locale.US, "%.7f", p.longitude)}">""")
-            p.altitudeM?.let { sb.appendLine("        <ele>${String.format(Locale.US, "%.2f", it)}</ele>") }
+            if (!p.latitude.isFinite() || !p.longitude.isFinite()) continue
+            sb.appendLine("""      <trkpt lat="${fmtD(p.latitude, 7)}" lon="${fmtD(p.longitude, 7)}">""")
+            p.altitudeM?.let { fmtD(it, 2) }?.let { sb.appendLine("        <ele>$it</ele>") }
             sb.appendLine("        <time>${iso.format(Date(p.timestampMs))}</time>")
             sb.appendLine("        <extensions>")
-            sb.appendLine("          <byd:speedKmh>${String.format(Locale.US, "%.1f", p.speedKmh)}</byd:speedKmh>")
-            p.slopePercent?.let { sb.appendLine("          <byd:slopePercent>${String.format(Locale.US, "%.2f", it)}</byd:slopePercent>") }
-            p.slopeDegrees?.let { sb.appendLine("          <byd:slopeDegrees>${String.format(Locale.US, "%.2f", it)}</byd:slopeDegrees>") }
-            p.pitchDegrees?.let { sb.appendLine("          <byd:pitchDegrees>${String.format(Locale.US, "%.2f", it)}</byd:pitchDegrees>") }
-            p.rollDegrees?.let { sb.appendLine("          <byd:rollDegrees>${String.format(Locale.US, "%.2f", it)}</byd:rollDegrees>") }
-            p.powerKw?.let { sb.appendLine("          <byd:powerKw>${String.format(Locale.US, "%.1f", it)}</byd:powerKw>") }
-            p.socExactPercent?.let { sb.appendLine("          <byd:socPercent>${String.format(Locale.US, "%.1f", it)}</byd:socPercent>") }
-            p.kmPerL?.let { sb.appendLine("          <byd:kmPerL>${String.format(Locale.US, "%.2f", it)}</byd:kmPerL>") }
-            p.fuelLPer100Km?.let { sb.appendLine("          <byd:fuelLPer100Km>${String.format(Locale.US, "%.2f", it)}</byd:fuelLPer100Km>") }
-            p.elecKwhPer100Km?.let { sb.appendLine("          <byd:elecKwhPer100Km>${String.format(Locale.US, "%.2f", it)}</byd:elecKwhPer100Km>") }
+            fmtF(p.speedKmh, 1)?.let { sb.appendLine("          <byd:speedKmh>$it</byd:speedKmh>") }
+            p.slopePercent?.let { fmtF(it, 2) }?.let { sb.appendLine("          <byd:slopePercent>$it</byd:slopePercent>") }
+            p.slopeDegrees?.let { fmtF(it, 2) }?.let { sb.appendLine("          <byd:slopeDegrees>$it</byd:slopeDegrees>") }
+            p.pitchDegrees?.let { fmtF(it, 2) }?.let { sb.appendLine("          <byd:pitchDegrees>$it</byd:pitchDegrees>") }
+            p.rollDegrees?.let { fmtF(it, 2) }?.let { sb.appendLine("          <byd:rollDegrees>$it</byd:rollDegrees>") }
+            p.powerKw?.let { fmtF(it, 1) }?.let { sb.appendLine("          <byd:powerKw>$it</byd:powerKw>") }
+            p.socExactPercent?.let { fmtF(it, 1) }?.let { sb.appendLine("          <byd:socPercent>$it</byd:socPercent>") }
+            p.kmPerL?.let { fmtF(it, 2) }?.let { sb.appendLine("          <byd:kmPerL>$it</byd:kmPerL>") }
+            p.fuelLPer100Km?.let { fmtF(it, 2) }?.let { sb.appendLine("          <byd:fuelLPer100Km>$it</byd:fuelLPer100Km>") }
+            p.elecKwhPer100Km?.let { fmtF(it, 2) }?.let { sb.appendLine("          <byd:elecKwhPer100Km>$it</byd:elecKwhPer100Km>") }
             p.driveMode?.let { sb.appendLine("          <byd:driveMode>${xmlEscape(it)}</byd:driveMode>") }
             p.evHevMode?.let { sb.appendLine("          <byd:evHevMode>${xmlEscape(it)}</byd:evHevMode>") }
             p.gear?.let { sb.appendLine("          <byd:gear>${xmlEscape(it)}</byd:gear>") }
@@ -757,6 +855,77 @@ object RouteGeometry {
         return sb.toString()
     }
 
+    /**
+     * Generates an RFC 7946 GeoJSON FeatureCollection with the full route LineString and
+     * per-segment telemetry Features (for QGIS, MapLibre, geojson.io, etc.).
+     */
+    fun exportToGeoJson(session: RouteSession, points: List<RoutePoint>): String {
+        val valid = points.filter { it.latitude.isFinite() && it.longitude.isFinite() }
+        val features = JSONArray()
+
+        if (valid.size >= 2) {
+            val coords = JSONArray()
+            valid.forEach { p ->
+                val c = JSONArray()
+                c.put(p.longitude)
+                c.put(p.latitude)
+                p.altitudeM?.takeIf { it.isFinite() }?.let { c.put(it) }
+                coords.put(c)
+            }
+            features.put(JSONObject().apply {
+                put("type", "Feature")
+                put("geometry", JSONObject().apply {
+                    put("type", "LineString")
+                    put("coordinates", coords)
+                })
+                put("properties", session.toJson().apply {
+                    put("kind", "route")
+                })
+            })
+
+            for (i in 1 until valid.size) {
+                val p0 = valid[i - 1]
+                val p1 = valid[i]
+                val segCoords = JSONArray().apply {
+                    put(JSONArray().apply {
+                        put(p0.longitude); put(p0.latitude)
+                        p0.altitudeM?.takeIf { it.isFinite() }?.let { put(it) }
+                    })
+                    put(JSONArray().apply {
+                        put(p1.longitude); put(p1.latitude)
+                        p1.altitudeM?.takeIf { it.isFinite() }?.let { put(it) }
+                    })
+                }
+                features.put(JSONObject().apply {
+                    put("type", "Feature")
+                    put("geometry", JSONObject().apply {
+                        put("type", "LineString")
+                        put("coordinates", segCoords)
+                    })
+                    put("properties", JSONObject().apply {
+                        put("kind", "segment")
+                        put("idx", i)
+                        put("ts", p1.timestampMs)
+                        put("speedKmh", p1.speedKmh.toDouble())
+                        p1.altitudeM?.takeIf { it.isFinite() }?.let { put("elevationM", it) }
+                        p1.slopePercent?.takeIf { it.isFinite() }?.let { put("slopePercent", it.toDouble()) }
+                        p1.powerKw?.takeIf { it.isFinite() }?.let { put("powerKw", it.toDouble()) }
+                        p1.socExactPercent?.takeIf { it.isFinite() }?.let { put("socPercent", it.toDouble()) }
+                        p1.kmPerL?.takeIf { it.isFinite() }?.let { put("kmPerL", it.toDouble()) }
+                        p1.elecKwhPer100Km?.takeIf { it.isFinite() }?.let { put("elecKwhPer100Km", it.toDouble()) }
+                        p1.driveMode?.let { put("driveMode", it) }
+                        p1.evHevMode?.let { put("evHevMode", it) }
+                    })
+                })
+            }
+        }
+
+        return JSONObject().apply {
+            put("type", "FeatureCollection")
+            put("features", features)
+        }.toString(2)
+    }
+
     fun exportToJson(session: RouteSession, points: List<RoutePoint>): String {
         val arr = JSONArray()
         points.forEach { arr.put(it.toJson()) }
@@ -767,9 +936,154 @@ object RouteGeometry {
         }.toString(2)
     }
 
+    /**
+     * Recomputes sliding-window slope (≥50 m baseline) across an ordered list of points.
+     */
+    fun recomputeSlidingSlopes(
+        points: List<RoutePoint>,
+        minDistM: Double = SLIDING_SLOPE_MIN_DIST_M
+    ): List<RoutePoint> {
+        if (points.size < 2) return points
+        val out = ArrayList<RoutePoint>(points.size)
+        var refIdx = 0
+        for (i in points.indices) {
+            val curr = points[i]
+            val currAlt = curr.altitudeM
+            if (currAlt == null) {
+                out.add(curr)
+                continue
+            }
+            while (refIdx < i) {
+                val ref = points[refIdx]
+                val dist = haversineDistanceMeters(ref.latitude, ref.longitude, curr.latitude, curr.longitude)
+                val nextDist = if (refIdx + 1 < i) {
+                    haversineDistanceMeters(
+                        points[refIdx + 1].latitude, points[refIdx + 1].longitude,
+                        curr.latitude, curr.longitude
+                    )
+                } else 0.0
+                if (nextDist >= minDistM) {
+                    refIdx++
+                } else {
+                    if (dist >= minDistM && ref.altitudeM != null) {
+                        val dAlt = currAlt - ref.altitudeM
+                        val computed = computeSlope(dAlt, dist, minDistM)
+                        val dt = ((curr.timestampMs - ref.timestampMs) / 1000.0).coerceAtLeast(0.1)
+                        val dPrev = out.lastOrNull()?.altitudeM?.let { (currAlt - it).toFloat() }
+                        out.add(
+                            curr.copy(
+                                elevationDeltaM = dPrev,
+                                slopePercent = computed?.first,
+                                slopeDegrees = computed?.second,
+                                verticalSpeedMps = (dAlt / dt).toFloat().coerceIn(-15f, 15f)
+                            )
+                        )
+                    } else {
+                        out.add(curr)
+                    }
+                    break
+                }
+            }
+            if (out.size <= i) out.add(curr)
+        }
+        return out
+    }
+
     private fun xmlEscape(raw: String): String =
         raw.replace("&", "&amp;")
             .replace("<", "&lt;")
             .replace(">", "&gt;")
             .replace("\"", "&quot;")
 }
+
+/**
+ * Optional asynchronous elevation enrichment via Open-Meteo Elevation API (Copernicus GLO-90,
+ * CC BY 4.0 data). Batches up to 100 coordinates per request with atomic local caching.
+ * Safe to skip when offline; never blocks local GPS tracking.
+ */
+object OpenMeteoElevationHelper {
+    private const val ENDPOINT = "https://api.open-meteo.com/v1/elevation"
+    private const val MAX_BATCH = 100
+    private const val TIMEOUT_MS = 8_000
+
+    private fun cacheKey(lat: Double, lon: Double): String =
+        String.format(Locale.US, "%.4f,%.4f", lat, lon)
+
+    /**
+     * Fetches DEM elevations for [points] (using [cacheFile] if available), fills `altitudeM`,
+     * and recomputes ≥50 m sliding-window slopes. Returns Result with updated points.
+     */
+    fun enrichPointsBlocking(
+        points: List<RoutePoint>,
+        cacheFile: java.io.File? = null
+    ): Result<List<RoutePoint>> = runCatching {
+        if (points.isEmpty()) return@runCatching points
+        val cache = mutableMapOf<String, Double>()
+        if (cacheFile != null && cacheFile.exists()) {
+            runCatching {
+                val obj = JSONObject(cacheFile.readText(Charsets.UTF_8))
+                obj.keys().forEach { k ->
+                    val v = obj.optDouble(k)
+                    if (v.isFinite()) cache[k] = v
+                }
+            }
+        }
+
+        val missingKeys = linkedMapOf<String, Pair<Double, Double>>()
+        for (p in points) {
+            if (!p.latitude.isFinite() || !p.longitude.isFinite()) continue
+            val k = cacheKey(p.latitude, p.longitude)
+            if (!cache.containsKey(k)) {
+                missingKeys[k] = p.latitude to p.longitude
+            }
+        }
+
+        var fetchedAny = false
+        val entries = missingKeys.entries.toList()
+        var offset = 0
+        while (offset < entries.size) {
+            val chunk = entries.subList(offset, minOf(offset + MAX_BATCH, entries.size))
+            val lats = chunk.joinToString(",") { String.format(Locale.US, "%.5f", it.value.first) }
+            val lons = chunk.joinToString(",") { String.format(Locale.US, "%.5f", it.value.second) }
+            val url = java.net.URL("$ENDPOINT?latitude=$lats&longitude=$lons")
+            val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = TIMEOUT_MS
+                readTimeout = TIMEOUT_MS
+                setRequestProperty("User-Agent", "SongPlusCompanion/3.2")
+            }
+            try {
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    throw IllegalStateException("Open-Meteo HTTP $code")
+                }
+                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val elevArr = JSONObject(body).optJSONArray("elevation")
+                    ?: throw IllegalStateException("Resposta Open-Meteo sem campo elevation")
+                for (i in chunk.indices) {
+                    val v = elevArr.optDouble(i)
+                    if (v.isFinite()) {
+                        cache[chunk[i].key] = v
+                        fetchedAny = true
+                    }
+                }
+            } finally {
+                conn.disconnect()
+            }
+            offset += MAX_BATCH
+        }
+
+        if (fetchedAny && cacheFile != null) {
+            val json = JSONObject()
+            cache.forEach { (k, v) -> json.put(k, v) }
+            cacheFile.writeTextAtomic(json.toString())
+        }
+
+        val updated = points.map { p ->
+            val dem = cache[cacheKey(p.latitude, p.longitude)]
+            if (dem != null) p.copy(altitudeM = dem) else p
+        }
+        RouteGeometry.recomputeSlidingSlopes(updated, RouteGeometry.SLIDING_SLOPE_MIN_DIST_M)
+    }
+}
+

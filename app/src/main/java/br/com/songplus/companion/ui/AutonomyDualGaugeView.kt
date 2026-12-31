@@ -91,6 +91,41 @@ class AutonomyDualGaugeView @JvmOverloads constructor(
         isFakeBoldText = true
     }
 
+    private var cachedCx = -1f
+    private var cachedCy = -1f
+    private var cachedRadius = -1f
+    private var cachedCharging = false
+    private var cachedEvColorEnd = ObsidianTokens.EV_CYAN
+    private var cachedFuelColorEnd = ObsidianTokens.SECONDARY
+
+    private fun ensureShaders(cx: Float, cy: Float, radius: Float) {
+        if (cx == cachedCx && cy == cachedCy && radius == cachedRadius && isCharging == cachedCharging) return
+        cachedCx = cx
+        cachedCy = cy
+        cachedRadius = radius
+        cachedCharging = isCharging
+
+        val evColorStart = if (isCharging) ObsidianTokens.PRIMARY_CONTAINER else Color.parseColor("#0284C7")
+        val evColorEnd = if (isCharging) ObsidianTokens.PRIMARY else ObsidianTokens.EV_CYAN
+        cachedEvColorEnd = evColorEnd
+        evArcPaint.shader = LinearGradient(
+            cx - radius, cy + radius * 0.6f,
+            cx - radius * 0.3f, cy - radius,
+            evColorStart, evColorEnd,
+            Shader.TileMode.CLAMP
+        )
+
+        val fuelColorStart = ObsidianTokens.SECONDARY_CONTAINER
+        val fuelColorEnd = ObsidianTokens.SECONDARY
+        cachedFuelColorEnd = fuelColorEnd
+        fuelArcPaint.shader = LinearGradient(
+            cx + radius, cy + radius * 0.6f,
+            cx + radius * 0.3f, cy - radius,
+            fuelColorStart, fuelColorEnd,
+            Shader.TileMode.CLAMP
+        )
+    }
+
     fun setLevels(
         evPercent: Float,
         fuelPercent: Float,
@@ -167,36 +202,24 @@ class AutonomyDualGaugeView @JvmOverloads constructor(
         fuelArcPaint.strokeWidth = strokeW
         glowPaint.strokeWidth = strokeW * 2.0f
 
-        // Two symmetrical wide side arcs with clean open top & bottom zones so center text never overlaps:
-        // Left (EV / Blade): starts bottom-left (142°) and sweeps clockwise upward (+104° -> 246°)
-        // Right (Fuel / Tank): starts bottom-right (38°) and sweeps counter-clockwise upward (-104° -> -66° / 294°)
         val evStart = 142f
         val maxSweep = 104f
         val fuelStart = 38f
 
-        // Subtle inner precision ring
         canvas.drawArc(innerRect, evStart, maxSweep, false, innerRingPaint)
         canvas.drawArc(innerRect, fuelStart, -maxSweep, false, innerRingPaint)
 
-        // Precision micro-ticks along both sides
         tickPaint.strokeWidth = 1.4f * density
         drawTicks(canvas, cx, cy, radius + strokeW * 0.92f, evStart, maxSweep, 10, density)
         drawTicks(canvas, cx, cy, radius + strokeW * 0.92f, fuelStart, -maxSweep, 10, density)
 
-        // Background tracks
         canvas.drawArc(arcRect, evStart, maxSweep, false, evTrackPaint)
         canvas.drawArc(arcRect, fuelStart, -maxSweep, false, fuelTrackPaint)
 
-        // EV luminous arc
+        ensureShaders(cx, cy, radius)
+
         val evSweep = maxSweep * (evPct / 100f)
-        val evColorStart = if (isCharging) ObsidianTokens.PRIMARY_CONTAINER else Color.parseColor("#0284C7")
-        val evColorEnd = if (isCharging) ObsidianTokens.PRIMARY else ObsidianTokens.EV_CYAN
-        evArcPaint.shader = LinearGradient(
-            cx - radius, cy + radius * 0.6f,
-            cx - radius * 0.3f, cy - radius,
-            evColorStart, evColorEnd,
-            Shader.TileMode.CLAMP
-        )
+        val evColorEnd = cachedEvColorEnd
         if (evSweep > 0.6f) {
             glowPaint.color = ObsidianTokens.withAlpha(evColorEnd, 0x2A)
             canvas.drawArc(arcRect, evStart, evSweep, false, glowPaint)
@@ -204,16 +227,8 @@ class AutonomyDualGaugeView @JvmOverloads constructor(
             drawTipDot(canvas, cx, cy, radius, evStart + evSweep, evColorEnd, density)
         }
 
-        // Fuel warm gold arc (Obsidian Graphite HMI secondary)
         val fuelSweep = -maxSweep * (fuelPct / 100f)
-        val fuelColorStart = ObsidianTokens.SECONDARY_CONTAINER
-        val fuelColorEnd = ObsidianTokens.SECONDARY
-        fuelArcPaint.shader = LinearGradient(
-            cx + radius, cy + radius * 0.6f,
-            cx + radius * 0.3f, cy - radius,
-            fuelColorStart, fuelColorEnd,
-            Shader.TileMode.CLAMP
-        )
+        val fuelColorEnd = cachedFuelColorEnd
         if (fuelSweep < -0.6f) {
             glowPaint.color = ObsidianTokens.withAlpha(ObsidianTokens.SECONDARY, 0x24)
             canvas.drawArc(arcRect, fuelStart, fuelSweep, false, glowPaint)
@@ -221,7 +236,6 @@ class AutonomyDualGaugeView @JvmOverloads constructor(
             drawTipDot(canvas, cx, cy, radius, fuelStart + fuelSweep, fuelColorEnd, density)
         }
 
-        // Bottom cap micro-labels (EV on left, COMB on right) aligned safely outside bottom arc caps
         capLabelPaint.textSize = 9.0f * density
         val labelY = cy + radius * 0.88f
         capLabelPaint.color = evColorEnd

@@ -968,12 +968,28 @@ object AdbWindowTool {
         return if (shellOk) "OK_AM_STACK_RESIZE" else dockedRes
     }
 
-    private fun runShellCommand(cmd: String): Boolean {
+    private fun runShellCommand(cmd: String, timeoutMs: Long = 5_000L): Boolean {
         return runCatching {
             val proc = Runtime.getRuntime().exec(arrayOf("sh", "-c", cmd))
-            val out = proc.inputStream.bufferedReader().readText()
-            val err = proc.errorStream.bufferedReader().readText()
-            val exit = proc.waitFor()
+            val outBuf = StringBuilder()
+            val errBuf = StringBuilder()
+            val outReader = Thread {
+                runCatching { outBuf.append(proc.inputStream.bufferedReader().readText()) }
+            }.apply { isDaemon = true; start() }
+            val errReader = Thread {
+                runCatching { errBuf.append(proc.errorStream.bufferedReader().readText()) }
+            }.apply { isDaemon = true; start() }
+
+            val finished = proc.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+                return false
+            }
+            outReader.join(500L)
+            errReader.join(500L)
+            val out = outBuf.toString()
+            val err = errBuf.toString()
+            val exit = proc.exitValue()
             exit == 0 && !out.contains("Exception") && !err.contains("Exception") && !err.contains("Error")
         }.getOrDefault(false)
     }

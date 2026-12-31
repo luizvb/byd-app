@@ -18,6 +18,11 @@ class RouteRepository(private val rootDir: File) {
     constructor(context: Context) : this(File(context.filesDir, "routes"))
 
     private val indexFile: File get() = File(rootDir, "index.json")
+    val elevationCacheFile: File get() = File(rootDir, "elevation_cache.json")
+
+    private var cachedSessions: MutableList<RouteSession>? = null
+    private var lastIndexWriteMs: Long = 0L
+    private var indexDirty: Boolean = false
 
     init {
         if (!rootDir.exists()) rootDir.mkdirs()
@@ -25,13 +30,19 @@ class RouteRepository(private val rootDir: File) {
 
     @Synchronized
     fun listSessions(): MutableList<RouteSession> {
-        if (!indexFile.exists()) return mutableListOf()
-        return runCatching {
+        cachedSessions?.let { return it.toMutableList() }
+        if (!indexFile.exists()) {
+            cachedSessions = mutableListOf()
+            return mutableListOf()
+        }
+        val loaded = runCatching {
             val arr = JSONArray(indexFile.readText(Charsets.UTF_8))
             MutableList(arr.length()) { RouteSession.fromJson(arr.getJSONObject(it)) }
                 .sortedByDescending { it.startedAtMs }
                 .toMutableList()
         }.getOrElse { mutableListOf() }
+        cachedSessions = loaded.toMutableList()
+        return loaded
     }
 
     @Synchronized
@@ -62,17 +73,32 @@ class RouteRepository(private val rootDir: File) {
     }
 
     @Synchronized
-    fun appendPoint(sessionId: String, point: RoutePoint, updatedSession: RouteSession? = null) {
+    fun appendPoint(
+        sessionId: String,
+        point: RoutePoint,
+        updatedSession: RouteSession? = null,
+        debounceIndexMs: Long = 0L
+    ) {
         if (!rootDir.exists()) rootDir.mkdirs()
         val file = pointsFile(sessionId)
         file.appendText(point.toJson().toString() + "\n", Charsets.UTF_8)
         if (updatedSession != null) {
-            upsertSession(updatedSession)
+            upsertSessionInternal(updatedSession, forceFlush = debounceIndexMs <= 0L, minIntervalMs = debounceIndexMs)
         }
     }
 
     @Synchronized
     fun upsertSession(session: RouteSession) {
+        upsertSessionInternal(session, forceFlush = true, minIntervalMs = 0L)
+    }
+
+    @Synchronized
+    fun flushIndex() {
+        if (!indexDirty) return
+        cachedSessions?.let { saveIndex(it.sortedByDescending { s -> s.startedAtMs }) }
+    }
+
+    private fun upsertSessionInternal(session: RouteSession, forceFlush: Boolean, minIntervalMs: Long) {
         val all = listSessions()
         val idx = all.indexOfFirst { it.id == session.id }
         if (idx >= 0) {
@@ -80,7 +106,24 @@ class RouteRepository(private val rootDir: File) {
         } else {
             all.add(0, session)
         }
-        saveIndex(all.sortedByDescending { it.startedAtMs })
+        val sorted = all.sortedByDescending { it.startedAtMs }.toMutableList()
+        cachedSessions = sorted
+        indexDirty = true
+        val now = System.currentTimeMillis()
+        if (forceFlush || minIntervalMs <= 0L || (now - lastIndexWriteMs >= minIntervalMs)) {
+            saveIndex(sorted)
+        }
+    }
+
+    @Synchronized
+    fun replaceSessionPoints(sessionId: String, points: List<RoutePoint>): RouteSession? {
+        val existing = getSession(sessionId) ?: return null
+        val sb = StringBuilder(points.size * 180)
+        points.forEach { sb.append(it.toJson().toString()).append('\n') }
+        pointsFile(sessionId).writeTextAtomic(sb.toString())
+        val updated = RouteGeometry.computeSessionStats(existing, points)
+        upsertSession(updated)
+        return updated
     }
 
     @Synchronized
@@ -151,7 +194,18 @@ class RouteRepository(private val rootDir: File) {
         val dir = File(rootDir, "exports").apply { if (!exists()) mkdirs() }
         val safeName = session.id.take(8)
         val file = File(dir, "rota_$safeName.gpx")
-        file.writeText(RouteGeometry.exportToGpx(session, points), Charsets.UTF_8)
+        file.writeTextAtomic(RouteGeometry.exportToGpx(session, points))
+        return file
+    }
+
+    @Synchronized
+    fun exportGeoJsonFile(sessionId: String): File? {
+        val session = getSession(sessionId) ?: return null
+        val points = loadPoints(sessionId)
+        val dir = File(rootDir, "exports").apply { if (!exists()) mkdirs() }
+        val safeName = session.id.take(8)
+        val file = File(dir, "rota_$safeName.geojson")
+        file.writeTextAtomic(RouteGeometry.exportToGeoJson(session, points))
         return file
     }
 
@@ -162,7 +216,7 @@ class RouteRepository(private val rootDir: File) {
         val dir = File(rootDir, "exports").apply { if (!exists()) mkdirs() }
         val safeName = session.id.take(8)
         val file = File(dir, "rota_$safeName.json")
-        file.writeText(RouteGeometry.exportToJson(session, points), Charsets.UTF_8)
+        file.writeTextAtomic(RouteGeometry.exportToJson(session, points))
         return file
     }
 
@@ -172,6 +226,10 @@ class RouteRepository(private val rootDir: File) {
         if (!rootDir.exists()) rootDir.mkdirs()
         val arr = JSONArray()
         sessions.forEach { arr.put(it.toJson()) }
-        indexFile.writeText(arr.toString(), Charsets.UTF_8)
+        indexFile.writeTextAtomic(arr.toString())
+        cachedSessions = sessions.toMutableList()
+        lastIndexWriteMs = System.currentTimeMillis()
+        indexDirty = false
     }
 }
+

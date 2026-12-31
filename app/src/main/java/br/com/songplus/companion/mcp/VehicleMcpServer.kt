@@ -17,6 +17,12 @@ import org.json.JSONObject
  * Safety policies (Park-gear enforcement & two-step confirmation for sensitive actions)
  * are enforced server-side here rather than relying solely on the LLM prompt.
  */
+data class McpHttpRpcResult(
+    val statusCode: Int,
+    val body: String?,
+    val protocolVersion: String = VehicleMcpServer.PROTOCOL_VERSION
+)
+
 class VehicleMcpServer(
     private val serverName: String = "songplus-companion-mcp",
     private val serverVersion: String = BuildConfig.VERSION_NAME,
@@ -27,11 +33,60 @@ class VehicleMcpServer(
 ) {
     companion object {
         const val PROTOCOL_VERSION = "2025-11-25"
+        val SUPPORTED_PROTOCOL_VERSIONS: List<String> = listOf(
+            "2025-11-25",
+            "2025-06-18",
+            "2025-03-26"
+        )
         const val JSONRPC_PARSE_ERROR = -32700
         const val JSONRPC_INVALID_REQUEST = -32600
         const val JSONRPC_METHOD_NOT_FOUND = -32601
         const val JSONRPC_INVALID_PARAMS = -32602
         const val JSONRPC_INTERNAL_ERROR = -32603
+
+        /** Negotiates the highest mutually supported MCP protocol version. */
+        fun negotiateProtocolVersion(requested: String?): String {
+            val clean = requested?.trim().orEmpty()
+            return if (clean in SUPPORTED_PROTOCOL_VERSIONS) clean else PROTOCOL_VERSION
+        }
+
+        /**
+         * Validates `MCP-Protocol-Version` HTTP header per MCP 2025-11-25 Streamable HTTP spec.
+         * Absent header stays allowed for backwards compatibility (assumed `2025-03-26`).
+         */
+        fun isValidProtocolVersionHeader(headerValue: String?): Boolean {
+            val clean = headerValue?.trim().orEmpty()
+            return clean.isEmpty() || clean in SUPPORTED_PROTOCOL_VERSIONS
+        }
+
+        /**
+         * Validates `Origin` header to mitigate DNS rebinding attacks (MCP 2025-11-25 MUST return 403).
+         * Non-browser MCP clients omit `Origin`, which is allowed. Present origins must be loopback,
+         * private RFC1918/Tailscale CGNAT LAN, or explicitly listed in [allowedHosts].
+         */
+        fun isAllowedOrigin(originHeader: String?, allowedHosts: Set<String> = emptySet()): Boolean {
+            val raw = originHeader?.trim().orEmpty()
+            if (raw.isEmpty()) return true
+            if (raw.equals("null", ignoreCase = true)) return false
+            val uri = runCatching { java.net.URI(raw) }.getOrNull() ?: return false
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            if (scheme != "http" && scheme != "https") return false
+            val host = uri.host?.lowercase()?.trim('[', ']') ?: return false
+            if (host == "localhost" || host == "127.0.0.1" || host == "::1") return true
+            if (allowedHosts.any { it.equals(host, ignoreCase = true) }) return true
+            return isPrivateOrCgnatIpv4(host)
+        }
+
+        private fun isPrivateOrCgnatIpv4(host: String): Boolean {
+            val parts = host.split('.')
+            if (parts.size != 4) return false
+            val o = parts.map { it.toIntOrNull() ?: return false }
+            if (o.any { it !in 0..255 }) return false
+            return o[0] == 10 ||
+                (o[0] == 172 && o[1] in 16..31) ||
+                (o[0] == 192 && o[1] == 168) ||
+                (o[0] == 100 && o[1] in 64..127)
+        }
     }
 
     private val tools = LinkedHashMap<String, McpToolDefinition>()
@@ -55,6 +110,8 @@ class VehicleMcpServer(
     fun registerResources(list: Iterable<McpResourceDefinition>) {
         list.forEach { registerResource(it) }
     }
+
+    fun getTool(name: String): McpToolDefinition? = tools[name]
 
     fun listTools(): List<McpToolDefinition> = tools.values.toList()
 
@@ -123,6 +180,45 @@ class VehicleMcpServer(
     }
 
     /**
+     * Full Streamable HTTP handler enforcing `Origin` (403) and `MCP-Protocol-Version` (400)
+     * per MCP 2025-11-25 before delegating to [handleJsonRpc].
+     */
+    suspend fun handleHttpJsonRpc(
+        rawJson: String,
+        originHeader: String? = null,
+        protocolVersionHeader: String? = null,
+        allowedHosts: Set<String> = emptySet(),
+        source: String = "http_mcp"
+    ): McpHttpRpcResult {
+        if (!isAllowedOrigin(originHeader, allowedHosts)) {
+            return McpHttpRpcResult(
+                statusCode = 403,
+                body = jsonRpcError(JSONObject.NULL, JSONRPC_INVALID_REQUEST, "Header Origin inválido (bloqueio DNS rebinding).").toString()
+            )
+        }
+        if (!isValidProtocolVersionHeader(protocolVersionHeader)) {
+            return McpHttpRpcResult(
+                statusCode = 400,
+                body = jsonRpcError(
+                    JSONObject.NULL,
+                    JSONRPC_INVALID_REQUEST,
+                    "MCP-Protocol-Version não suportada: '${protocolVersionHeader?.trim()}'. Use ${SUPPORTED_PROTOCOL_VERSIONS.joinToString(", ")}."
+                ).toString()
+            )
+        }
+        val effectiveVersion = protocolVersionHeader?.trim()?.takeIf { it.isNotEmpty() } ?: "2025-03-26"
+        val rpcBody = handleJsonRpc(rawJson, source = source)
+        return if (rpcBody == null) {
+            McpHttpRpcResult(statusCode = 202, body = null, protocolVersion = effectiveVersion)
+        } else {
+            val negotiated = runCatching {
+                JSONObject(rpcBody).optJSONObject("result")?.optString("protocolVersion", "")?.takeIf { it.isNotEmpty() }
+            }.getOrNull() ?: effectiveVersion
+            McpHttpRpcResult(statusCode = 200, body = rpcBody, protocolVersion = negotiated)
+        }
+    }
+
+    /**
      * Handles a raw JSON-RPC 2.0 request string for MCP Streamable HTTP (`POST /mcp`).
      * Returns `null` for notifications (requests without `id`), signaling HTTP 202 Accepted.
      */
@@ -155,8 +251,10 @@ class VehicleMcpServer(
         val response = try {
             when (method) {
                 "initialize" -> {
+                    val requestedVersion = params.optString("protocolVersion", "")
+                    val negotiatedVersion = negotiateProtocolVersion(requestedVersion)
                     val result = JSONObject().apply {
-                        put("protocolVersion", PROTOCOL_VERSION)
+                        put("protocolVersion", negotiatedVersion)
                         put(
                             "capabilities",
                             JSONObject().apply {

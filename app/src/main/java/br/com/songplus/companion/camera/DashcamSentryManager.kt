@@ -71,6 +71,19 @@ class DashcamSentryManager(
     private val loopDir = File(baseDir, "loop").apply { mkdirs() }
     private val sentryDir = File(baseDir, "sentry").apply { mkdirs() }
 
+    private val mp4InfoCache = java.util.concurrent.ConcurrentHashMap<String, CachedMp4Info>()
+
+    private data class CachedMp4Info(
+        val sizeBytes: Long,
+        val lastModifiedMs: Long,
+        val info: Mp4Validator.Mp4Info
+    )
+
+    fun invalidateCache(path: String? = null) {
+        if (path == null) mp4InfoCache.clear() else mp4InfoCache.remove(path)
+    }
+
+    @Deprecated("Parked Sentry mode was retired in commit 625b738; kept for legacy SongPlusV2FeaturesTest.")
     fun shouldPauseForLowBattery(socPercent: Int): Boolean {
         return socPercent <= prefs.sentryMinBatteryPercent
     }
@@ -152,6 +165,7 @@ class DashcamSentryManager(
         val file = allocateClipFile(isSentry, label)
         if (payloadBytes.isNotEmpty()) {
             file.writeBytes(payloadBytes)
+            invalidateCache(file.absolutePath)
         }
         return file
     }
@@ -166,12 +180,23 @@ class DashcamSentryManager(
     }
 
     /**
-     * Copies a loop clip into `sentry/` atomically so the ring-buffer quota pruner protects it.
+     * Protects a loop clip into `sentry/` using a zero-copy hard link (`Os.link`) when supported
+     * by the filesystem, falling back to an atomic copy + rename if hard linking fails.
+     * Keeps [sourceFile] intact so existing callers remain unaffected while avoiding doubled disk usage.
      */
     fun promoteClipToSentry(sourceFile: File, label: String = "event"): File? {
         if (!sourceFile.isFile || sourceFile.length() <= 0L) return null
         if (Mp4Validator.isTempOrIncompleteName(sourceFile.name)) return null
         val dest = allocateClipFile(isSentry = true, label = label)
+        val hardLinked = runCatching {
+            android.system.Os.link(sourceFile.absolutePath, dest.absolutePath)
+            dest.isFile && dest.length() == sourceFile.length()
+        }.getOrDefault(false)
+        if (hardLinked) {
+            invalidateCache(dest.absolutePath)
+            return dest
+        }
+        runCatching { if (dest.exists()) dest.delete() }
         val tmp = Mp4Validator.tempFileFor(dest)
         return runCatching {
             sourceFile.copyTo(tmp, overwrite = true)
@@ -179,24 +204,26 @@ class DashcamSentryManager(
                 runCatching { tmp.delete() }
                 return@runCatching null
             }
-            if (tmp.renameTo(dest)) {
+            val result = if (tmp.renameTo(dest)) {
                 dest
             } else {
                 tmp.copyTo(dest, overwrite = true)
                 runCatching { tmp.delete() }
                 dest.takeIf { it.isFile && it.length() == sourceFile.length() }
             }
+            if (result != null) invalidateCache(result.absolutePath)
+            result
         }.onFailure {
             runCatching { tmp.delete() }
         }.getOrNull()
     }
 
-    fun isValidPlayableMp4(file: File): Boolean = Mp4Validator.isPlayableMp4(file)
+    fun isValidPlayableMp4(file: File): Boolean = inspectCached(file).isValid && !Mp4Validator.isTempOrIncompleteName(file.name)
 
     fun latestLoopClip(): File? {
         val candidates = loopDir.listFiles()?.filter { isListableClipFile(it) }.orEmpty()
         if (candidates.isEmpty()) return null
-        return candidates.filter { Mp4Validator.isPlayableMp4(it) }.maxByOrNull { it.lastModified() }
+        return candidates.filter { isValidPlayableMp4(it) }.maxByOrNull { it.lastModified() }
             ?: candidates.maxByOrNull { it.lastModified() }
     }
 
@@ -222,7 +249,9 @@ class DashcamSentryManager(
         val target = runCatching { File(path).canonicalFile }.getOrNull() ?: return false
         val root = runCatching { baseDir.canonicalFile }.getOrNull() ?: return false
         if (!target.path.startsWith(root.path + File.separator)) return false
-        return target.isFile && target.delete()
+        val deleted = target.isFile && target.delete()
+        if (deleted) invalidateCache(target.absolutePath)
+        return deleted
     }
 
     /**
@@ -243,19 +272,22 @@ class DashcamSentryManager(
                 }
             }
         }
+        mp4InfoCache.clear()
         return deletedCount to freedBytes
     }
 
     /**
-     * Removes orphaned `.tmp`/`.part` files older than [maxAgeMs] and 0-byte `.mp4` files,
-     * skipping any canonical path listed in [excludePaths] (e.g. an actively recording segment).
+     * Recovers any valid fragmented MP4 `.tmp` recordings (`ftyp` + `moov` + `moof` + `mdat`)
+     * left behind after an abrupt shutdown, and deletes stale non-recoverable `.tmp`/`.part` or
+     * 0-byte `.mp4` files, skipping active canonical paths listed in [excludePaths].
      */
-    fun cleanupStaleTempFiles(
+    fun recoverOrCleanupTempFiles(
         maxAgeMs: Long = 3_600_000L,
         excludePaths: Set<String> = emptySet(),
         nowMs: Long = System.currentTimeMillis()
-    ): Int {
+    ): Pair<Int, Int> {
         val excluded = excludePaths.mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }.toSet()
+        var recovered = 0
         var deleted = 0
         listOf(loopDir, sentryDir).forEach { dir ->
             dir.listFiles()?.forEach files@{ file ->
@@ -263,27 +295,57 @@ class DashcamSentryManager(
                 val canonical = runCatching { file.canonicalPath }.getOrNull() ?: return@files
                 if (canonical in excluded) return@files
                 val isTemp = Mp4Validator.isTempOrIncompleteName(file.name)
+                if (isTemp && Mp4Validator.isRecoverableFmp4(file)) {
+                    val finalName = file.name.replace(Regex("\\.(tmp|part)$", RegexOption.IGNORE_CASE), "")
+                    if (finalName.endsWith(".mp4", ignoreCase = true)) {
+                        val target = File(dir, finalName)
+                        if (!target.exists() && file.renameTo(target)) {
+                            invalidateCache(target.absolutePath)
+                            recovered++
+                            return@files
+                        }
+                    }
+                }
                 val isEmptyMp4 = file.name.endsWith(".mp4", ignoreCase = true) && file.length() <= 0L
                 val isStale = (nowMs - file.lastModified()) >= maxAgeMs
                 if ((isTemp && isStale) || isEmptyMp4) {
                     if (runCatching { file.delete() }.getOrDefault(false)) {
+                        invalidateCache(file.absolutePath)
                         deleted++
                     }
                 }
             }
         }
-        return deleted
+        return recovered to deleted
+    }
+
+    /** Backwards-compatible wrapper returning deleted count after attempting fMP4 recovery first. */
+    fun cleanupStaleTempFiles(
+        maxAgeMs: Long = 3_600_000L,
+        excludePaths: Set<String> = emptySet(),
+        nowMs: Long = System.currentTimeMillis()
+    ): Int = recoverOrCleanupTempFiles(maxAgeMs, excludePaths, nowMs).second
+
+    /** Hook for `ACTION_SHUTDOWN` / emergency flush: attempts to recover active fMP4 `.tmp` files. */
+    fun finalizeAndFlushQuickly(excludePaths: Set<String> = emptySet()): Int {
+        return recoverOrCleanupTempFiles(maxAgeMs = Long.MAX_VALUE, excludePaths = excludePaths).first
     }
 
     fun totalStorageBytes(): Long = listClips().sumOf { it.sizeBytes }
 
     fun listClips(): List<ClipItem> {
+        val seen = HashSet<String>()
         val loops = loopDir.listFiles()?.filter { isListableClipFile(it) }?.map {
+            seen.add(it.absolutePath)
             toClipItem(it, isSentry = false)
         }.orEmpty()
         val sentries = sentryDir.listFiles()?.filter { isListableClipFile(it) }?.map {
+            seen.add(it.absolutePath)
             toClipItem(it, isSentry = true)
         }.orEmpty()
+        if (mp4InfoCache.size > seen.size + 16) {
+            mp4InfoCache.keys.retainAll(seen)
+        }
         return (sentries + loops).sortedByDescending { it.timestampMs }
     }
 
@@ -296,8 +358,21 @@ class DashcamSentryManager(
             !Mp4Validator.isTempOrIncompleteName(file.name) &&
             file.length() > 0L
 
-    private fun toClipItem(file: File, isSentry: Boolean): ClipItem {
+    private fun inspectCached(file: File): Mp4Validator.Mp4Info {
+        val path = file.absolutePath
+        val size = file.length()
+        val mod = file.lastModified()
+        val cached = mp4InfoCache[path]
+        if (cached != null && cached.sizeBytes == size && cached.lastModifiedMs == mod) {
+            return cached.info
+        }
         val info = Mp4Validator.inspect(file)
+        mp4InfoCache[path] = CachedMp4Info(size, mod, info)
+        return info
+    }
+
+    private fun toClipItem(file: File, isSentry: Boolean): ClipItem {
+        val info = inspectCached(file)
         return ClipItem(
             name = file.name,
             path = file.absolutePath,
@@ -315,36 +390,47 @@ class DashcamSentryManager(
     }
 
     /**
-     * Deletes oldest unlocked loop clips first until total clip storage <= [maxStorageMb].
-     * Preserves locked Sentry clips unless all loop clips are gone and storage still exceeds limit.
+     * Deletes oldest unlocked loop clips until loop storage fits within [maxStorageMb],
+     * preserving protected clips under a separate protected quota (`maxProtectedMb`).
      */
-    fun pruneOldClips(maxStorageMb: Int = prefs.dashcamMaxStorageMb): Int {
-        val maxBytes = maxStorageMb.toLong().coerceAtLeast(1L) * 1024L * 1024L
-        return pruneOldClipsBytes(maxBytes)
+    fun pruneOldClips(
+        maxStorageMb: Int = prefs.dashcamMaxStorageMb,
+        maxProtectedMb: Int = maxOf(maxStorageMb, DEFAULT_MIN_PROTECTED_QUOTA_MB)
+    ): Int {
+        val maxLoopBytes = maxStorageMb.toLong().coerceAtLeast(1L) * 1024L * 1024L
+        val maxProtectedBytes = maxProtectedMb.toLong().coerceAtLeast(1L) * 1024L * 1024L
+        return pruneOldClipsBytes(maxBytes = maxLoopBytes, maxProtectedBytes = maxProtectedBytes)
     }
 
-    fun pruneOldClipsBytes(maxBytes: Long): Int {
-        val all = listClips().toMutableList()
+    fun pruneOldClipsBytes(
+        maxBytes: Long,
+        maxProtectedBytes: Long = maxOf(maxBytes, DEFAULT_MIN_PROTECTED_QUOTA_BYTES)
+    ): Int {
+        val all = listClips()
+        val loops = all.filter { !it.isSentry }.sortedBy { it.timestampMs }
+        val sentries = all.filter { it.isSentry }.sortedBy { it.timestampMs }
         var total = all.sumOf { it.sizeBytes }
+        var protectedTotal = sentries.sumOf { it.sizeBytes }
         var deleted = 0
 
-        val oldLoops = all.filter { !it.isSentry }.sortedBy { it.timestampMs }
-        for (clip in oldLoops) {
+        for (clip in loops) {
             if (total <= maxBytes) break
             val f = File(clip.path)
             if (f.delete()) {
+                invalidateCache(clip.path)
                 total -= clip.sizeBytes
                 deleted++
             }
         }
 
-        if (total > maxBytes) {
-            val oldSentries = all.filter { it.isSentry }.sortedBy { it.timestampMs }
-            for (clip in oldSentries) {
-                if (total <= maxBytes) break
+        // Protected clips have their own quota and are only pruned if they exceed maxProtectedBytes.
+        if (protectedTotal > maxProtectedBytes) {
+            for (clip in sentries) {
+                if (protectedTotal <= maxProtectedBytes) break
                 val f = File(clip.path)
                 if (f.delete()) {
-                    total -= clip.sizeBytes
+                    invalidateCache(clip.path)
+                    protectedTotal -= clip.sizeBytes
                     deleted++
                 }
             }
@@ -353,6 +439,7 @@ class DashcamSentryManager(
         return deleted
     }
 
+    @Deprecated("Parked Sentry mode was retired in commit 625b738; kept for legacy SongPlusV2FeaturesTest.")
     fun handleMotionFrame(
         prev: ByteArray,
         curr: ByteArray,
@@ -375,6 +462,8 @@ class DashcamSentryManager(
 
     companion object {
         const val LENS_AVM = -100
+        const val DEFAULT_MIN_PROTECTED_QUOTA_MB = 1024
+        const val DEFAULT_MIN_PROTECTED_QUOTA_BYTES = DEFAULT_MIN_PROTECTED_QUOTA_MB.toLong() * 1024L * 1024L
 
         /**
          * Picks the best practical MP4 video size <= 1280x720 (preferred for DiLink 3.0 stability & storage).

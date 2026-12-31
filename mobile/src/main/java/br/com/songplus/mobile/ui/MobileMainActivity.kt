@@ -3,8 +3,8 @@ package br.com.songplus.mobile.ui
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.EditText
 import android.widget.Toast
@@ -16,6 +16,7 @@ import br.com.songplus.mobile.R
 import br.com.songplus.mobile.alerts.VehicleAlertNotifier
 import br.com.songplus.mobile.data.CarSyncBundle
 import br.com.songplus.mobile.data.ClipItem
+import br.com.songplus.mobile.data.ConnectionHealth
 import br.com.songplus.mobile.data.ConnectionMode
 import br.com.songplus.mobile.data.DemoDataFactory
 import br.com.songplus.mobile.data.MobileCacheRepository
@@ -23,6 +24,8 @@ import br.com.songplus.mobile.data.MobilePrefs
 import br.com.songplus.mobile.data.PairingConfig
 import br.com.songplus.mobile.data.RoutePointItem
 import br.com.songplus.mobile.data.RouteSessionItem
+import br.com.songplus.mobile.data.VehicleStatus
+import br.com.songplus.mobile.data.formatRelativeAgePt
 import br.com.songplus.mobile.databinding.ActivityMobileMainBinding
 import br.com.songplus.mobile.export.MobileExportManager
 import br.com.songplus.mobile.net.CarRemoteClient
@@ -49,7 +52,10 @@ class MobileMainActivity : AppCompatActivity() {
     private lateinit var controlsCtrl: ControlsTabController
     private lateinit var optionsCtrl: ExportOptionsTabController
 
-    private var currentBundle: CarSyncBundle = DemoDataFactory.buildInitialBundle()
+    private var currentBundle: CarSyncBundle = emptyOfflineBundle()
+    private var lastBundleFromCache: Boolean = false
+    private var lastSyncError: String? = null
+    private var commandInFlight: Boolean = false
     private var autoSyncJob: Job? = null
     private var camRefreshJob: Job? = null
     private var pendingSaveContent: ByteArray? = null
@@ -83,19 +89,26 @@ class MobileMainActivity : AppCompatActivity() {
         exportManager = MobileExportManager(this)
         alertNotifier = VehicleAlertNotifier(this, prefs)
 
-        // Load cached bundle or demo immediately so UI never starts blank
-        currentBundle = if (prefs.connectionMode == ConnectionMode.DEMO) {
-            DemoDataFactory.buildInitialBundle()
+        // Never masquerade demo telemetry as real car data outside DEMO mode
+        if (prefs.connectionMode == ConnectionMode.DEMO) {
+            currentBundle = DemoDataFactory.buildInitialBundle()
+            lastBundleFromCache = false
         } else {
-            cacheRepo.loadBundle() ?: DemoDataFactory.buildInitialBundle()
+            val cached = cacheRepo.loadBundle()
+            currentBundle = cached ?: emptyOfflineBundle()
+            lastBundleFromCache = cached != null
         }
 
         setupControllers()
         setupBottomNav()
-        binding.btnTopRefresh.setOnClickListener { refreshNow(userInitiated = true) }
+        binding.btnTopRefresh.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            refreshNow(userInitiated = true)
+        }
+        binding.tvTopBanner.setOnClickListener { selectTab(R.id.nav_options) }
 
         handlePairingIntent(intent)
-        renderAll(currentBundle, isFromCache = false)
+        renderAll(currentBundle, isFromCache = lastBundleFromCache)
         optionsCtrl.setCacheText(cacheRepo.cacheSummary())
 
         if (prefs.connectionMode != ConnectionMode.DEMO) {
@@ -112,8 +125,11 @@ class MobileMainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         startAutoSyncIfNeeded()
+        updateTopHeader(currentBundle, lastBundleFromCache)
         if (activeTabId == R.id.nav_cameras && prefs.cameraAutoRefreshEnabled) {
             startCameraAutoRefresh()
+        } else {
+            camRefreshJob?.cancel()
         }
     }
 
@@ -200,8 +216,20 @@ class MobileMainActivity : AppCompatActivity() {
             binding = binding.tabOptions,
             prefs = prefs,
             onModeChanged = {
+                lastSyncError = null
+                if (prefs.connectionMode == ConnectionMode.DEMO) {
+                    currentBundle = DemoDataFactory.buildInitialBundle()
+                    lastBundleFromCache = false
+                } else {
+                    val cached = cacheRepo.loadBundle()
+                    currentBundle = cached ?: emptyOfflineBundle()
+                    lastBundleFromCache = cached != null
+                }
                 startAutoSyncIfNeeded()
-                updateTopHeader(currentBundle, isFromCache = false)
+                renderAll(currentBundle, isFromCache = lastBundleFromCache)
+                if (prefs.connectionMode != ConnectionMode.DEMO) {
+                    refreshNow(userInitiated = false)
+                }
             },
             onTestConnection = {
                 optionsCtrl.setStatusText("Testando conexão...")
@@ -229,7 +257,7 @@ class MobileMainActivity : AppCompatActivity() {
             onExportSummaryTxt = { promptExportSummaryTxt() },
             onExportRouteGpx = { promptExportRouteSelection() },
             onExportSnapshotJpg = { promptExportSnapshotJpg() },
-            onUnitsChanged = { renderAll(currentBundle, isFromCache = false) },
+            onUnitsChanged = { renderAll(currentBundle, isFromCache = lastBundleFromCache) },
             onClearCache = {
                 cacheRepo.clearCache()
                 optionsCtrl.setCacheText(cacheRepo.cacheSummary())
@@ -272,13 +300,47 @@ class MobileMainActivity : AppCompatActivity() {
 
     private fun handlePairingIntent(intent: Intent?) {
         val data = intent?.dataString ?: return
-        val cfg = PairingConfig.parse(data) ?: return
-        prefs.applyPairing(cfg)
-        optionsCtrl.syncFromPrefs()
-        optionsCtrl.setStatusText("Pareado com sucesso! Conectando em ${cfg.mode.labelPt}...")
-        toast("Carro pareado (${cfg.mode.labelPt})!")
-        startAutoSyncIfNeeded()
-        refreshNow(userInitiated = true)
+        val cfg = PairingConfig.parse(data)
+        if (cfg == null) {
+            toast("Link de pareamento inválido ou incompleto.")
+            return
+        }
+        confirmAndApplyPairing(cfg, sourceLabel = "Link externo (songplus://pair)")
+    }
+
+    private fun confirmAndApplyPairing(cfg: PairingConfig, sourceLabel: String) {
+        val targetUrl = when (cfg.mode) {
+            ConnectionMode.CLOUD_RELAY -> cfg.cloudUrl.ifBlank { "(não informada)" }
+            ConnectionMode.DIRECT_HTTP -> cfg.directUrl.ifBlank { "(não informada)" }
+            ConnectionMode.DEMO -> "Modo Demo local"
+        }
+        val tokenInfo = if (cfg.token.isNotBlank()) "Presente (mascarado)" else "Nenhum"
+        val carName = cfg.vehicleName.ifBlank { "BYD Song Plus DM-i" }
+        val msg = buildString {
+            appendLine("Origem: $sourceLabel")
+            appendLine("Veículo: $carName")
+            appendLine("Modo: ${cfg.mode.labelPt}")
+            appendLine("Endpoint: $targetUrl")
+            appendLine("Token de API: $tokenInfo")
+            appendLine()
+            append("Isso substituirá as configurações atuais de conexão e token.")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Confirmar Pareamento?")
+            .setMessage(msg)
+            .setPositiveButton("Parear e conectar") { _, _ ->
+                prefs.applyPairing(cfg)
+                lastSyncError = null
+                optionsCtrl.syncFromPrefs()
+                optionsCtrl.setStatusText("Pareado! Conectando em ${cfg.mode.labelPt}...")
+                toast("Carro pareado (${cfg.mode.labelPt})!")
+                startAutoSyncIfNeeded()
+                refreshNow(userInitiated = true)
+            }
+            .setNegativeButton("Cancelar") { _, _ ->
+                toast("Pareamento cancelado.")
+            }
+            .show()
     }
 
     private fun showPairingDialog() {
@@ -289,22 +351,19 @@ class MobileMainActivity : AppCompatActivity() {
             if (clipText.startsWith("songplus://", true) || clipText.startsWith("http", true)) {
                 setText(clipText)
             }
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#75777D"))
+            setTextColor(ObsidianTokens.ON_SURFACE)
+            setHintTextColor(ObsidianTokens.OUTLINE)
         }
         AlertDialog.Builder(this)
             .setTitle("Parear com o Carro")
             .setMessage("No app do carro, toque em 'Parear' e cole o código ou URL abaixo:")
             .setView(input)
-            .setPositiveButton("Conectar") { _, _ ->
+            .setPositiveButton("Revisar") { _, _ ->
                 val cfg = PairingConfig.parse(input.text.toString())
                 if (cfg == null) {
                     toast("Código ou URL inválido.")
                 } else {
-                    prefs.applyPairing(cfg)
-                    optionsCtrl.syncFromPrefs()
-                    startAutoSyncIfNeeded()
-                    refreshNow(userInitiated = true)
+                    confirmAndApplyPairing(cfg, sourceLabel = "Entrada manual / área de transferência")
                 }
             }
             .setNegativeButton("Cancelar", null)
@@ -312,20 +371,64 @@ class MobileMainActivity : AppCompatActivity() {
     }
 
     private fun dispatchCommand(cmd: String) {
-        controlsCtrl.showFeedback("Enviando: $cmd...")
+        if (commandInFlight) {
+            toast("Aguarde o comando anterior concluir...")
+            return
+        }
+        val confirmMeta = sensitiveCommandPrompt(cmd)
+        if (confirmMeta != null) {
+            val (title, message) = confirmMeta
+            AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton("Confirmar") { _, _ -> executeRemoteCommandNow(cmd) }
+                .setNegativeButton("Cancelar", null)
+                .show()
+            return
+        }
+        executeRemoteCommandNow(cmd)
+    }
+
+    private fun sensitiveCommandPrompt(cmd: String): Pair<String, String>? = when (cmd) {
+        "DOORS_UNLOCK" -> "Destravar portas?" to "As portas do veículo serão destravadas remotamente."
+        "TRUNK_TOGGLE" -> "Acionar porta-malas?" to "O porta-malas elétrico será aberto ou fechado remotamente."
+        "WINDOWS_OPEN_ALL" -> "Abrir todos os vidros?" to "Os 4 vidros serão completamente abertos. Confirme que o veículo está em local seguro."
+        "SUNROOF_OPEN" -> "Abrir teto solar?" to "O teto solar panorâmico será aberto remotamente. Verifique clima/chuva."
+        else -> null
+    }
+
+    private fun executeRemoteCommandNow(cmd: String) {
+        commandInFlight = true
+        homeCtrl.setBusy(true)
+        controlsCtrl.setBusy(true)
+        val pendingTxt = "Enviando: $cmd..."
+        controlsCtrl.showFeedback(pendingTxt, isPending = true)
+        homeCtrl.showActionFeedback(pendingTxt, isPending = true)
         lifecycleScope.launch {
-            remoteClient.sendVehicleCommand(cmd).fold(
-                onSuccess = { msg ->
-                    controlsCtrl.showFeedback("✓ $msg")
-                    toast(msg)
-                    refreshNow(userInitiated = false)
-                },
-                onFailure = { err ->
-                    val txt = "Erro ao enviar $cmd: ${err.message}"
-                    controlsCtrl.showFeedback("✕ $txt")
-                    toast(txt)
-                }
-            )
+            try {
+                remoteClient.sendVehicleCommand(cmd).fold(
+                    onSuccess = { msg ->
+                        val hConst = if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY
+                        window.decorView.performHapticFeedback(hConst)
+                        controlsCtrl.showFeedback("✓ $msg")
+                        homeCtrl.showActionFeedback("✓ $msg")
+                        toast(msg)
+                        refreshNow(userInitiated = false)
+                    },
+                    onFailure = { err ->
+                        val hConst = if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
+                        window.decorView.performHapticFeedback(hConst)
+                        val txt = "Erro ao enviar $cmd: ${err.message}"
+                        controlsCtrl.showFeedback("✕ $txt", isError = true)
+                        homeCtrl.showActionFeedback("✕ $txt", isError = true)
+                        toast(txt)
+                    }
+                )
+            } finally {
+                commandInFlight = false
+                homeCtrl.setBusy(false)
+                controlsCtrl.setBusy(false)
+            }
         }
     }
 
@@ -340,17 +443,20 @@ class MobileMainActivity : AppCompatActivity() {
                         bundle
                     }
                     currentBundle = merged
+                    lastBundleFromCache = false
+                    lastSyncError = null
                     prefs.lastSyncTimestampMs = System.currentTimeMillis()
                     if (prefs.connectionMode != ConnectionMode.DEMO) {
                         cacheRepo.saveBundle(merged)
                         alertNotifier.checkAndNotify(prev, merged)
                     }
                     renderAll(merged, isFromCache = false)
-                    optionsCtrl.setStatusText("✓ Última sincronização OK (${prefs.connectionMode.labelPt})")
+                    optionsCtrl.setStatusText("✓ Sincronizado (${prefs.connectionMode.labelPt})")
                     optionsCtrl.setCacheText(cacheRepo.cacheSummary())
                     if (userInitiated) toast("Dados atualizados!")
                 },
                 onFailure = { err ->
+                    lastSyncError = err.message ?: "sem resposta"
                     updateTopHeader(currentBundle, isFromCache = true)
                     optionsCtrl.setStatusText("✕ Offline: ${err.message}")
                     if (userInitiated) toast("Falha ao sincronizar: ${err.message}")
@@ -395,9 +501,9 @@ class MobileMainActivity : AppCompatActivity() {
 
     private fun startCameraAutoRefresh() {
         camRefreshJob?.cancel()
-        if (prefs.connectionMode == ConnectionMode.DEMO) return
+        if (!prefs.cameraAutoRefreshEnabled || prefs.connectionMode == ConnectionMode.DEMO) return
         camRefreshJob = lifecycleScope.launch {
-            while (isActive) {
+            while (isActive && prefs.cameraAutoRefreshEnabled) {
                 delay(5_000L)
                 refreshCameraFrame(userInitiated = false)
             }
@@ -412,37 +518,51 @@ class MobileMainActivity : AppCompatActivity() {
         controlsCtrl.render(bundle)
     }
 
+    private fun computeConnectionHealth(bundle: CarSyncBundle, isFromCache: Boolean): ConnectionHealth {
+        if (prefs.connectionMode == ConnectionMode.DEMO) return ConnectionHealth.DEMO
+        if (isFromCache || lastSyncError != null || bundle.syncedAtMs <= 0L) return ConnectionHealth.OFFLINE
+        val ageMs = System.currentTimeMillis() - bundle.syncedAtMs
+        return if (ageMs > STALE_THRESHOLD_MS) ConnectionHealth.STALE else ConnectionHealth.LIVE
+    }
+
     private fun updateTopHeader(bundle: CarSyncBundle, isFromCache: Boolean) {
         binding.tvTopVehicleName.text = prefs.vehicleNameOverride.ifBlank { bundle.vehicleName }
         val timeFmt = SimpleDateFormat("HH:mm", Locale("pt", "BR"))
-        val syncLabel = if (bundle.syncedAtMs > 0) timeFmt.format(Date(bundle.syncedAtMs)) else "--"
+        val ageLabel = formatRelativeAgePt(bundle.syncedAtMs)
+        val syncLabel = if (bundle.syncedAtMs > 0L) "${timeFmt.format(Date(bundle.syncedAtMs))} ($ageLabel)" else "aguardando"
         binding.tvTopGearMeta.text = "Marcha ${bundle.status.gear} · $syncLabel"
 
-        when {
-            prefs.connectionMode == ConnectionMode.DEMO -> {
-                binding.tvConnectionBadge.text = "● Modo Demo"
+        when (val health = computeConnectionHealth(bundle, isFromCache)) {
+            ConnectionHealth.DEMO -> {
+                binding.tvConnectionBadge.text = health.badgePt
                 binding.tvConnectionBadge.setBackgroundResource(R.drawable.bg_status_demo)
-                binding.tvConnectionBadge.setTextColor(Color.parseColor("#FFB95F"))
+                binding.tvConnectionBadge.setTextColor(ObsidianTokens.SECONDARY)
                 binding.tvTopBanner.visibility = View.VISIBLE
-                binding.tvTopBanner.text = "Modo Demo · Toque em Opções para conectar ao carro"
+                binding.tvTopBanner.text = "MODO DEMO · Toque aqui para parear com o carro"
             }
-            isFromCache -> {
-                binding.tvConnectionBadge.text = "● Cache Offline"
+            ConnectionHealth.OFFLINE -> {
+                binding.tvConnectionBadge.text = health.badgePt
                 binding.tvConnectionBadge.setBackgroundResource(R.drawable.bg_status_offline)
-                binding.tvConnectionBadge.setTextColor(Color.parseColor("#FB7185"))
+                binding.tvConnectionBadge.setTextColor(ObsidianTokens.ERROR)
                 binding.tvTopBanner.visibility = View.VISIBLE
-                binding.tvTopBanner.text = "Exibindo último cache salvo · Verifique a internet do carro"
+                binding.tvTopBanner.text = if (bundle.syncedAtMs > 0L) {
+                    "OFFLINE · Exibindo cache de $ageLabel · Toque para revisar conexão"
+                } else {
+                    "OFFLINE · Sem dados salvos ainda · Toque para parear ou usar Demo"
+                }
             }
-            prefs.connectionMode == ConnectionMode.CLOUD_RELAY -> {
-                binding.tvConnectionBadge.text = "● Online Nuvem"
-                binding.tvConnectionBadge.setBackgroundResource(R.drawable.bg_status_online)
-                binding.tvConnectionBadge.setTextColor(Color.parseColor("#4EDEA3"))
-                binding.tvTopBanner.visibility = View.GONE
+            ConnectionHealth.STALE -> {
+                binding.tvConnectionBadge.text = health.badgePt
+                binding.tvConnectionBadge.setBackgroundResource(R.drawable.bg_status_demo)
+                binding.tvConnectionBadge.setTextColor(ObsidianTokens.WARNING)
+                binding.tvTopBanner.visibility = View.VISIBLE
+                binding.tvTopBanner.text = "DESATUALIZADO · Última leitura $ageLabel"
             }
-            else -> {
-                binding.tvConnectionBadge.text = "● Online Direto"
+            ConnectionHealth.LIVE -> {
+                val modeTag = if (prefs.connectionMode == ConnectionMode.CLOUD_RELAY) "Nuvem" else "Direto"
+                binding.tvConnectionBadge.text = "${health.badgePt} · $modeTag"
                 binding.tvConnectionBadge.setBackgroundResource(R.drawable.bg_status_online)
-                binding.tvConnectionBadge.setTextColor(Color.parseColor("#4EDEA3"))
+                binding.tvConnectionBadge.setTextColor(ObsidianTokens.PRIMARY)
                 binding.tvTopBanner.visibility = View.GONE
             }
         }
@@ -457,13 +577,14 @@ class MobileMainActivity : AppCompatActivity() {
     }
 
     private fun downloadAndOpenClip(clip: ClipItem, shareOnly: Boolean) {
-        if (prefs.connectionMode != ConnectionMode.DIRECT_HTTP) {
-            toast("Download/reprodução de MP4 requer conexão Direta/Túnel com o carro.")
+        val dest = cacheRepo.clipCacheFile(clip.name)
+        val hasCachedFile = dest.exists() && dest.length() > 0L
+        if (!hasCachedFile && prefs.connectionMode != ConnectionMode.DIRECT_HTTP) {
+            toast("Download de MP4 requer conexão Direta/Túnel com o carro.")
             return
         }
-        val dest = cacheRepo.clipCacheFile(clip.name)
         lifecycleScope.launch {
-            if (!dest.exists() || dest.length() == 0L) {
+            if (!hasCachedFile) {
                 toast("Baixando ${clip.name}...")
                 val res = remoteClient.downloadClip(clip.name, dest)
                 if (res.isFailure) {
@@ -581,5 +702,25 @@ class MobileMainActivity : AppCompatActivity() {
 
     private fun toast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun emptyOfflineBundle(): CarSyncBundle = CarSyncBundle(
+        vehicleName = "BYD Song Plus DM-i 2024",
+        syncedAtMs = 0L,
+        status = VehicleStatus(
+            socPercent = 0,
+            socExactPercent = 0f,
+            evRangeKm = 0,
+            fuelRangeKm = 0,
+            fuelPercent = 0,
+            totalRangeKm = 0,
+            battery12vVolts = 0f,
+            telemetryLive = false,
+            lastActionStatus = "Aguardando primeira sincronização com o carro."
+        )
+    )
+
+    companion object {
+        private const val STALE_THRESHOLD_MS = 120_000L
     }
 }

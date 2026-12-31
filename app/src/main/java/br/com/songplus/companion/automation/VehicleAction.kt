@@ -3,20 +3,21 @@ package br.com.songplus.companion.automation
 enum class VehicleAction(
     val key: String,
     val label: String,
-    val requiresPark: Boolean = false
+    val requiresPark: Boolean = false,
+    val requiresParkRemotely: Boolean = requiresPark
 ) {
     // --- Carroceria: Vidros ---
     WINDOWS_OPEN_ALL("WINDOWS_OPEN_ALL", "Abrir todos os vidros", requiresPark = true),
     WINDOWS_VENT("WINDOWS_VENT", "Fresta nos vidros (15%)", requiresPark = true),
     WINDOWS_CLOSE_ALL("WINDOWS_CLOSE_ALL", "Fechar todos os vidros", requiresPark = false),
-    WINDOW_FL_TOGGLE("WINDOW_FL_TOGGLE", "Alternar vidro Diant. Esq.", requiresPark = false),
-    WINDOW_FR_TOGGLE("WINDOW_FR_TOGGLE", "Alternar vidro Diant. Dir.", requiresPark = false),
-    WINDOW_RL_TOGGLE("WINDOW_RL_TOGGLE", "Alternar vidro Tras. Esq.", requiresPark = false),
-    WINDOW_RR_TOGGLE("WINDOW_RR_TOGGLE", "Alternar vidro Tras. Dir.", requiresPark = false),
+    WINDOW_FL_TOGGLE("WINDOW_FL_TOGGLE", "Alternar vidro Diant. Esq.", requiresPark = false, requiresParkRemotely = true),
+    WINDOW_FR_TOGGLE("WINDOW_FR_TOGGLE", "Alternar vidro Diant. Dir.", requiresPark = false, requiresParkRemotely = true),
+    WINDOW_RL_TOGGLE("WINDOW_RL_TOGGLE", "Alternar vidro Tras. Esq.", requiresPark = false, requiresParkRemotely = true),
+    WINDOW_RR_TOGGLE("WINDOW_RR_TOGGLE", "Alternar vidro Tras. Dir.", requiresPark = false, requiresParkRemotely = true),
 
     // --- Teto Solar Panorâmico & Cortina ---
     SUNROOF_OPEN("SUNROOF_OPEN", "Abrir teto solar (Sky Window)", requiresPark = true),
-    SUNROOF_TILT("SUNROOF_TILT", "Bascular teto solar", requiresPark = false),
+    SUNROOF_TILT("SUNROOF_TILT", "Bascular teto solar", requiresPark = false, requiresParkRemotely = true),
     SUNROOF_CLOSE("SUNROOF_CLOSE", "Fechar teto solar", requiresPark = false),
     SUNSHADE_OPEN("SUNSHADE_OPEN", "Abrir cortina do teto", requiresPark = false),
     SUNSHADE_CLOSE("SUNSHADE_CLOSE", "Fechar cortina do teto", requiresPark = false),

@@ -123,6 +123,38 @@ class FreeformSplitManager(
     @Volatile
     private var lastStickyReapplyMs: Long = 0L
 
+    @Volatile
+    private var cachedGlobalSettingsEndpoint: String? = null
+
+    @Volatile
+    private var cachedIncludeFreeform: Boolean = false
+
+    fun resetGlobalSettingsCache() {
+        cachedGlobalSettingsEndpoint = null
+        cachedIncludeFreeform = false
+    }
+
+    private suspend fun ensureGlobalSplitSettings(host: String, port: Int, includeFreeform: Boolean) {
+        val endpoint = "$host:$port"
+        if (cachedGlobalSettingsEndpoint == endpoint && (!includeFreeform || cachedIncludeFreeform)) {
+            return
+        }
+        val cmd = if (includeFreeform) {
+            "settings put global enable_freeform_support 1; " +
+                "settings put global force_resizable_activities 1; " +
+                "settings put global development_force_resizable_activities 1; " +
+                "settings put global enable_non_resizable_multi_window 1"
+        } else {
+            "settings put global force_resizable_activities 1; " +
+                "settings put global development_force_resizable_activities 1; " +
+                "settings put global enable_non_resizable_multi_window 1"
+        }
+        if (adb.shell(cmd, host, port).isSuccess) {
+            cachedGlobalSettingsEndpoint = endpoint
+            if (includeFreeform) cachedIncludeFreeform = true
+        }
+    }
+
     // Testable timing hooks for reverse camera suspend/restore debounce
     internal var reverseExitDebounceMs: Long = 1_200L
     internal var reverseCameraMaxWaitAfterGearExitMs: Long = 6_000L
@@ -644,9 +676,7 @@ class FreeformSplitManager(
             return launchNativeSplitViaAccessibilityLocked(finalPkg1, finalPkg2, layout)
         }
 
-        adb.shell("settings put global force_resizable_activities 1", host, port)
-        adb.shell("settings put global development_force_resizable_activities 1", host, port)
-        adb.shell("settings put global enable_non_resizable_multi_window 1", host, port)
+        ensureGlobalSplitSettings(host, port, includeFreeform = false)
 
         val comp1 = resolveComponentWithAdbFallback(finalPkg1)
         val comp2 = resolveComponentWithAdbFallback(finalPkg2)
@@ -920,11 +950,8 @@ class FreeformSplitManager(
         val comp1 = resolveComponentWithAdbFallback(finalPkg1)
         val comp2 = resolveComponentWithAdbFallback(finalPkg2)
 
-        // 1. Enable Freeform + Force Resizable flags in Global settings (for ANY app)
-        adb.shell("settings put global enable_freeform_support 1", host, port)
-        adb.shell("settings put global force_resizable_activities 1", host, port)
-        adb.shell("settings put global development_force_resizable_activities 1", host, port)
-        adb.shell("settings put global enable_non_resizable_multi_window 1", host, port)
+        // 1. Enable Freeform + Force Resizable flags in Global settings (batched & cached per ADB session)
+        ensureGlobalSplitSettings(host, port, includeFreeform = true)
 
         // 2. Compute layout bounds (side-by-side, stacked, or independent custom freeform)
         val (screenW, screenH) = readScreenSize(allowAdb = true)
@@ -1509,6 +1536,13 @@ class FreeformSplitManager(
     suspend fun checkPendingReverseRestore(
         foregroundPkg: String = currentForegroundPkg,
         nowMs: Long = System.currentTimeMillis()
+    ): Boolean = mutex.withLock {
+        checkPendingReverseRestoreLocked(foregroundPkg, nowMs)
+    }
+
+    private suspend fun checkPendingReverseRestoreLocked(
+        foregroundPkg: String = currentForegroundPkg,
+        nowMs: Long = System.currentTimeMillis()
     ): Boolean {
         val fg = foregroundPkg.trim()
         if (fg.isNotBlank()) currentForegroundPkg = fg
@@ -1531,13 +1565,7 @@ class FreeformSplitManager(
             return false
         }
 
-        return mutex.withLock {
-            if (suspendedSplitForReverse == null || lastGear.equals("R", ignoreCase = true)) {
-                false
-            } else {
-                restoreSplitAfterReverseLocked().success
-            }
-        }
+        return restoreSplitAfterReverseLocked().success
     }
 
     private suspend fun suspendSplitForReverseLocked(foregroundPkg: String) {
@@ -1661,93 +1689,94 @@ class FreeformSplitManager(
         if (pkg.isBlank()) return
         currentForegroundPkg = pkg
 
-        // 1. Reverse / 360° camera entered foreground while split is active or suspended
-        if (prefs.splitAutoFullscreenOnReverse && isLikelyReverseCameraPackage(pkg)) {
-            reverseCameraPackage = pkg
-            if (activeSession != null && suspendedSplitForReverse == null) {
-                mutex.withLock {
-                    if (activeSession != null && suspendedSplitForReverse == null) {
-                        suspendSplitForReverseLocked(pkg)
-                    }
+        mutex.withLock {
+            // 1. Reverse / 360° camera entered foreground while split is active or suspended
+            if (prefs.splitAutoFullscreenOnReverse && isLikelyReverseCameraPackage(pkg)) {
+                reverseCameraPackage = pkg
+                if (activeSession != null && suspendedSplitForReverse == null) {
+                    suspendSplitForReverseLocked(pkg)
+                } else if (suspendedSplitForReverse != null) {
+                    ensureReverseCameraFullscreenLocked(pkg)
                 }
-            } else if (suspendedSplitForReverse != null) {
-                mutex.withLock { ensureReverseCameraFullscreenLocked(pkg) }
+                return@withLock
             }
-            return
-        }
 
-        // 2. If split is suspended waiting for the reverse camera to close, check restore
-        if (suspendedSplitForReverse != null) {
-            if (!lastGear.equals("R", ignoreCase = true) && pkg != reverseCameraPackage) {
-                checkPendingReverseRestore(pkg)
+            // 2. If split is suspended waiting for the reverse camera to close, check restore
+            if (suspendedSplitForReverse != null) {
+                if (!lastGear.equals("R", ignoreCase = true) && pkg != reverseCameraPackage) {
+                    checkPendingReverseRestoreLocked(pkg)
+                }
+                return@withLock
             }
-            return
-        }
 
-        val session = activeSession ?: run {
-            restoreStatusBarIfHidden()
-            return
-        }
-        val inSplit = pkg == session.app1Pkg || pkg == session.app2Pkg
-        val inSelf = pkg == context.packageName
-
-        if (!inSplit && !inSelf) {
-            restoreStatusBarIfHidden()
-            return
-        }
-
-        if (!inSplit) return
-        val now = System.currentTimeMillis()
-        if (now - lastStickyReapplyMs < 2500L) return
-
-        // Re-apply status bar overscan if user enabled it and it was previously restored
-        if (prefs.splitHideStatusBar && !statusBarHiddenBySplit) {
-            applyStatusBarHiddenIfEnabled()
-        }
-
-        if (session.mode == MODE_OVERLAY) return
-
-        val stackListRes = adb.shell("am stack list", prefs.adbHost, prefs.adbPort)
-        if (!stackListRes.isSuccess) return
-        val stackList = stackListRes.output
-
-        // If the user manually exited native split via BYD UI, clear our stale session & hide handle
-        if (session.mode == MODE_NATIVE) {
-            val s1Split = isPackageInSplitScreen(stackList, session.app1Pkg)
-            val s2Split = isPackageInSplitScreen(stackList, session.app2Pkg)
-            val anyKnownMode = readPackageWindowingMode(stackList, session.app1Pkg).isNotBlank() ||
-                readPackageWindowingMode(stackList, session.app2Pkg).isNotBlank()
-            if (anyKnownMode && !s1Split && !s2Split) {
-                activeSession = null
+            val session = activeSession ?: run {
                 restoreStatusBarIfHidden()
-                onSessionChanged?.invoke(null)
-                return
+                return@withLock
             }
-        }
+            val inSplit = pkg == session.app1Pkg || pkg == session.app2Pkg
+            val inSelf = pkg == context.packageName
 
-        val bothInSplit = if (session.mode == MODE_NATIVE) {
-            isPackageInSplitScreen(stackList, session.app1Pkg) &&
-                isPackageInSplitScreen(stackList, session.app2Pkg)
-        } else {
-            isPackageInFreeform(stackList, session.app1Pkg) &&
-                isPackageInFreeform(stackList, session.app2Pkg)
-        }
-        if (!bothInSplit) return
+            if (!inSplit && !inSelf) {
+                restoreStatusBarIfHidden()
+                return@withLock
+            }
 
-        val bounds1 = readPackageBounds(stackList, session.app1Pkg)
-        val bounds2 = readPackageBounds(stackList, session.app2Pkg)
-        val drifted = areBoundsDrifted(bounds1, session.layout.app1Rect) ||
-            areBoundsDrifted(bounds2, session.layout.app2Rect)
-        if (!drifted) return
+            if (!inSplit) return@withLock
+            val now = System.currentTimeMillis()
+            if (now - lastStickyReapplyMs < 2500L) return@withLock
 
-        lastStickyReapplyMs = now
-        val (s1, _) = findStackOrTaskIdForPackage(stackList, session.app1Pkg)
-        val (s2, _) = findStackOrTaskIdForPackage(stackList, session.app2Pkg)
-        if (s1 != null) {
-            adb.shell(buildAmStackResizeCommand(s1, session.layout.app1Rect), prefs.adbHost, prefs.adbPort)
-        }
-        if (s2 != null && s2 != s1) {
-            adb.shell(buildAmStackResizeCommand(s2, session.layout.app2Rect), prefs.adbHost, prefs.adbPort)
+            // Re-apply status bar overscan if user enabled it and it was previously restored
+            if (prefs.splitHideStatusBar && !statusBarHiddenBySplit) {
+                applyStatusBarHiddenIfEnabled()
+            }
+
+            if (session.mode == MODE_OVERLAY) return@withLock
+
+            val stackListRes = adb.shell("am stack list", prefs.adbHost, prefs.adbPort)
+            if (!stackListRes.isSuccess) return@withLock
+            val stackList = stackListRes.output
+
+            // If session changed while waiting on ADB, bail cleanly instead of clobbering new state
+            if (activeSession !== session) return@withLock
+
+            // If the user manually exited native split via BYD UI, clear our stale session & hide handle
+            if (session.mode == MODE_NATIVE) {
+                val s1Split = isPackageInSplitScreen(stackList, session.app1Pkg)
+                val s2Split = isPackageInSplitScreen(stackList, session.app2Pkg)
+                val anyKnownMode = readPackageWindowingMode(stackList, session.app1Pkg).isNotBlank() ||
+                    readPackageWindowingMode(stackList, session.app2Pkg).isNotBlank()
+                if (anyKnownMode && !s1Split && !s2Split) {
+                    activeSession = null
+                    restoreStatusBarIfHidden()
+                    onSessionChanged?.invoke(null)
+                    return@withLock
+                }
+            }
+
+            val bothInSplit = if (session.mode == MODE_NATIVE) {
+                isPackageInSplitScreen(stackList, session.app1Pkg) &&
+                    isPackageInSplitScreen(stackList, session.app2Pkg)
+            } else {
+                isPackageInFreeform(stackList, session.app1Pkg) &&
+                    isPackageInFreeform(stackList, session.app2Pkg)
+            }
+            if (!bothInSplit) return@withLock
+
+            val bounds1 = readPackageBounds(stackList, session.app1Pkg)
+            val bounds2 = readPackageBounds(stackList, session.app2Pkg)
+            val drifted = areBoundsDrifted(bounds1, session.layout.app1Rect) ||
+                areBoundsDrifted(bounds2, session.layout.app2Rect)
+            if (!drifted) return@withLock
+
+            lastStickyReapplyMs = now
+            val (s1, _) = findStackOrTaskIdForPackage(stackList, session.app1Pkg)
+            val (s2, _) = findStackOrTaskIdForPackage(stackList, session.app2Pkg)
+            if (s1 != null) {
+                adb.shell(buildAmStackResizeCommand(s1, session.layout.app1Rect), prefs.adbHost, prefs.adbPort)
+            }
+            if (s2 != null && s2 != s1) {
+                adb.shell(buildAmStackResizeCommand(s2, session.layout.app2Rect), prefs.adbHost, prefs.adbPort)
+            }
         }
     }
 

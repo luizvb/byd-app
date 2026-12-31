@@ -9,8 +9,7 @@ class AppPrefs(context: Context) {
     companion object {
         const val DEFAULT_OTA_REPO_SLUG = "luizvb/byd-app"
         const val LEGACY_OTA_REPO_SLUG = "song-plus-companion/song-plus-companion"
-        const val DEFAULT_DEBUG_SHEET_URL =
-            "https://script.google.com/macros/s/AKfycbx7lGyN2l3iXuzWdq_hhyyO0Rg9VIsDuVnghN2AS2ZxDakRC7Z3H4cEKue0wfgSpQ0y/exec"
+        const val DEFAULT_DEBUG_SHEET_URL = ""
     }
 
     private val prefs = context.getSharedPreferences("song_plus_companion_prefs", Context.MODE_PRIVATE)
@@ -344,9 +343,29 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("dashcam_record_audio", false)
         set(value) = prefs.edit().putBoolean("dashcam_record_audio", value).apply()
 
+    var protectedClipSeconds: Int
+        get() {
+            val raw = if (prefs.contains("protected_clip_seconds")) {
+                prefs.getInt("protected_clip_seconds", 30)
+            } else {
+                prefs.getInt("sentry_clip_seconds", 30)
+            }
+            return raw.coerceIn(10, 180)
+        }
+        set(value) {
+            val clamped = value.coerceIn(10, 180)
+            prefs.edit()
+                .putInt("protected_clip_seconds", clamped)
+                .putInt("sentry_clip_seconds", clamped)
+                .apply()
+        }
+
+    @Deprecated("Use protectedClipSeconds", ReplaceWith("protectedClipSeconds"))
     var sentryClipSeconds: Int
-        get() = prefs.getInt("sentry_clip_seconds", 30).coerceIn(10, 180)
-        set(value) = prefs.edit().putInt("sentry_clip_seconds", value.coerceIn(10, 180)).apply()
+        get() = protectedClipSeconds
+        set(value) {
+            protectedClipSeconds = value
+        }
 
     // --- Connected car: Web Dashboard, Telegram, MQTT/HA, Proximity, LAN Backup, OTA ---
     var webServerEnabled: Boolean
@@ -778,7 +797,7 @@ class AppPrefs(context: Context) {
 
     // --- Remote write diagnostics (Google Apps Script / Sheets) ---
     var debugWriteLogEnabled: Boolean
-        get() = prefs.getBoolean("debug_write_log_enabled", true)
+        get() = prefs.getBoolean("debug_write_log_enabled", false)
         set(value) = prefs.edit().putBoolean("debug_write_log_enabled", value).apply()
 
     var debugSheetUrl: String
@@ -788,6 +807,74 @@ class AppPrefs(context: Context) {
     var debugSheetToken: String
         get() = prefs.getString("debug_sheet_token", "")?.trim().orEmpty()
         set(value) = prefs.edit().putString("debug_sheet_token", value.trim()).apply()
+
+    // --- Energy calibration, HMI, audio, security & Wave 1/2 features ---
+    var fuelEnergyKwhPerL: Float
+        get() = prefs.getFloat("fuel_energy_kwh_per_l", 8.08f).coerceIn(4f, 15f)
+        set(value) = prefs.edit().putFloat("fuel_energy_kwh_per_l", value.coerceIn(4f, 15f)).apply()
+
+    var etaObc: Float
+        get() = prefs.getFloat("eta_obc", 0.90f).coerceIn(0.5f, 1.0f)
+        set(value) = prefs.edit().putFloat("eta_obc", value.coerceIn(0.5f, 1.0f)).apply()
+
+    var highContrastDayMode: Boolean
+        get() = prefs.getBoolean("high_contrast_day_mode", false)
+        set(value) = prefs.edit().putBoolean("high_contrast_day_mode", value).apply()
+
+    var svcEnabled: Boolean
+        get() = prefs.getBoolean("svc_enabled", false)
+        set(value) = prefs.edit().putBoolean("svc_enabled", value).apply()
+
+    var useVoiceCommAudio: Boolean
+        get() = prefs.getBoolean("use_voice_comm_audio", false)
+        set(value) = prefs.edit().putBoolean("use_voice_comm_audio", value).apply()
+
+    var garageReminderEnabled: Boolean
+        get() = prefs.getBoolean("garage_reminder_enabled", true)
+        set(value) = prefs.edit().putBoolean("garage_reminder_enabled", value).apply()
+
+    var garageReminderSocThreshold: Int
+        get() = prefs.getInt("garage_reminder_soc_threshold", 40).coerceIn(10, 95)
+        set(value) = prefs.edit().putInt("garage_reminder_soc_threshold", value.coerceIn(10, 95)).apply()
+
+    var parkingSpotPhotoEnabled: Boolean
+        get() = prefs.getBoolean("parking_spot_photo_enabled", true)
+        set(value) = prefs.edit().putBoolean("parking_spot_photo_enabled", value).apply()
+
+    var weatherAutomationEnabled: Boolean
+        get() = prefs.getBoolean("weather_automation_enabled", false)
+        set(value) = prefs.edit().putBoolean("weather_automation_enabled", value).apply()
+
+    var hillStrategyEnabled: Boolean
+        get() = prefs.getBoolean("hill_strategy_enabled", true)
+        set(value) = prefs.edit().putBoolean("hill_strategy_enabled", value).apply()
+
+    var valetModeEnabled: Boolean
+        get() = prefs.getBoolean("valet_mode_enabled", false)
+        set(value) = prefs.edit().putBoolean("valet_mode_enabled", value).apply()
+
+    var valetPin: String
+        get() = prefs.getString("valet_pin", "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString("valet_pin", value.trim()).apply()
+
+    var remoteActionPin: String
+        get() = prefs.getString("remote_action_pin", "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString("remote_action_pin", value.trim()).apply()
+
+    var webAuthToken: String
+        get() = prefs.getString("web_auth_token", "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString("web_auth_token", value.trim()).apply()
+
+    var evccPvPowerTopic: String
+        get() = prefs.getString("evcc_pv_power_topic", "evcc/site/pvPower")?.trim()
+            .takeUnless { it.isNullOrBlank() } ?: "evcc/site/pvPower"
+        set(value) = prefs.edit()
+            .putString("evcc_pv_power_topic", value.trim().ifBlank { "evcc/site/pvPower" })
+            .apply()
+
+    var mqttUseTls: Boolean
+        get() = prefs.getBoolean("mqtt_use_tls", false)
+        set(value) = prefs.edit().putBoolean("mqtt_use_tls", value).apply()
 
     // --- Floating overlay persisted coordinates (Int.MIN_VALUE = auto safe default) ---
     var overlayQuickX: Int
@@ -809,7 +896,16 @@ class AppPrefs(context: Context) {
     // --- Backup helpers ---
     fun exportRawMap(): JSONObject {
         val obj = JSONObject()
-        val sensitiveKeys = setOf("gemini_api_key", "remote_api_token", "telegram_bot_token", "mqtt_password", "debug_sheet_token")
+        val sensitiveKeys = setOf(
+            "gemini_api_key",
+            "remote_api_token",
+            "telegram_bot_token",
+            "mqtt_password",
+            "debug_sheet_token",
+            "valet_pin",
+            "remote_action_pin",
+            "web_auth_token"
+        )
         prefs.all.forEach { (k, v) ->
             if (k in sensitiveKeys) return@forEach
             when (v) {
@@ -827,7 +923,10 @@ class AppPrefs(context: Context) {
             "remote_api_token" to prefs.getString("remote_api_token", null),
             "telegram_bot_token" to prefs.getString("telegram_bot_token", null),
             "mqtt_password" to prefs.getString("mqtt_password", null),
-            "debug_sheet_token" to prefs.getString("debug_sheet_token", null)
+            "debug_sheet_token" to prefs.getString("debug_sheet_token", null),
+            "valet_pin" to prefs.getString("valet_pin", null),
+            "remote_action_pin" to prefs.getString("remote_action_pin", null),
+            "web_auth_token" to prefs.getString("web_auth_token", null)
         )
         val editor = prefs.edit().clear()
         val keys = obj.keys()

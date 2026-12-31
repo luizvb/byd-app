@@ -56,7 +56,8 @@ class AvmMp4Writer(
     private var videoCsdFallback: ByteArray? = null
     private var audioAbandoned = !enableAudio
     private var audioDone = !enableAudio
-    private var audioStateReported = false
+    private var lastReportedAudioActive: Boolean? = null
+    private var lastReportedAudioNote: String? = null
     private var micRecorder: MicAudioRecorder? = null
 
     private data class QueuedSample(
@@ -68,6 +69,7 @@ class AvmMp4Writer(
     private val pendingVideoSamples = ArrayDeque<QueuedSample>()
     private val pendingAudioSamples = ArrayDeque<QueuedSample>()
     private var pendingVideoHasKeyframe = false
+    private var firstVideoIdrPtsUs: Long = -1L
 
     private var startNanoTimeNs = 0L
     private var lastVideoInputPtsUs = -1L
@@ -78,7 +80,11 @@ class AvmMp4Writer(
     private var writtenAudioSamples = 0
     private var finished = false
     private val videoInfo = MediaCodec.BufferInfo()
+    private val writeVideoInfo = MediaCodec.BufferInfo()
+    private val writeAudioInfo = MediaCodec.BufferInfo()
     private var convertScratch: ByteArray? = null
+    private var i420UScratch: ByteArray? = null
+    private var i420VScratch: ByteArray? = null
 
     val frameCount: Int get() = framesWritten
     val isAudioActive: Boolean get() = synchronized(muxerLock) { audioTrackIndex >= 0 && !audioAbandoned }
@@ -169,18 +175,33 @@ class AvmMp4Writer(
         }.getOrDefault(false)
     }
 
+    /** Temporarily releases the microphone so Gemini Live can capture exclusively. */
+    fun pauseAudioForVoice() {
+        micRecorder?.pauseForVoice()
+    }
+
+    /** Resumes microphone capture after a voice session ends. */
+    fun resumeAudioAfterVoice() {
+        micRecorder?.resumeAfterVoice()
+    }
+
+    /** Fast finalization path for emergency shutdowns (bounded short waits). */
+    fun finalizeQuickly(): Boolean = finishInternal(micWaitMs = 250L, maxEosAttempts = 3)
+
     /**
      * Stops audio, flushes video EOS, stops and releases the muxer, validates the `.tmp` MP4 container,
      * and atomically renames it to [file]. Returns `true` only when a playable MP4 was committed.
      */
-    fun finish(): Boolean {
+    fun finish(): Boolean = finishInternal(micWaitMs = 1_200L, maxEosAttempts = 10)
+
+    private fun finishInternal(micWaitMs: Long, maxEosAttempts: Int): Boolean {
         if (finished) return false
         finished = true
 
         // Stop mic capture and wait briefly for its AAC EOS drain before deciding final muxer tracks.
         val mic = micRecorder
         micRecorder = null
-        mic?.stop(waitMs = 1_200L)
+        mic?.stop(waitMs = micWaitMs)
         synchronized(muxerLock) {
             audioDone = true
         }
@@ -191,7 +212,7 @@ class AvmMp4Writer(
                 val frameDurationUs = (1_000_000L / fps.coerceAtLeast(1)).coerceAtLeast(1_000L)
                 val eosPtsUs = (lastVideoInputPtsUs + frameDurationUs).coerceAtLeast(0L)
                 var eosQueued = false
-                for (attempt in 0 until 10) {
+                for (attempt in 0 until maxEosAttempts) {
                     val idx = c.dequeueInputBuffer(40_000L)
                     if (idx >= 0) {
                         c.queueInputBuffer(idx, 0, 0, eosPtsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
@@ -247,7 +268,7 @@ class AvmMp4Writer(
 
         val isPlanar = selectedColorFormat == MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar
         if (isPlanar) {
-            nv21ToI420InPlace(buf, encodedWidth, encodedHeight)
+            nv21ToI420WithScratch(buf, encodedWidth, encodedHeight)
         } else {
             AvmFrameCropper.nv21ToNv12InPlace(buf, encodedWidth, encodedHeight)
         }
@@ -260,6 +281,22 @@ class AvmMp4Writer(
 
         // Handle padded encoder input stride / slice-height
         return putWithStride(input, buf, encodedWidth, encodedHeight, encoderStride, encoderSliceHeight, isPlanar)
+    }
+
+    private fun nv21ToI420WithScratch(data: ByteArray, width: Int, height: Int) {
+        val ySize = width * height
+        val uvPairs = (ySize / 4).coerceAtMost((data.size - ySize) / 2)
+        if (uvPairs <= 0) return
+        val uPlane = i420UScratch?.takeIf { it.size >= uvPairs } ?: ByteArray(uvPairs).also { i420UScratch = it }
+        val vPlane = i420VScratch?.takeIf { it.size >= uvPairs } ?: ByteArray(uvPairs).also { i420VScratch = it }
+        var src = ySize
+        for (i in 0 until uvPairs) {
+            vPlane[i] = data[src]
+            uPlane[i] = data[src + 1]
+            src += 2
+        }
+        System.arraycopy(uPlane, 0, data, ySize, uvPairs)
+        System.arraycopy(vPlane, 0, data, ySize + uvPairs, uvPairs)
     }
 
     private fun writeNv21IntoImage(nv21: ByteArray, w: Int, h: Int, image: Image) {
@@ -402,13 +439,11 @@ class AvmMp4Writer(
         if (muxerStarted) {
             val m = muxer ?: return
             if (videoTrackIndex < 0) return
-            val writeInfo = MediaCodec.BufferInfo().apply {
-                set(info.offset, info.size, ptsUs, info.flags)
-            }
+            writeVideoInfo.set(info.offset, info.size, ptsUs, info.flags)
             data.position(info.offset)
             data.limit(info.offset + info.size)
             runCatching {
-                m.writeSampleData(videoTrackIndex, data, writeInfo)
+                m.writeSampleData(videoTrackIndex, data, writeVideoInfo)
                 writtenVideoSamples++
             }
             return
@@ -418,20 +453,21 @@ class AvmMp4Writer(
         if (!pendingVideoHasKeyframe && !isKey) {
             return
         }
-        if (isKey) pendingVideoHasKeyframe = true
+        if (isKey && !pendingVideoHasKeyframe) {
+            pendingVideoHasKeyframe = true
+            firstVideoIdrPtsUs = ptsUs
+        }
 
         if (pendingVideoSamples.size >= MAX_PENDING_VIDEO_SAMPLES) {
             // Never drop initial IDR keyframe: abandon audio wait and start video-only immediately.
             maybeStartMuxerLocked(forceVideoOnly = true)
             if (muxerStarted && videoTrackIndex >= 0) {
                 val m = muxer ?: return
-                val writeInfo = MediaCodec.BufferInfo().apply {
-                    set(info.offset, info.size, ptsUs, info.flags)
-                }
+                writeVideoInfo.set(info.offset, info.size, ptsUs, info.flags)
                 data.position(info.offset)
                 data.limit(info.offset + info.size)
                 runCatching {
-                    m.writeSampleData(videoTrackIndex, data, writeInfo)
+                    m.writeSampleData(videoTrackIndex, data, writeVideoInfo)
                     writtenVideoSamples++
                 }
             }
@@ -447,7 +483,7 @@ class AvmMp4Writer(
 
     private fun onAudioFormatReady(format: MediaFormat) {
         synchronized(muxerLock) {
-            if (audioAbandoned || finished && muxerStarted) return
+            if (audioAbandoned || finished) return
             if (muxerStarted) {
                 // Muxer already started video-only before audio became ready.
                 audioAbandoned = true
@@ -469,13 +505,13 @@ class AvmMp4Writer(
             if (muxerStarted) {
                 val m = muxer ?: return
                 if (audioTrackIndex < 0) return
-                val writeInfo = MediaCodec.BufferInfo().apply {
-                    set(info.offset, info.size, ptsUs, info.flags)
-                }
+                // Never write audio samples earlier than the first video IDR timestamp.
+                if (firstVideoIdrPtsUs >= 0L && ptsUs < firstVideoIdrPtsUs) return
+                writeAudioInfo.set(info.offset, info.size, ptsUs, info.flags)
                 data.position(info.offset)
                 data.limit(info.offset + info.size)
                 runCatching {
-                    m.writeSampleData(audioTrackIndex, data, writeInfo)
+                    m.writeSampleData(audioTrackIndex, data, writeAudioInfo)
                     writtenAudioSamples++
                 }
                 return
@@ -495,13 +531,15 @@ class AvmMp4Writer(
         synchronized(muxerLock) {
             if (audioAbandoned) return
             audioDone = true
-            // Only abandon audio if no audio sample has already been queued/committed.
+            // Always surface late mic failure even if audio track already started.
             if (audioTrackIndex < 0 && pendingAudioSamples.isEmpty()) {
                 audioAbandoned = true
                 pendingAudioSamples.clear()
                 audioFormat = null
                 reportAudioState(false, reason)
                 maybeStartMuxerLocked(forceVideoOnly = true)
+            } else {
+                reportAudioState(false, reason)
             }
         }
     }
@@ -599,22 +637,25 @@ class AvmMp4Writer(
 
         val targetMuxer = muxer ?: return
         // Flush buffered video and audio samples immediately in monotonic order.
+        val videoStartPts = firstVideoIdrPtsUs
         while (pendingVideoSamples.isNotEmpty()) {
             val s = pendingVideoSamples.removeFirst()
             val buf = ByteBuffer.wrap(s.bytes)
-            val bi = MediaCodec.BufferInfo().apply { set(0, s.bytes.size, s.ptsUs, s.flags) }
+            writeVideoInfo.set(0, s.bytes.size, s.ptsUs, s.flags)
             runCatching {
-                targetMuxer.writeSampleData(videoTrackIndex, buf, bi)
+                targetMuxer.writeSampleData(videoTrackIndex, buf, writeVideoInfo)
                 writtenVideoSamples++
             }
         }
         if (audioTrackIndex >= 0) {
             while (pendingAudioSamples.isNotEmpty()) {
                 val s = pendingAudioSamples.removeFirst()
+                // Drop audio captured before the initial video IDR so A/V start aligned.
+                if (videoStartPts >= 0L && s.ptsUs < videoStartPts) continue
                 val buf = ByteBuffer.wrap(s.bytes)
-                val bi = MediaCodec.BufferInfo().apply { set(0, s.bytes.size, s.ptsUs, s.flags) }
+                writeAudioInfo.set(0, s.bytes.size, s.ptsUs, s.flags)
                 runCatching {
-                    targetMuxer.writeSampleData(audioTrackIndex, buf, bi)
+                    targetMuxer.writeSampleData(audioTrackIndex, buf, writeAudioInfo)
                     writtenAudioSamples++
                 }
             }
@@ -624,8 +665,9 @@ class AvmMp4Writer(
     }
 
     private fun reportAudioState(active: Boolean, note: String?) {
-        if (audioStateReported && !active) return
-        audioStateReported = true
+        if (lastReportedAudioActive == active && lastReportedAudioNote == note) return
+        lastReportedAudioActive = active
+        lastReportedAudioNote = note
         onAudioStateChanged?.invoke(active, note)
     }
 
@@ -647,6 +689,8 @@ class AvmMp4Writer(
             pendingAudioSamples.clear()
         }
         convertScratch = null
+        i420UScratch = null
+        i420VScratch = null
     }
 
     companion object {
@@ -797,7 +841,7 @@ class AvmMp4Writer(
                             setInteger(MediaFormat.KEY_COLOR_FORMAT, colorFmt)
                             setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                             setInteger(MediaFormat.KEY_FRAME_RATE, fps.coerceAtLeast(1))
-                            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
                             if (useBaselineProfile) {
                                 setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
                                 setInteger(MediaFormat.KEY_LEVEL, level)

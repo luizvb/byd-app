@@ -405,7 +405,8 @@ class ClipPlayerActivity : AppCompatActivity(), TextureView.SurfaceTextureListen
                     mp.setDataSource(this, uri)
                 }
             } else if (!remoteUrl.isNullOrBlank()) {
-                mp.setDataSource(this, Uri.parse(remoteUrl))
+                val (cleanUrl, headers) = buildAuthenticatedStreamRequest(remoteUrl)
+                mp.setDataSource(this, Uri.parse(cleanUrl), headers)
             } else {
                 throw IllegalStateException("Nenhuma fonte de vídeo disponível.")
             }
@@ -787,6 +788,33 @@ class ClipPlayerActivity : AppCompatActivity(), TextureView.SurfaceTextureListen
             else -> "detalhe $extra"
         }
         return "$whatLabel: $extraLabel ($what/$extra)"
+    }
+
+    private fun buildAuthenticatedStreamRequest(rawUrl: String): Pair<String, Map<String, String>> {
+        val token = prefs.apiToken.trim()
+        val headers = if (token.isNotBlank()) {
+            mapOf(
+                "Authorization" to "Bearer $token",
+                "X-SongPlus-Token" to token
+            )
+        } else {
+            emptyMap()
+        }
+        val cleanUrl = if (token.isNotBlank() && rawUrl.contains("token=", ignoreCase = true)) {
+            val parsed = Uri.parse(rawUrl)
+            val builder = parsed.buildUpon().clearQuery()
+            for (key in parsed.queryParameterNames) {
+                if (!key.equals("token", ignoreCase = true)) {
+                    parsed.getQueryParameters(key).forEach { value ->
+                        builder.appendQueryParameter(key, value)
+                    }
+                }
+            }
+            builder.build().toString()
+        } else {
+            rawUrl
+        }
+        return cleanUrl to headers
     }
 
     private fun formatTimeMs(ms: Long): String {

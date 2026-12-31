@@ -14,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import br.com.songplus.companion.R
 import br.com.songplus.companion.automation.AcCycleMode
@@ -25,8 +26,10 @@ import br.com.songplus.companion.data.VehicleSnapshot
 import br.com.songplus.companion.databinding.ItemLauncherWidgetBinding
 import br.com.songplus.companion.ui.HmiFonts
 import br.com.songplus.companion.ui.HmiPalette
+import br.com.songplus.companion.ui.HmiShellController
 import br.com.songplus.companion.ui.HmiUiUtils
 import br.com.songplus.companion.ui.ObsidianTokens
+import br.com.songplus.companion.ui.TelemetryFreshness
 import com.google.android.material.switchmaterial.SwitchMaterial
 import java.util.Collections
 import java.util.Locale
@@ -64,15 +67,44 @@ class LauncherWidgetAdapter(
         fun onOpenClips() {}
     }
 
+    companion object {
+        const val PAYLOAD_STATE = "payload_state"
+    }
+
     private val ptBr = Locale("pt", "BR")
-    private fun palette(): HmiPalette = ObsidianTokens.palette(prefs.activeCockpitTheme)
+    private fun palette(): HmiPalette = ObsidianTokens.palette(context)
 
     var editMode: Boolean = false
-        @SuppressLint("NotifyDataSetChanged")
         set(value) {
+            if (field == value) return
             field = value
-            notifyDataSetChanged()
+            notifyItemRangeChanged(0, items.size, PAYLOAD_STATE)
         }
+
+    fun submitItems(newItems: List<WidgetInstance>) {
+        val oldCopy = items.toList()
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = oldCopy.size
+            override fun getNewListSize(): Int = newItems.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                oldCopy[oldItemPosition].id == newItems[newItemPosition].id
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                val o = oldCopy[oldItemPosition]
+                val n = newItems[newItemPosition]
+                return o.type == n.type && o.title == n.title &&
+                    o.colSpan == n.colSpan && o.accentHex == n.accentHex
+            }
+        })
+        items.clear()
+        items.addAll(newItems)
+        diff.dispatchUpdatesTo(this)
+    }
+
+    fun refreshDynamic() {
+        if (items.isNotEmpty()) {
+            notifyItemRangeChanged(0, items.size, PAYLOAD_STATE)
+        }
+    }
 
     inner class VH(val binding: ItemLauncherWidgetBinding) : RecyclerView.ViewHolder(binding.root)
 
@@ -114,6 +146,10 @@ class LauncherWidgetAdapter(
         }
     }
 
+    override fun onBindViewHolder(holder: VH, position: Int, payloads: MutableList<Any>) {
+        onBindViewHolder(holder, position)
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onBindViewHolder(holder: VH, position: Int) {
         val widget = items[position]
@@ -149,6 +185,7 @@ class LauncherWidgetAdapter(
         }
 
         b.btnResizeWidget.setOnClickListener {
+            HmiShellController.haptic(it)
             val idx = holder.adapterPosition
             if (idx != RecyclerView.NO_POSITION) {
                 val w = items[idx]
@@ -159,6 +196,7 @@ class LauncherWidgetAdapter(
         }
 
         b.btnRenameWidget.setOnClickListener {
+            HmiShellController.haptic(it)
             val idx = holder.adapterPosition
             if (idx != RecyclerView.NO_POSITION) {
                 callbacks.onRenameRequested(items[idx], idx)
@@ -166,6 +204,7 @@ class LauncherWidgetAdapter(
         }
 
         b.btnRemoveWidget.setOnClickListener {
+            HmiShellController.haptic(it)
             val idx = holder.adapterPosition
             if (idx != RecyclerView.NO_POSITION) {
                 items.removeAt(idx)
@@ -207,48 +246,44 @@ class LauncherWidgetAdapter(
 
     private fun bindEconomy(p: HmiPalette, container: LinearLayout, badgeView: TextView): Pair<String, Int> {
         val s = callbacks.getSnapshot()
-        container.addView(
-            kpiRow(
-                p = p,
-                value = "${s.evRangeKm} km",
-                valueColor = p.cyan,
-                unit = "EV · ${"%.1f".format(ptBr, s.consumptionKwhPer100)} kWh/100"
-            )
-        )
-        container.addView(switchRow(p, "Modo Eco ao ligar", prefs.ecoModeEnabled) { checked ->
+        val (freshness, _) = HmiShellController.resolveTelemetryFreshness(s)
+        val rangeVal = if (freshness == TelemetryFreshness.OFFLINE) "--" else "${s.evRangeKm} km"
+        val unitTxt = if (freshness == TelemetryFreshness.OFFLINE) {
+            "EV · aguardando leitura"
+        } else {
+            "EV · ${"%.1f".format(ptBr, s.consumptionKwhPer100)} kWh/100"
+        }
+        container.addView(kpiRow(p = p, value = rangeVal, valueColor = p.cyan, unit = unitTxt))
+        container.addView(switchRow(p, "Modo Eco ao ligar (boot)", prefs.ecoModeEnabled) { checked ->
             prefs.ecoModeEnabled = checked
-            if (checked) prefs.driveMode = "Eco"
-            val label = if (checked) "ECO ATIVO" else s.evHevMode
+            val label = if (checked) "ECO BOOT" else s.evHevMode
             val color = if (checked) p.mint else p.cyan
             applyBadge(badgeView, label, color)
         })
-        container.addView(switchRow(p, "Regen Elevado", prefs.highRegenEnabled) { checked ->
+        container.addView(switchRow(p, "Regen Elevado ao ligar (boot)", prefs.highRegenEnabled) { checked ->
             prefs.highRegenEnabled = checked
         })
-        container.addView(actionButton(p, "Aplicar Eco + Regen") {
+        container.addView(actionButton(p, "Aplicar Eco + Regen agora") {
             callbacks.onApplyAutomationNow()
         })
-        return if (prefs.ecoModeEnabled) "ECO ATIVO" to p.mint else s.evHevMode to p.cyan
+        return if (prefs.ecoModeEnabled) "ECO BOOT" to p.mint else s.evHevMode to p.cyan
     }
 
     private fun bindDriveModes(p: HmiPalette, container: LinearLayout, badgeView: TextView): Pair<String, Int> {
-        fun brakeLabel(): String = if (prefs.brakeFeel.equals("Sport", ignoreCase = true)) "Sport" else "Normal"
-        fun steerLabel(): String = if (prefs.steeringFeel.equals("Sport", ignoreCase = true)) "Sport" else "Conforto"
-        val status = infoText("Dir: ${steerLabel()} · Freio: ${brakeLabel()}", p.onSurfaceVariant)
-        val kpi = kpiRow(p, prefs.driveMode, driveModeColor(p, prefs.driveMode), "modo ativo")
-        val kpiVal = kpi.getChildAt(0) as? TextView
+        val s = callbacks.getSnapshot()
+        val liveDriveMode = s.driveMode.ifBlank { prefs.driveMode }
+        val liveBrake = s.brakeFeel.ifBlank { prefs.brakeFeel }
+        val liveSteer = s.steeringFeel.ifBlank { prefs.steeringFeel }
+        fun brakeLabel(v: String): String = if (v.equals("Sport", ignoreCase = true)) "Sport" else "Normal"
+        fun steerLabel(v: String): String = if (v.equals("Sport", ignoreCase = true)) "Sport" else "Conforto"
+        val status = infoText("Dir: ${steerLabel(liveSteer)} · Freio: ${brakeLabel(liveBrake)}", p.onSurfaceVariant)
+        val kpi = kpiRow(p, liveDriveMode, driveModeColor(p, liveDriveMode), "estado atual")
         container.addView(kpi)
         container.addView(status)
 
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(4), 0, dp(4))
-        }
-        val modeButtons = mutableListOf<Pair<String, TextView>>()
-        fun updateModeStyles(activeMode: String) {
-            modeButtons.forEach { (m, btn) ->
-                stylePillBtn(p, btn, m.equals(activeMode, ignoreCase = true))
-            }
         }
         val modeOptions = listOf(
             "Eco" to VehicleAction.DRIVE_MODE_ECO,
@@ -257,20 +292,12 @@ class LauncherWidgetAdapter(
             "Neve" to VehicleAction.DRIVE_MODE_SNOW
         )
         modeOptions.forEachIndexed { idx, (mode, action) ->
-            val btn = pillButton(p, mode, primary = mode.equals(prefs.driveMode, ignoreCase = true)) {
-                prefs.driveMode = mode
-                prefs.ecoModeEnabled = (mode == "Eco")
-                val c = driveModeColor(p, mode)
-                kpiVal?.text = mode
-                kpiVal?.setTextColor(c)
-                applyBadge(badgeView, mode.uppercase(ptBr), c)
-                status.text = "Dir: ${steerLabel()} · Freio: ${brakeLabel()}"
-                updateModeStyles(mode)
+            val btn = pillButton(p, mode, primary = mode.equals(liveDriveMode, ignoreCase = true)) {
+                applyBadge(badgeView, "ENVIANDO", p.warning)
                 callbacks.onVehicleAction(action)
             }
-            modeButtons.add(mode to btn)
-            val lp = LinearLayout.LayoutParams(0, dp(36), 1f).apply {
-                if (idx < modeOptions.lastIndex) marginEnd = dp(4)
+            val lp = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                if (idx < modeOptions.lastIndex) marginEnd = dp(5)
             }
             row.addView(btn, lp)
         }
@@ -280,28 +307,19 @@ class LauncherWidgetAdapter(
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(2), 0, dp(4))
         }
-        val brakeButtons = mutableListOf<Pair<String, TextView>>()
-        fun updateBrakeStyles(activeBrake: String) {
-            brakeButtons.forEach { (b, btn) ->
-                stylePillBtn(p, btn, b.equals(activeBrake, ignoreCase = true))
-            }
-        }
         listOf("Normal" to VehicleAction.BRAKE_COMFORT, "Sport" to VehicleAction.BRAKE_SPORT).forEachIndexed { idx, (feel, action) ->
-            val btn = pillButton(p, "Freio $feel", primary = feel.equals(brakeLabel(), ignoreCase = true)) {
-                prefs.brakeFeel = feel
-                status.text = "Dir: ${steerLabel()} · Freio: $feel"
-                updateBrakeStyles(feel)
+            val btn = pillButton(p, "Freio $feel", primary = feel.equals(brakeLabel(liveBrake), ignoreCase = true)) {
+                applyBadge(badgeView, "ENVIANDO", p.warning)
                 callbacks.onVehicleAction(action)
             }
-            brakeButtons.add(feel to btn)
-            val lp = LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+            val lp = LinearLayout.LayoutParams(0, dp(42), 1f).apply {
                 if (idx == 0) marginEnd = dp(6)
             }
             brakeRow.addView(btn, lp)
         }
         container.addView(brakeRow)
         container.addView(switchRow(p, "Somente em P (Park)", prefs.applyOnlyInPark) { prefs.applyOnlyInPark = it })
-        return prefs.driveMode.uppercase(ptBr) to driveModeColor(p, prefs.driveMode)
+        return liveDriveMode.uppercase(ptBr) to driveModeColor(p, liveDriveMode)
     }
 
     private fun driveModeColor(p: HmiPalette, mode: String): Int = when {
@@ -311,44 +329,32 @@ class LauncherWidgetAdapter(
     }
 
     private fun bindLaneKeep(p: HmiPalette, container: LinearLayout, badgeView: TextView): Pair<String, Int> {
+        val s = callbacks.getSnapshot()
+        val liveLaneMode = s.laneAssistMode.ifBlank { prefs.laneAssistMode }
+        val liveLaneFeel = s.laneAssistFeel.ifBlank { prefs.laneAssistFeel }
         fun modeLabel(mode: String): String = when {
             mode.equals("Avisos", true) -> "Avisos"
             mode.equals("Manutencao", true) || mode.equals("Manutenção", true) -> "Manutenção"
             else -> "Off"
         }
-        val activeColor = if (prefs.laneAssistMode.equals("Off", true)) p.onSurfaceVariant else p.mint
-        val kpiView = kpiRow(p, modeLabel(prefs.laneAssistMode), activeColor, "· Assist. ${prefs.laneAssistFeel}")
-        val kpiVal = kpiView.getChildAt(0) as? TextView
-        val kpiUnit = kpiView.getChildAt(1) as? TextView
+        val activeColor = if (liveLaneMode.equals("Off", true)) p.onSurfaceVariant else p.mint
+        val kpiView = kpiRow(p, modeLabel(liveLaneMode), activeColor, "· Assist. $liveLaneFeel")
         container.addView(kpiView)
 
         val modeRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(6), 0, dp(4))
         }
-        val modeButtons = mutableListOf<Pair<String, TextView>>()
-        fun updateModeStyles(active: String) {
-            modeButtons.forEach { (key, btn) ->
-                stylePillBtn(p, btn, key.equals(active, ignoreCase = true))
-            }
-        }
         listOf(
             Triple("Off", "Off", VehicleAction.LKA_OFF),
             Triple("Avisos", "Avisos", VehicleAction.LANE_ASSIST_WARNING),
             Triple("Manutencao", "Manut.", VehicleAction.LANE_ASSIST_KEEP)
         ).forEachIndexed { idx, (key, label, action) ->
-            val btn = pillButton(p, label, primary = key.equals(prefs.laneAssistMode, ignoreCase = true)) {
-                prefs.laneAssistMode = key
-                updateModeStyles(key)
-                val c = if (key.equals("Off", true)) p.onSurfaceVariant else p.mint
-                val modeText = modeLabel(key)
-                kpiVal?.text = modeText
-                kpiVal?.setTextColor(c)
-                applyBadge(badgeView, modeText.uppercase(ptBr), c)
+            val btn = pillButton(p, label, primary = key.equals(liveLaneMode, ignoreCase = true)) {
+                applyBadge(badgeView, "ENVIANDO", p.warning)
                 callbacks.onVehicleAction(action)
             }
-            modeButtons.add(key to btn)
-            val lp = LinearLayout.LayoutParams(0, dp(36), 1f).apply {
+            val lp = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
                 if (idx < 2) marginEnd = dp(6)
             }
             modeRow.addView(btn, lp)
@@ -359,30 +365,21 @@ class LauncherWidgetAdapter(
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(2), 0, dp(2))
         }
-        val feelButtons = mutableListOf<Pair<String, TextView>>()
-        fun updateFeelStyles(active: String) {
-            feelButtons.forEach { (key, btn) ->
-                stylePillBtn(p, btn, key.equals(active, ignoreCase = true))
-            }
-        }
         listOf(
             "Normal" to VehicleAction.LANE_ASSIST_NORMAL,
             "Sport" to VehicleAction.LANE_ASSIST_SPORT
         ).forEachIndexed { idx, (feel, action) ->
-            val btn = pillButton(p, feel, primary = feel.equals(prefs.laneAssistFeel, ignoreCase = true)) {
-                prefs.laneAssistFeel = feel
-                updateFeelStyles(feel)
-                kpiUnit?.text = "· Assist. $feel"
+            val btn = pillButton(p, feel, primary = feel.equals(liveLaneFeel, ignoreCase = true)) {
+                applyBadge(badgeView, "ENVIANDO", p.warning)
                 callbacks.onVehicleAction(action)
             }
-            feelButtons.add(feel to btn)
-            val lp = LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+            val lp = LinearLayout.LayoutParams(0, dp(42), 1f).apply {
                 if (idx == 0) marginEnd = dp(6)
             }
             feelRow.addView(btn, lp)
         }
         container.addView(feelRow)
-        return modeLabel(prefs.laneAssistMode).uppercase(ptBr) to activeColor
+        return modeLabel(liveLaneMode).uppercase(ptBr) to activeColor
     }
 
     private fun bindSensors(p: HmiPalette, container: LinearLayout, badgeView: TextView): Pair<String, Int> {
@@ -446,7 +443,7 @@ class LauncherWidgetAdapter(
             val btn = pillButton(p, label, primary = idx == 0) {
                 callbacks.onLaunchSplitPreset(preset)
             }
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36)).apply {
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)).apply {
                 topMargin = if (idx == 0) dp(6) else dp(0)
                 bottomMargin = if (idx < 2) dp(6) else dp(0)
             }
@@ -478,7 +475,7 @@ class LauncherWidgetAdapter(
             progress = prefs.bassBoostStrength
             progressTintList = ColorStateList.valueOf(p.primary)
             thumbTintList = ColorStateList.valueOf(p.onSurface)
-            setPadding(dp(8), dp(6), dp(8), dp(4))
+            setPadding(dp(8), dp(8), dp(8), dp(6))
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     kpiVal?.text = "+${progress / 10}% Bass"
@@ -494,11 +491,13 @@ class LauncherWidgetAdapter(
 
     private fun bindClimateComfort(p: HmiPalette, container: LinearLayout): Pair<String, Int> {
         val s = callbacks.getSnapshot()
+        val (freshness, _) = HmiShellController.resolveTelemetryFreshness(s)
         val cycleShort = if (s.acCycleMode == AcCycleMode.INTERNAL) "Recirc." else "Externo"
+        val tempTxt = if (freshness == TelemetryFreshness.OFFLINE) "--" else "${s.cabinTempC}°C"
         container.addView(
             kpiRow(
                 p = p,
-                value = "${s.cabinTempC}°C",
+                value = tempTxt,
                 valueColor = if (s.acOn) p.cyan else p.onSurface,
                 unit = "· ${s.climateShortLabel()} · $cycleShort"
             )
@@ -517,19 +516,22 @@ class LauncherWidgetAdapter(
         val btnPanel = pillButton(p, "Clima & Bancos", primary = true) { callbacks.onOpenClimatePanel() }
         val btnHot = pillButton(p, "Hot Day", primary = false) { callbacks.onHotDayStartNow() }
         val btnDefrost = pillButton(p, "Desemb.", primary = false) { callbacks.onVehicleAction(VehicleAction.AC_DEFROST) }
-        row.addView(btnPanel, LinearLayout.LayoutParams(0, dp(36), 1.3f).apply { marginEnd = dp(6) })
-        row.addView(btnHot, LinearLayout.LayoutParams(0, dp(36), 0.9f).apply { marginEnd = dp(6) })
-        row.addView(btnDefrost, LinearLayout.LayoutParams(0, dp(36), 0.9f))
+        row.addView(btnPanel, LinearLayout.LayoutParams(0, dp(42), 1.3f).apply { marginEnd = dp(6) })
+        row.addView(btnHot, LinearLayout.LayoutParams(0, dp(42), 0.9f).apply { marginEnd = dp(6) })
+        row.addView(btnDefrost, LinearLayout.LayoutParams(0, dp(42), 0.9f))
         container.addView(row)
         return if (s.acOn) "A/C ON" to p.cyan else "A/C OFF" to p.onSurfaceVariant
     }
 
     private fun bindTelemetryTrips(p: HmiPalette, container: LinearLayout): Pair<String, Int> {
         val s = callbacks.getSnapshot()
+        val (freshness, _) = HmiShellController.resolveTelemetryFreshness(s)
         val totals = callbacks.getTripTotals()
         val sohTxt = totals?.lastSohPercent?.let { "SOH ${"%.0f".format(ptBr, it)}%" } ?: "DM-i"
         val badgeColor = if (s.isCharging) p.cyan else p.mint
-        if (s.isCharging) {
+        if (freshness == TelemetryFreshness.OFFLINE) {
+            container.addView(kpiRow(p = p, value = "--", valueColor = p.onSurfaceVariant, unit = "· aguardando leitura"))
+        } else if (s.isCharging) {
             container.addView(
                 kpiRow(
                     p = p,
@@ -624,9 +626,9 @@ class LauncherWidgetAdapter(
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(6), 0, 0)
         }
-        row.addView(pillButton(p, "Voz", primary = true) { callbacks.onStartVoice() }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(6) })
-        row.addView(pillButton(p, "Backup", primary = false) { callbacks.onBackupNow() }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(6) })
-        row.addView(pillButton(p, "OTA", primary = false) { callbacks.onCheckOta() }, LinearLayout.LayoutParams(0, dp(36), 1f))
+        row.addView(pillButton(p, "Voz", primary = true) { callbacks.onStartVoice() }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
+        row.addView(pillButton(p, "Backup", primary = false) { callbacks.onBackupNow() }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
+        row.addView(pillButton(p, "OTA", primary = false) { callbacks.onCheckOta() }, LinearLayout.LayoutParams(0, dp(42), 1f))
         container.addView(row)
         return "PT-BR" to p.secondary
     }
@@ -653,7 +655,7 @@ class LauncherWidgetAdapter(
                 addView(TextView(context).apply {
                     text = unit
                     setTextColor(p.onSurfaceVariant)
-                    textSize = 11.5f
+                    textSize = 12f
                     typeface = HmiFonts.SANS_REGULAR
                     fontFeatureSettings = "tnum"
                     maxLines = 1
@@ -663,7 +665,7 @@ class LauncherWidgetAdapter(
             }
         }
 
-    private fun infoText(text: String, color: Int, bold: Boolean = false, sizeSp: Float = 11.5f): TextView =
+    private fun infoText(text: String, color: Int, bold: Boolean = false, sizeSp: Float = 12f): TextView =
         TextView(context).apply {
             this.text = text
             setTextColor(color)
@@ -689,21 +691,24 @@ class LauncherWidgetAdapter(
             isChecked = checked
             setTextColor(p.onSurface)
             typeface = HmiFonts.SANS_REGULAR
-            textSize = 12f
+            textSize = 12.5f
             if (p.isOcean) {
                 isUseMaterialThemeColors = false
                 thumbDrawable = ContextCompat.getDrawable(context, R.drawable.ocean_switch_thumb)
                 trackDrawable = ContextCompat.getDrawable(context, R.drawable.ocean_switch_track)
                 thumbTintList = null
                 trackTintList = null
-                switchMinWidth = dp(46)
+                switchMinWidth = dp(48)
             } else {
                 trackTintList = ContextCompat.getColorStateList(context, R.color.switch_track_obsidian)
                 thumbTintList = ContextCompat.getColorStateList(context, R.color.switch_thumb_obsidian)
             }
-            minHeight = dp(38)
+            minHeight = dp(44)
             setPadding(0, dp(2), 0, dp(2))
-            setOnCheckedChangeListener { _, isChecked -> onChange(isChecked) }
+            setOnCheckedChangeListener { v, isChecked ->
+                HmiShellController.haptic(v)
+                onChange(isChecked)
+            }
         }
 
     private fun stylePillBtn(p: HmiPalette, tv: TextView, primary: Boolean) {
@@ -716,27 +721,30 @@ class LauncherWidgetAdapter(
         TextView(context).apply {
             text = label
             gravity = Gravity.CENTER
-            textSize = 12f
+            textSize = 12.5f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             fontFeatureSettings = "tnum"
             stylePillBtn(p, this, primary)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             isClickable = true
             isFocusable = true
-            setOnClickListener { onClick() }
+            setOnClickListener {
+                HmiShellController.haptic(it)
+                onClick()
+            }
         }
 
     private fun actionButton(p: HmiPalette, label: String, onClick: () -> Unit): TextView =
         pillButton(p, label, primary = true, onClick = onClick).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38)).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)).apply {
                 topMargin = dp(6)
             }
         }
 
     private fun compactOutlinedButton(p: HmiPalette, label: String, onClick: () -> Unit): TextView =
         pillButton(p, label, primary = false, onClick = onClick).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36)).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)).apply {
                 topMargin = dp(6)
             }
         }

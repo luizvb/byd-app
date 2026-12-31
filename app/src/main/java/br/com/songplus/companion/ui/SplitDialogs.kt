@@ -435,7 +435,7 @@ object SplitDialogs {
             typeface = HmiFonts.SANS_BOLD
             fontFeatureSettings = "tnum"
             gravity = Gravity.CENTER
-            minimumHeight = dp(44)
+            minimumHeight = dp(48)
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = ObsidianTokens.surfaceDrawable(
                 fillColor = p.surfaceLow,
@@ -458,13 +458,13 @@ object SplitDialogs {
         root.addView(modeRow)
 
         val btnApp1 = makeBtn("")
-        val btnSwap = makeBtn("⇄")
+        val btnSwap = makeBtn("⇄").apply { contentDescription = "Trocar ordem entre App 1 e App 2" }
         val btnApp2 = makeBtn("")
         val appsRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(btnApp1, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(btnSwap, LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            addView(btnSwap, LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = dp(6)
                 marginEnd = dp(6)
             })
@@ -484,6 +484,7 @@ object SplitDialogs {
         val seek = SeekBar(context).apply {
             max = FreeformSplitManager.MAX_RATIO - FreeformSplitManager.MIN_RATIO
             progress = ratio - FreeformSplitManager.MIN_RATIO
+            minimumHeight = dp(48)
             progressTintList = ColorStateList.valueOf(p.primary)
             thumbTintList = ColorStateList.valueOf(p.onSurface)
         }
@@ -495,7 +496,8 @@ object SplitDialogs {
             setPadding(0, dp(6), 0, 0)
             listOf(25, 35, 50, 65, 70, 80).forEachIndexed { idx, r ->
                 val b = makeBtn("$r/${100 - r}").apply {
-                    textSize = 11f
+                    textSize = 11.5f
+                    minimumHeight = dp(44)
                     setPadding(dp(8), dp(7), dp(8), dp(7))
                 }
                 ratioButtons.add(r to b)
@@ -524,7 +526,8 @@ object SplitDialogs {
             setTextColor(p.onSurfaceVariant)
             buttonTintList = ColorStateList.valueOf(p.primary)
             typeface = HmiFonts.SANS_REGULAR
-            textSize = 12f
+            textSize = 12.5f
+            minimumHeight = dp(48)
         }
         root.addView(cbHandle, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -536,7 +539,8 @@ object SplitDialogs {
             setTextColor(p.onSurfaceVariant)
             buttonTintList = ColorStateList.valueOf(p.primary)
             typeface = HmiFonts.SANS_REGULAR
-            textSize = 12f
+            textSize = 12.5f
+            minimumHeight = dp(48)
         }
         root.addView(cbHideStatusBar, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -548,7 +552,8 @@ object SplitDialogs {
             setTextColor(p.onSurfaceVariant)
             buttonTintList = ColorStateList.valueOf(p.primary)
             typeface = HmiFonts.SANS_REGULAR
-            textSize = 12f
+            textSize = 12.5f
+            minimumHeight = dp(48)
         }
         root.addView(cbReverseFullscreen, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT

@@ -190,7 +190,7 @@ object GeminiBootRoutineEvaluator {
             } else {
                 appendLine("- Destino casa: ainda não configurado no app — nunca invente endereço de casa; peça confirmação ao motorista.")
             }
-            appendLine("- Se o motorista aceitar ligar o ar ('sim', 'pode', 'liga', 'no máximo'), chame `climate_control` imediatamente (`maxCool: true` se pediu máximo ou `targetTempC: $suggestedAcTempC`).")
+            appendLine("- Se o motorista aceitar ligar o ar ('sim', 'pode', 'liga', 'no máximo'), chame `climate_control` imediatamente (`maxCool: true` se pediu máximo ou `driverTempC: $suggestedAcTempC`).")
             appendLine("- Se o motorista não quiser ir ao destino sugerido, cancele/altere a rota conforme pedido via `waze_navigate`.")
         }
 

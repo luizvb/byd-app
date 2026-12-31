@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/sentryRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -75,7 +76,7 @@
                             android:layout_height="32dp"
                             android:alpha="0.55"
                             android:src="@drawable/ic_sentry"
-                            android:tint="@color/ocean_muted" />
+                            app:tint="@color/ocean_muted" />
 
                         <TextView
                             android:id="@+id/tvCamEmpty1"
@@ -128,7 +129,7 @@
                             android:layout_height="32dp"
                             android:alpha="0.55"
                             android:src="@drawable/ic_sentry"
-                            android:tint="@color/ocean_muted" />
+                            app:tint="@color/ocean_muted" />
 
                         <TextView
                             android:id="@+id/tvCamEmpty2"
@@ -189,7 +190,7 @@
                             android:layout_height="32dp"
                             android:alpha="0.55"
                             android:src="@drawable/ic_sentry"
-                            android:tint="@color/ocean_muted" />
+                            app:tint="@color/ocean_muted" />
 
                         <TextView
                             android:id="@+id/tvCamEmpty3"
@@ -242,7 +243,7 @@
                             android:layout_height="32dp"
                             android:alpha="0.55"
                             android:src="@drawable/ic_sentry"
-                            android:tint="@color/ocean_muted" />
+                            app:tint="@color/ocean_muted" />
 
                         <TextView
                             android:id="@+id/tvCamEmpty4"
@@ -390,7 +391,7 @@
                 android:layout_height="52dp"
                 android:alpha="0.6"
                 android:src="@drawable/ic_play_circle"
-                android:tint="@color/ocean_muted" />
+                app:tint="@color/ocean_muted" />
 
             <TextView
                 android:id="@+id/tvPlayerEmptyText"
@@ -645,7 +646,7 @@
             android:focusable="true"
             android:padding="7dp"
             android:src="@drawable/ic_nav_expand"
-            android:tint="@color/ocean_ink" />
+            app:tint="@color/ocean_ink" />
     </LinearLayout>
 
     <!-- Subtle corner restore trigger shown only when floating bars are hidden -->
@@ -663,7 +664,7 @@
         android:focusable="true"
         android:padding="8dp"
         android:src="@drawable/ic_nav_collapse"
-        android:tint="@color/ocean_ink"
+        app:tint="@color/ocean_ink"
         android:visibility="gone" />
 
     <!-- Floating camera permission banner -->
@@ -1142,7 +1143,7 @@
                     android:focusable="true"
                     android:padding="7dp"
                     android:src="@drawable/ic_close"
-                    android:tint="@color/ocean_ink" />
+                    app:tint="@color/ocean_ink" />
             </LinearLayout>
 
             <!-- Card 1: Driving Loop & Mic Audio -->
@@ -1372,7 +1373,7 @@
                 android:focusable="true"
                 android:padding="7dp"
                 android:src="@drawable/ic_close"
-                android:tint="@color/ocean_ink" />
+                app:tint="@color/ocean_ink" />
         </LinearLayout>
 
         <TextView

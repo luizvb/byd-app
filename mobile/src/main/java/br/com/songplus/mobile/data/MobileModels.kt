@@ -22,6 +22,13 @@ enum class ConnectionMode(val labelPt: String) {
     }
 }
 
+enum class ConnectionHealth(val badgePt: String) {
+    LIVE("● AO VIVO"),
+    STALE("● DESATUALIZADO"),
+    OFFLINE("● OFFLINE"),
+    DEMO("● DEMO")
+}
+
 enum class AutonomyMetric(val labelPt: String, val unit: String, val colorHex: String) {
     SOC("SoC %", "%", "#38BDF8"),
     TOTAL_RANGE("Total km", "km", "#22C55E"),
@@ -801,6 +808,10 @@ data class ClipItem(
     val timestampMs: Long,
     val isSentry: Boolean
 ) {
+    /** Canonical semantic alias after retiring Sentry mode in v3.2.5 (commit 625b738). */
+    val isProtected: Boolean
+        get() = isSentry
+
     fun formattedSize(): String = when {
         sizeBytes >= 1024L * 1024L -> "${"%.1f".format(Locale("pt", "BR"), sizeBytes / (1024.0 * 1024.0))} MB"
         sizeBytes >= 1024L -> "${sizeBytes / 1024L} KB"
@@ -1005,3 +1016,25 @@ fun deltaFormat(start: Int?, end: Int?): String {
 fun formatAbsKw(powerKw: Float): String =
     if (powerKw < -0.5f) "Regen ${"%.1f".format(Locale("pt", "BR"), abs(powerKw))} kW"
     else "${"%.1f".format(Locale("pt", "BR"), powerKw)} kW"
+
+fun formatRelativeAgePt(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+    if (timestampMs <= 0L) return "sem sincronização"
+    val diffSec = ((nowMs - timestampMs) / 1000L).coerceAtLeast(0L)
+    return when {
+        diffSec < 10L -> "agora"
+        diffSec < 60L -> "há ${diffSec} s"
+        diffSec < 3600L -> "há ${diffSec / 60L} min"
+        diffSec < 86_400L -> "há ${diffSec / 3600L} h"
+        else -> "há ${diffSec / 86_400L} d"
+    }
+}
+
+fun isSafeHttpUrl(raw: String): Boolean {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return false
+    return runCatching {
+        val uri = java.net.URI(trimmed)
+        val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
+        (scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()
+    }.getOrDefault(false)
+}

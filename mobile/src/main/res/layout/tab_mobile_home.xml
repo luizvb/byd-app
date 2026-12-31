@@ -44,15 +44,18 @@
                         android:id="@+id/tvHomeTotalRange"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:fontFeatureSettings="tnum"
                         android:text="867 km"
                         android:textColor="@color/text_primary"
-                        android:textSize="34sp"
+                        android:textSize="32sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/tvHomeRangeSplit"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:fontFeatureSettings="tnum"
                         android:maxLines="1"
                         android:text="EV 52 · Comb. 815 km"
                         android:textColor="@color/accent_cyan"
@@ -79,6 +82,7 @@
                     android:id="@+id/tvHomeSocLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:fontFeatureSettings="tnum"
                     android:text="Bateria Blade · 76%"
                     android:textColor="@color/text_primary"
                     android:textSize="12.5sp"
@@ -93,9 +97,11 @@
                     android:id="@+id/tvHomeBatteryKwh"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:fontFeatureSettings="tnum"
                     android:text="14,0 / 18,3 kWh · 12V 13,8V"
                     android:textColor="@color/text_secondary"
-                    android:textSize="11.5sp" />
+                    android:textSize="11sp" />
             </LinearLayout>
 
             <ProgressBar
@@ -120,6 +126,7 @@
                     android:id="@+id/tvHomeFuelLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:fontFeatureSettings="tnum"
                     android:text="Tanque · 88%"
                     android:textColor="@color/text_primary"
                     android:textSize="12.5sp"
@@ -134,9 +141,11 @@
                     android:id="@+id/tvHomeFuelLiters"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:fontFeatureSettings="tnum"
                     android:text="52,8 / 60 L · 21,4 km/L"
                     android:textColor="@color/text_secondary"
-                    android:textSize="11.5sp" />
+                    android:textSize="11sp" />
             </LinearLayout>
 
             <ProgressBar
@@ -233,17 +242,21 @@
             <LinearLayout
                 android:id="@+id/tileQuickLock"
                 android:layout_width="0dp"
-                android:layout_height="76dp"
+                android:layout_height="84dp"
                 android:layout_marginEnd="8dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_shortcut_tile_active"
+                android:clickable="true"
+                android:contentDescription="Travar ou destravar portas"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackground"
                 android:gravity="center"
                 android:orientation="vertical">
 
                 <ImageView
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="Travas"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:importantForAccessibility="no"
                     android:src="@drawable/ic_lock"
                     app:tint="@color/accent_cyan" />
 
@@ -261,17 +274,21 @@
             <LinearLayout
                 android:id="@+id/tileQuickAc"
                 android:layout_width="0dp"
-                android:layout_height="76dp"
+                android:layout_height="84dp"
                 android:layout_marginEnd="8dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_shortcut_tile"
+                android:clickable="true"
+                android:contentDescription="Ligar ou desligar ar-condicionado"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackground"
                 android:gravity="center"
                 android:orientation="vertical">
 
                 <ImageView
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="Clima"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:importantForAccessibility="no"
                     android:src="@drawable/ic_climate"
                     app:tint="@color/text_secondary" />
 
@@ -289,16 +306,20 @@
             <LinearLayout
                 android:id="@+id/tileQuickWindows"
                 android:layout_width="0dp"
-                android:layout_height="76dp"
+                android:layout_height="84dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_shortcut_tile"
+                android:clickable="true"
+                android:contentDescription="Abrir fresta ou fechar todos os vidros"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackground"
                 android:gravity="center"
                 android:orientation="vertical">
 
                 <ImageView
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="Vidros"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:importantForAccessibility="no"
                     android:src="@drawable/ic_window"
                     app:tint="@color/text_secondary" />
 
@@ -323,17 +344,21 @@
             <LinearLayout
                 android:id="@+id/tileQuickSunroof"
                 android:layout_width="0dp"
-                android:layout_height="76dp"
+                android:layout_height="84dp"
                 android:layout_marginEnd="8dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_shortcut_tile"
+                android:clickable="true"
+                android:contentDescription="Abrir ou fechar teto solar"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackground"
                 android:gravity="center"
                 android:orientation="vertical">
 
                 <ImageView
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="Teto Solar"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:importantForAccessibility="no"
                     android:src="@drawable/ic_sunroof"
                     app:tint="@color/text_secondary" />
 
@@ -351,17 +376,21 @@
             <LinearLayout
                 android:id="@+id/tileQuickTrunk"
                 android:layout_width="0dp"
-                android:layout_height="76dp"
+                android:layout_height="84dp"
                 android:layout_marginEnd="8dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_shortcut_tile"
+                android:clickable="true"
+                android:contentDescription="Abrir ou fechar porta-malas elétrico"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackground"
                 android:gravity="center"
                 android:orientation="vertical">
 
                 <ImageView
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="Porta-Malas"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:importantForAccessibility="no"
                     android:src="@drawable/ic_trunk"
                     app:tint="@color/text_secondary" />
 
@@ -379,16 +408,20 @@
             <LinearLayout
                 android:id="@+id/tileQuickLights"
                 android:layout_width="0dp"
-                android:layout_height="76dp"
+                android:layout_height="84dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_shortcut_tile"
+                android:clickable="true"
+                android:contentDescription="Piscar faróis e buzinar para localizar veículo"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackground"
                 android:gravity="center"
                 android:orientation="vertical">
 
                 <ImageView
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="Farol e Buzina"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:importantForAccessibility="no"
                     android:src="@drawable/ic_lights"
                     app:tint="@color/accent_amber" />
 
@@ -410,6 +443,10 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
             android:background="@drawable/bg_luxury_card"
+            android:clickable="true"
+            android:contentDescription="Pressão dos pneus TPMS. Toque para alternar entre bar e PSI"
+            android:focusable="true"
+            android:foreground="?attr/selectableItemBackground"
             android:orientation="vertical"
             android:padding="14dp">
 
@@ -460,6 +497,8 @@
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_seg_container"
+                    android:fontFamily="monospace"
+                    android:fontFeatureSettings="tnum"
                     android:gravity="center"
                     android:paddingVertical="8dp"
                     android:text="DE\n2,48 bar"
@@ -473,6 +512,8 @@
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_seg_container"
+                    android:fontFamily="monospace"
+                    android:fontFeatureSettings="tnum"
                     android:gravity="center"
                     android:paddingVertical="8dp"
                     android:text="DD\n2,48 bar"
@@ -486,6 +527,8 @@
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_seg_container"
+                    android:fontFamily="monospace"
+                    android:fontFeatureSettings="tnum"
                     android:gravity="center"
                     android:paddingVertical="8dp"
                     android:text="TE\n2,41 bar"
@@ -498,6 +541,8 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:background="@drawable/bg_seg_container"
+                    android:fontFamily="monospace"
+                    android:fontFeatureSettings="tnum"
                     android:gravity="center"
                     android:paddingVertical="8dp"
                     android:text="TD\n2,48 bar"
@@ -519,7 +564,7 @@
                 android:id="@+id/tvHomeSecurityLine"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Dashcam: Ativa · Sentinela: Armado · 3 clipes"
+                android:text="Dashcam: Ativa · 3 clipe(s) salvo(s)"
                 android:textColor="@color/text_primary"
                 android:textSize="12.5sp"
                 android:textStyle="bold" />
@@ -528,6 +573,7 @@
                 android:id="@+id/tvHomeLastAction"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:accessibilityLiveRegion="polite"
                 android:layout_marginTop="4dp"
                 android:text="Pronto"
                 android:textColor="@color/text_secondary"

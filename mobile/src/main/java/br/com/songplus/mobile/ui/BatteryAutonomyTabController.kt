@@ -93,15 +93,15 @@ class BatteryAutonomyTabController(
             if (s.isCharging) "Carregando · ${"%.1f".format(ptBr, s.chargingPowerKw)} kW · ETA ${s.chargeEtaMin} min"
             else "Não carregando · Meta SoC: $socTargetTxt"
 
-        val sohTxt = t.lastSohPercent?.let { "${"%.1f".format(ptBr, it)}%" } ?: "N/D"
+        val sohTxt = t.lastSohPercent?.let { "${"%.1f".format(ptBr, it)}\u00A0%" } ?: "N/D"
         binding.tvBatSoh.text = "SOH\n$sohTxt"
-        binding.tvBat12v.text = "12V\n${"%.1f".format(ptBr, s.battery12vVolts)} V"
-        binding.tvBatEvRange.text = "EV\n${s.evRangeKm} km"
+        binding.tvBat12v.text = "12V\n${"%.1f".format(ptBr, s.battery12vVolts)}\u00A0V"
+        binding.tvBatEvRange.text = "EV\n${s.evRangeKm}\u00A0km"
 
-        binding.tvKpiDistance.text = "Distância\n${"%.1f".format(ptBr, t.totalDistanceKm)} km"
+        binding.tvKpiDistance.text = "Distância\n${"%.1f".format(ptBr, t.totalDistanceKm)}\u00A0km"
         val avgTxt = t.overallKmPerL?.let { kmL ->
-            if (prefs.showKmPerLiter) "${"%.1f".format(ptBr, kmL)} km/L"
-            else "${"%.1f".format(ptBr, 100f / kmL)} L/100"
+            if (prefs.showKmPerLiter) "${"%.1f".format(ptBr, kmL)}\u00A0km/L"
+            else "${"%.1f".format(ptBr, 100f / kmL)}\u00A0L/100"
         } ?: "--"
         binding.tvKpiAvg.text = "Média\n$avgTxt"
         binding.tvKpiSavings.text = "Economia\n${formatBrl(t.totalSavingsBrl)}"
@@ -192,11 +192,13 @@ class BatteryAutonomyTabController(
                     addEmpty("Nenhuma viagem registrada ainda.")
                 } else {
                     bundle.history.trips.forEach { t ->
-                        val econ = t.avgFuelKmPerL?.let { "${"%.1f".format(ptBr, it)} km/L" }
-                            ?: "${"%.1f".format(ptBr, t.electricKwh)} kWh EV"
+                        val econ = t.avgFuelKmPerL?.takeIf { it > 0.1f }?.let { kmL ->
+                            if (prefs.showKmPerLiter) "${"%.1f".format(ptBr, kmL)}\u00A0km/L"
+                            else "${"%.1f".format(ptBr, 100f / kmL)}\u00A0L/100"
+                        } ?: "${"%.1f".format(ptBr, t.electricKwh)}\u00A0kWh EV"
                         val soc = deltaFormat(t.startSocPercent, t.endSocPercent)
-                        val title = "${dtFmt.format(Date(t.startedAtMs))} · ${"%.1f".format(ptBr, t.distanceKm)} km"
-                        val sub = "${t.durationMin} min · $econ · Econ. ${formatBrl(t.savingsVsGasBrl)}" +
+                        val title = "${dtFmt.format(Date(t.startedAtMs))} · ${"%.1f".format(ptBr, t.distanceKm)}\u00A0km"
+                        val sub = "${t.durationMin}\u00A0min · $econ · Econ. ${formatBrl(t.savingsVsGasBrl)}" +
                             if (soc.isNotEmpty()) "\nBateria: $soc" else ""
                         addCard(title, sub, t.evHevMode ?: t.driveMode)
                     }
@@ -209,8 +211,8 @@ class BatteryAutonomyTabController(
                     bundle.history.charges.forEach { c ->
                         addCard(
                             "${dtFmt.format(Date(c.timestampMs))} · ${c.startSoc}% → ${c.endSoc}%",
-                            "${"%.1f".format(ptBr, c.kwhAdded)} kWh · Custo: ${formatBrl(c.costBrl)}",
-                            c.type
+                            "${"%.1f".format(ptBr, c.kwhAdded)}\u00A0kWh · Custo: ${formatBrl(c.costBrl)}",
+                            "AC"
                         )
                     }
                 }
@@ -220,11 +222,14 @@ class BatteryAutonomyTabController(
                     addEmpty("Nenhuma rota GPS gravada ainda.")
                 } else {
                     bundle.routes.forEach { r ->
-                        val kmL = r.avgKmPerL?.let { "${"%.1f".format(ptBr, it)} km/L" } ?: "--"
+                        val cons = r.avgKmPerL?.takeIf { it > 0.1f }?.let { kmL ->
+                            if (prefs.showKmPerLiter) "${"%.1f".format(ptBr, kmL)}\u00A0km/L"
+                            else "${"%.1f".format(ptBr, 100f / kmL)}\u00A0L/100"
+                        } ?: "--"
                         val slope = r.maxUphillSlopePercent?.let { "Máx +${"%.1f".format(ptBr, it)}%" } ?: ""
                         addCard(
                             r.name,
-                            "${"%.1f".format(ptBr, r.distanceKm)} km · ${r.formattedDuration()} · Média $kmL · ${r.pointCount} pts $slope\nToque para abrir mapa e exportar GPX/JSON",
+                            "${"%.1f".format(ptBr, r.distanceKm)}\u00A0km · ${r.formattedDuration()} · Média $cons · ${r.pointCount}\u00A0pts $slope\nToque para abrir mapa e exportar GPX/JSON",
                             onClick = { onOpenRouteDetail(r) }
                         )
                     }
@@ -233,3 +238,4 @@ class BatteryAutonomyTabController(
         }
     }
 }
+

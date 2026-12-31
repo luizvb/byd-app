@@ -23,7 +23,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Registers the 19 canonical MCP tools and 3 read-only MCP resources for
+ * Registers the 21 canonical MCP tools and 3 read-only MCP resources for
  * BYD Song Plus DM-i 2024 (Brasil · 18.3 kWh Blade · DiLink 3.0 13.1.32.2608).
  *
  * Strictly mirrors [SongPlus2024Capabilities] — unsupported hardware features
@@ -31,6 +31,40 @@ import org.json.JSONObject
  * DMS, CPD, dual-OS cluster, DC charging) are intentionally excluded.
  */
 object SongPlusMcpTools {
+
+    const val CANONICAL_TOOL_COUNT = 21
+
+    private val DISPLAY_LABELS_PT: Map<String, String> = mapOf(
+        "vehicle_get_status" to "Status",
+        "vehicle_get_capabilities" to "Capacidades",
+        "vehicle_get_autonomy_history" to "Autonomia",
+        "vehicle_get_trips_and_charges" to "Viagens/Recargas",
+        "vehicle_list_routes" to "Rotas GPS",
+        "vehicle_get_camera_status" to "Câmeras",
+        "vehicle_get_diagnostics" to "Diagnóstico",
+        "climate_control" to "Clima",
+        "seats_control" to "Bancos",
+        "windows_control" to "Vidros",
+        "sunroof_control" to "Teto solar",
+        "body_access_control" to "Travas/Malas",
+        "driving_settings" to "Condução",
+        "adas_control" to "ADAS",
+        "camera_sentry_control" to "Dashcam",
+        "audio_eq_control" to "Áudio/EQ",
+        "split_screen_launch" to "Split",
+        "waze_navigate" to "Waze",
+        "youtube_search_music" to "YouTube",
+        "waze_get_trip_briefing" to "Rota + Autonomia",
+        "profile_apply" to "Perfil",
+        "proactive_trip_mode" to "Modo proativo",
+        "end_conversation" to "Encerrar"
+    )
+
+    fun displayLabelFor(toolName: String, registeredTools: List<McpToolDefinition> = emptyList()): String {
+        registeredTools.firstOrNull { it.name == toolName }?.displayLabelPt?.takeIf { it.isNotBlank() }?.let { return it }
+        DISPLAY_LABELS_PT[toolName]?.let { return it }
+        return toolName.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
+    }
 
     fun registerAll(
         server: VehicleMcpServer,
@@ -49,7 +83,9 @@ object SongPlusMcpTools {
         onRefreshTelemetry: (suspend () -> Unit)? = null,
         onNavigateWaze: (suspend (query: String?, lat: Double?, lon: Double?, navigate: Boolean) -> McpToolResult)? = null,
         onSearchYouTubeMusic: (suspend (query: String, app: String, autoplay: Boolean) -> McpToolResult)? = null,
-        routeInfoProvider: () -> WazeRouteInfo? = { WazeRouteMonitor.getEffectiveRoute() }
+        routeInfoProvider: () -> WazeRouteInfo? = { WazeRouteMonitor.getEffectiveRoute() },
+        diagnosticsProvider: (() -> JSONObject)? = null,
+        onApplyProfile: (suspend (String) -> McpToolResult)? = null
     ) {
         server.registerTools(
             listOf(
@@ -323,7 +359,7 @@ object SongPlusMcpTools {
                             "toggle_rr" -> VehicleAction.WINDOW_RR_TOGGLE
                             else -> return@McpToolDefinition McpToolResult.error("Ação de vidro inválida.", "INVALID_ARGS")
                         }
-                        val report = vehicleController.executeAction(act, ignoreParkCheck = true)
+                        val report = vehicleController.executeAction(act)
                         if (report.success) McpToolResult.ok(report.summary) else McpToolResult.error(report.summary, "ACTION_FAILED")
                     }
                 ),
@@ -356,7 +392,7 @@ object SongPlusMcpTools {
                         if (actions.isEmpty()) {
                             return@McpToolDefinition McpToolResult.error("Informe 'sunroof' e/ou 'sunshade'.", "INVALID_ARGS")
                         }
-                        val reports = actions.map { vehicleController.executeAction(it, ignoreParkCheck = true) }
+                        val reports = actions.map { vehicleController.executeAction(it) }
                         val combined = reports.joinToString("; ") { it.summary }
                         if (reports.all { it.success }) McpToolResult.ok(combined)
                         else McpToolResult.error(combined, "ACTION_FAILED")
@@ -366,7 +402,7 @@ object SongPlusMcpTools {
                 // --- 11. body_access_control ---
                 McpToolDefinition(
                     name = "body_access_control",
-                    description = "Controla travas das portas, porta-malas elétrico e localizar veículo (faróis/buzina). Destravar portas e abrir/fechar porta-malas exigem confirmação explícita.",
+                    description = "Controla travas das portas, porta-malas elétrico e localizar veículo (faróis/buzina). Destravar portas e abrir/fechar porta-malas exigem veículo em P (Park) e confirmação explícita.",
                     inputSchema = objSchema(
                         properties = mapOf(
                             "action" to enumProp(
@@ -378,6 +414,13 @@ object SongPlusMcpTools {
                         required = listOf("action")
                     ),
                     annotations = McpToolAnnotations(destructiveHint = true),
+                    requiresParkForArgs = { args ->
+                        when (args.optString("action").lowercase()) {
+                            "toggle_trunk" -> "abrir ou fechar o porta-malas elétrico"
+                            "unlock_doors" -> "destravar todas as portas"
+                            else -> null
+                        }
+                    },
                     confirmationPromptForArgs = { args ->
                         when (args.optString("action").lowercase()) {
                             "unlock_doors" -> "Confirma destravar todas as portas do veículo?"
@@ -393,7 +436,7 @@ object SongPlusMcpTools {
                             "flash_lights_horn" -> VehicleAction.LIGHTS_FLASH_HORN
                             else -> return@McpToolDefinition McpToolResult.error("Ação inválida.", "INVALID_ARGS")
                         }
-                        val report = vehicleController.executeAction(act, ignoreParkCheck = true)
+                        val report = vehicleController.executeAction(act)
                         if (report.success) McpToolResult.ok(report.summary) else McpToolResult.error(report.summary, "ACTION_FAILED")
                     }
                 ),
@@ -448,7 +491,7 @@ object SongPlusMcpTools {
                         if (actions.isEmpty()) {
                             return@McpToolDefinition McpToolResult.error("Informe ao menos um ajuste de condução.", "INVALID_ARGS")
                         }
-                        val reports = actions.map { vehicleController.executeAction(it, ignoreParkCheck = true) }
+                        val reports = actions.map { vehicleController.executeAction(it) }
                         val combined = reports.joinToString("; ") { it.summary }
                         if (reports.all { it.success }) McpToolResult.ok(combined)
                         else McpToolResult.error(combined, "ACTION_FAILED")
@@ -483,7 +526,7 @@ object SongPlusMcpTools {
                         if (actions.isEmpty()) {
                             return@McpToolDefinition McpToolResult.error("Informe ao menos um ajuste ADAS.", "INVALID_ARGS")
                         }
-                        val reports = actions.map { vehicleController.executeAction(it, ignoreParkCheck = true) }
+                        val reports = actions.map { vehicleController.executeAction(it) }
                         val combined = reports.joinToString("; ") { it.summary }
                         if (reports.all { it.success }) McpToolResult.ok(combined)
                         else McpToolResult.error(combined, "ACTION_FAILED")
@@ -695,6 +738,81 @@ object SongPlusMcpTools {
                             route = routeInfoProvider()
                         )
                         McpToolResult.ok(briefing.spokenSummaryPt, briefing.toJson())
+                    }
+                ),
+
+                // --- 20. vehicle_get_diagnostics ---
+                McpToolDefinition(
+                    name = "vehicle_get_diagnostics",
+                    description = "Retorna diagnóstico consolidado do veículo e da central DiLink 3.0: bateria 12V e saúde, TPMS detalhado das 4 rodas (bar/PSI + alerta de assimetria), status da ponte CAN/ADB e último status de ação.",
+                    inputSchema = objSchema(
+                        properties = mapOf(
+                            "refresh" to boolProp("Se true, força leitura rápida via CAN/ADB antes de responder.")
+                        )
+                    ),
+                    annotations = McpToolAnnotations(readOnlyHint = true, idempotentHint = true),
+                    displayLabelPt = "Diagnóstico",
+                    handler = { args ->
+                        if (args.optBoolean("refresh", false)) {
+                            runCatching { onRefreshTelemetry?.invoke() }
+                        }
+                        val snap = stateStore.current
+                        val psiList = snap.tpmsPsi
+                        val psiMin = psiList.minOrNull() ?: 0
+                        val psiMax = psiList.maxOrNull() ?: 0
+                        val tpmsDelta = (psiMax - psiMin).coerceAtLeast(0)
+                        val data = JSONObject().apply {
+                            put("model", SongPlus2024Capabilities.VEHICLE_MODEL)
+                            put("telemetryLive", snap.telemetryLive)
+                            put("battery12vVolts", snap.battery12vVolts.toDouble())
+                            put("battery12vHealth", snap.battery12vHealthLabel())
+                            put("tpmsPsi", JSONArray(psiList))
+                            put("tpmsBar", JSONArray(snap.tpmsBar.map { it.toDouble() }))
+                            put("tpmsDeltaPsi", tpmsDelta)
+                            put("tpmsAsymmetryAlert", tpmsDelta >= 5)
+                            put("outsideTempC", snap.outsideTempC)
+                            put("cabinTempC", snap.cabinTempC)
+                            put("gear", snap.gear)
+                            put("isCharging", snap.isCharging)
+                            put("lastActionStatus", snap.lastActionStatus)
+                            diagnosticsProvider?.invoke()?.let { extra ->
+                                val keys = extra.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    put(k, extra.get(k))
+                                }
+                            }
+                        }
+                        val alertText = if (tpmsDelta >= 5) " · Alerta TPMS (Δ${tpmsDelta} PSI)" else ""
+                        val summary = "12V ${snap.battery12vVolts}V (${snap.battery12vHealthLabel()}) · " +
+                            "TPMS ${psiMin}-${psiMax} PSI$alertText · CAN ${if (snap.telemetryLive) "ao vivo" else "offline"}"
+                        McpToolResult.ok(summary, data)
+                    }
+                ),
+
+                // --- 21. profile_apply ---
+                McpToolDefinition(
+                    name = "profile_apply",
+                    description = "Aplica um perfil de software do motorista (modo de condução, regeneração, direção, freio, EV/HEV, ADAS, Split e EQ). Não há memória física de posição dos bancos (M1/M2) no Song Plus DM-i 2024 Brasil.",
+                    inputSchema = objSchema(
+                        properties = mapOf(
+                            "profileName" to stringProp("Nome ou ID do perfil de software (ex.: 'Motorista 1', 'Estrada', 'Cidade').")
+                        ),
+                        required = listOf("profileName")
+                    ),
+                    annotations = McpToolAnnotations(idempotentHint = true),
+                    displayLabelPt = "Perfil",
+                    handler = { args ->
+                        val profileName = args.optString("profileName", "").trim()
+                        if (profileName.isEmpty()) {
+                            return@McpToolDefinition McpToolResult.error("Informe 'profileName'.", "INVALID_ARGS")
+                        }
+                        val handler = onApplyProfile
+                            ?: return@McpToolDefinition McpToolResult.error(
+                                "Aplicação de perfil ainda não conectada nesta sessão.",
+                                "UNAVAILABLE"
+                            )
+                        handler(profileName)
                     }
                 )
             )

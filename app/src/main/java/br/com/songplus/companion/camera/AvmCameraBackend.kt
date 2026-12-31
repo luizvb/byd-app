@@ -49,17 +49,26 @@ class AvmCameraBackend {
     @Synchronized
     fun stop() {
         running = false
+        val w = worker
+        worker = null
         val cam = camera
         camera = null
         val c = cls
         if (cam != null && c != null) {
-            runCatching { c.getMethod("disablePreviewCallback", Int::class.javaPrimitiveType).invoke(cam, 0) }
-            runCatching { findMethod(c, "setPreviewCallback").invoke(cam, null) }
-            runCatching { findMethod(c, "setEventCallback").invoke(cam, null) }
-            runCatching { c.getMethod("stopPreview").invoke(cam) }
-            runCatching { c.getMethod("close").invoke(cam) }
+            closeCameraReflective(c, cam)
         }
-        worker = null
+        // Wait briefly for an in-flight openAndStream() so restart never races the old worker thread.
+        if (w != null && w !== Thread.currentThread()) {
+            runCatching { w.join(STOP_JOIN_TIMEOUT_MS) }
+        }
+    }
+
+    private fun closeCameraReflective(c: Class<*>, cam: Any) {
+        runCatching { c.getMethod("disablePreviewCallback", Int::class.javaPrimitiveType).invoke(cam, 0) }
+        runCatching { findMethod(c, "setPreviewCallback").invoke(cam, null) }
+        runCatching { findMethod(c, "setEventCallback").invoke(cam, null) }
+        runCatching { c.getMethod("stopPreview").invoke(cam) }
+        runCatching { c.getMethod("close").invoke(cam) }
     }
 
     private fun state(msg: String) {
@@ -79,6 +88,7 @@ class AvmCameraBackend {
                 running = false
                 return
             }
+            if (!running) return
             cls = avm
             state("Abrindo câmera AVM $cameraId…")
             val cam = avm.getMethod("open", Int::class.javaPrimitiveType).invoke(null, cameraId)
@@ -97,7 +107,7 @@ class AvmCameraBackend {
             val previewIface = loadNested(avm, loader, "IPreviewCallback")
             val eventIface = loadNested(avm, loader, "IEventCallback")
 
-            if (eventIface != null) {
+            if (eventIface != null && running) {
                 val eventProxy = Proxy.newProxyInstance(eventIface.classLoader, arrayOf(eventIface), InvocationHandler { _, m, args ->
                     if (m.name == "onEvent" && args != null && args.size >= 4) {
                         Log.i(TAG, "AVM event ${args[1]} (${args[2]}, ${args[3]})")
@@ -110,11 +120,18 @@ class AvmCameraBackend {
             if (previewIface == null) {
                 state("AVMCamera sem interface IPreviewCallback – firmware não suportado.")
                 running = false
-                stop()
+                closeCameraReflective(avm, cam)
+                if (camera === cam) camera = null
+                return
+            }
+            if (!running) {
+                closeCameraReflective(avm, cam)
+                if (camera === cam) camera = null
                 return
             }
             var firstFrame = true
             var lastFrameTs = Long.MIN_VALUE
+            var duplicateStreak = 0
             val previewProxy = Proxy.newProxyInstance(previewIface.classLoader, arrayOf(previewIface), InvocationHandler { _, m, args ->
                 if (m.name == "onPreview" && running && args != null && args.size >= 8) {
                     val data = args[1] as? ByteArray
@@ -123,8 +140,12 @@ class AvmCameraBackend {
                     val dataSize = (args[5] as? Int) ?: (data?.size ?: 0)
                     val ts = (args[7] as? Long) ?: 0L
                     if (data != null) {
-                        // Drop duplicate or out-of-order HAL timestamps that cause visible frame judder
-                        if (ts > 0L && ts <= lastFrameTs) return@InvocationHandler null
+                        // Drop duplicate or out-of-order HAL timestamps, but accept HAL restart/wrap after 5 drops.
+                        if (ts > 0L && ts <= lastFrameTs) {
+                            duplicateStreak++
+                            if (duplicateStreak < TS_RESET_AFTER_DROPS) return@InvocationHandler null
+                        }
+                        duplicateStreak = 0
                         if (ts > 0L) lastFrameTs = ts
                         if (firstFrame) {
                             firstFrame = false
@@ -135,12 +156,22 @@ class AvmCameraBackend {
                 }
                 null
             })
+            if (!running) {
+                closeCameraReflective(avm, cam)
+                if (camera === cam) camera = null
+                return
+            }
             findMethod(avm, "setPreviewCallback").invoke(cam, previewProxy)
 
             val sizeOk = runCatching {
                 avm.getMethod("setPreviewSize", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
                     .invoke(cam, previewW, previewH) as? Boolean
             }.getOrNull()
+            if (!running) {
+                closeCameraReflective(avm, cam)
+                if (camera === cam) camera = null
+                return
+            }
             val fpsSet = runCatching {
                 val method = avm.getMethod("setCameraFps", Int::class.javaPrimitiveType)
                 when {
@@ -149,10 +180,25 @@ class AvmCameraBackend {
                     else -> "native"
                 }
             }.getOrDefault("native")
+            if (!running) {
+                closeCameraReflective(avm, cam)
+                if (camera === cam) camera = null
+                return
+            }
             val cbOk = runCatching {
                 avm.getMethod("enablePreviewCallback", Int::class.javaPrimitiveType).invoke(cam, 0) as? Boolean
             }.getOrNull()
+            if (!running) {
+                closeCameraReflective(avm, cam)
+                if (camera === cam) camera = null
+                return
+            }
             val started = runCatching { avm.getMethod("startPreview").invoke(cam) as? Boolean }.getOrNull()
+            if (!running) {
+                closeCameraReflective(avm, cam)
+                if (camera === cam) camera = null
+                return
+            }
             state("AVM configurada: size=$sizeOk fps=$fpsSet callback=$cbOk preview=$started · aguardando frame…")
         } catch (t: Throwable) {
             val cause = (t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t
@@ -164,7 +210,12 @@ class AvmCameraBackend {
             Log.e(TAG, "AVM open failed", t)
             state(msg)
             running = false
-            runCatching { stop() }
+            val cam = camera
+            camera = null
+            val c = cls
+            if (cam != null && c != null) {
+                closeCameraReflective(c, cam)
+            }
         }
     }
 
@@ -175,6 +226,8 @@ class AvmCameraBackend {
 
     companion object {
         private const val TAG = "AvmCameraBackend"
+        private const val STOP_JOIN_TIMEOUT_MS = 500L
+        private const val TS_RESET_AFTER_DROPS = 5
         const val CLASS_NAME = "android.hardware.AVMCamera"
         const val VENDOR_JAR = "/system/framework/bmmcamera.jar"
         const val PREVIEW_WIDTH = 1280

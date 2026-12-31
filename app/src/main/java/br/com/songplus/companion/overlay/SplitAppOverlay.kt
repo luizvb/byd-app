@@ -29,6 +29,8 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import br.com.songplus.companion.split.ActiveSplitSession
 import br.com.songplus.companion.split.InstalledAppsCatalog
+import br.com.songplus.companion.ui.HmiFonts
+import br.com.songplus.companion.ui.ObsidianTokens
 import java.net.URI
 import kotlin.math.abs
 
@@ -36,7 +38,8 @@ import kotlin.math.abs
  * Draw-over-apps (`TYPE_APPLICATION_OVERLAY`) floating split panel used by the `OVERLAY` split mode.
  *
  * Keeps App 1 running natively fullscreen underneath (100% touchable outside `session.overlayRect`)
- * while rendering App 2 on top inside a draggable, live-resizable Obsidian overlay window:
+ * while rendering App 2 on top inside a draggable, live-resizable overlay window harmonized with
+ * the active Cockpit theme:
  *  - For media/web apps (YouTube, ReVanced, YT Music, Spotify, Netflix, etc.), embeds a
  *    hardware-accelerated WebView directly inside the overlay — zero ADB or Freeform required.
  *  - Navigation apps (Waze, Google Maps) are NEVER silently replaced with limited web live-maps;
@@ -130,6 +133,7 @@ class SplitAppOverlay(private val context: Context) {
 
     private val density: Float get() = context.resources.displayMetrics.density
     private fun dp(value: Int): Int = (value * density).toInt()
+    private fun palette() = ObsidianTokens.palette(context)
 
     fun canDrawOverlays(): Boolean = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
 
@@ -188,15 +192,16 @@ class SplitAppOverlay(private val context: Context) {
     private fun createAndAttachOverlay(session: ActiveSplitSession): Boolean {
         val wm = windowManager ?: return false
         val rect = session.overlayRect
+        val pal = palette()
         val app2Label = InstalledAppsCatalog.getAppLabel(context, session.app2Pkg)
         val initialWebUrl = resolveOverlayWebUrl(session.app2Pkg)
 
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F50B121E"))
-                cornerRadius = dp(14).toFloat()
-                setStroke(dp(2), Color.parseColor("#9938BDF8"))
+                setColor(ObsidianTokens.withAlpha(pal.modalBg, 246))
+                cornerRadius = dp(if (pal.isOcean) 16 else 12).toFloat()
+                setStroke(dp(1).coerceAtLeast(1), ObsidianTokens.withAlpha(pal.cyan, 160))
             }
             clipToOutline = true
         }
@@ -218,7 +223,7 @@ class SplitAppOverlay(private val context: Context) {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), dp(6), dp(8), dp(6))
-            setBackgroundColor(Color.parseColor("#FF111A2B"))
+            setBackgroundColor(pal.chromeBg)
         }
 
         val iconView = ImageView(context).apply {
@@ -231,32 +236,37 @@ class SplitAppOverlay(private val context: Context) {
         val tvTitle = TextView(context).apply {
             val badge = if (initialWebUrl != null) "Overlay Web" else "Sobrepor"
             text = "${app2Label.take(16)} · $badge"
-            setTextColor(Color.parseColor("#E1E2E9"))
-            textSize = 12f
-            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(pal.onSurface)
+            textSize = 12.5f
+            typeface = HmiFonts.SANS_BOLD
             maxLines = 1
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         titleLabel = tvTitle
         header.addView(tvTitle)
 
-        fun headerChip(label: String, bg: String = "#272A30", fg: String = "#E1E2E9", onClick: () -> Unit): TextView {
+        fun headerChip(label: String, bg: Int = pal.surfaceHigh, fg: Int = pal.onSurface, onClick: () -> Unit): TextView {
             return TextView(context).apply {
                 text = label
-                textSize = 11.5f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.parseColor(fg))
+                textSize = 12f
+                typeface = HmiFonts.SANS_BOLD
+                setTextColor(fg)
                 gravity = Gravity.CENTER
-                setPadding(dp(8), dp(4), dp(8), dp(4))
+                minWidth = dp(36)
+                minHeight = dp(34)
+                setPadding(dp(9), dp(5), dp(9), dp(5))
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor(bg))
+                    setColor(bg)
                     cornerRadius = dp(8).toFloat()
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { marginStart = dp(4) }
-                setOnClickListener { onClick() }
+                setOnClickListener {
+                    it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                    onClick()
+                }
             }
         }
 
@@ -270,7 +280,7 @@ class SplitAppOverlay(private val context: Context) {
             hide()
             callbacks?.onFullscreenApp(pkg)
         })
-        header.addView(headerChip("✕", bg = "#3B1822", fg = "#FCA5A5") {
+        header.addView(headerChip("✕", bg = pal.tonalDangerBg, fg = pal.error) {
             hide()
             callbacks?.onCloseOverlay()
         })
@@ -330,14 +340,15 @@ class SplitAppOverlay(private val context: Context) {
         val wm = windowManager ?: return
         val v = rootView ?: return
         val p = rootParams ?: return
+        val pal = palette()
         keyboardEnabled = !keyboardEnabled
         p.flags = buildFlags(focusable = keyboardEnabled)
         keyboardButton?.apply {
             background = GradientDrawable().apply {
-                setColor(Color.parseColor(if (keyboardEnabled) "#4EDEA3" else "#272A30"))
+                setColor(if (keyboardEnabled) pal.primary else pal.surfaceHigh)
                 cornerRadius = dp(8).toFloat()
             }
-            setTextColor(Color.parseColor(if (keyboardEnabled) "#003824" else "#E1E2E9"))
+            setTextColor(if (keyboardEnabled) pal.onPrimary else pal.onSurface)
         }
         runCatching { wm.updateViewLayout(v, p) }
     }
@@ -355,33 +366,39 @@ class SplitAppOverlay(private val context: Context) {
             )
         }
 
+        val pal = palette()
         val navBar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(4), dp(8), dp(4))
-            setBackgroundColor(Color.parseColor("#FF0E1624"))
+            setBackgroundColor(pal.chromeBg)
         }
 
         fun navChip(label: String, accent: Boolean = false, onClick: () -> Unit): TextView = TextView(context).apply {
             text = label
-            textSize = 11f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor(if (accent) "#38BDF8" else "#A9ABB2"))
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            textSize = 11.5f
+            typeface = HmiFonts.SANS_BOLD
+            setTextColor(if (accent) pal.cyan else pal.onSurfaceVariant)
+            minHeight = dp(34)
+            gravity = Gravity.CENTER
+            setPadding(dp(9), dp(5), dp(9), dp(5))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor(if (accent) "#112C3C" else "#191C21"))
+                setColor(if (accent) pal.tonalActiveBg else pal.surfaceLow)
                 cornerRadius = dp(8).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(4) }
-            setOnClickListener { onClick() }
+            setOnClickListener {
+                it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                onClick()
+            }
         }
 
         val webView = runCatching {
             WebView(context).apply {
-                setBackgroundColor(Color.parseColor("#191C21"))
+                setBackgroundColor(pal.surfaceLow)
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
@@ -431,8 +448,9 @@ class SplitAppOverlay(private val context: Context) {
         } else {
             wrapper.addView(TextView(context).apply {
                 text = "WebView indisponível nesta central. Toque em 'App Nativo' acima."
-                setTextColor(Color.parseColor("#A9ABB2"))
+                setTextColor(pal.onSurfaceVariant)
                 textSize = 12.5f
+                typeface = HmiFonts.SANS_REGULAR
                 gravity = Gravity.CENTER
                 setPadding(dp(16), dp(24), dp(16), dp(24))
             })
@@ -452,6 +470,7 @@ class SplitAppOverlay(private val context: Context) {
     private fun mountNativeCompanionBody(body: FrameLayout, session: ActiveSplitSession) {
         destroyActiveWebView()
         body.removeAllViews()
+        val pal = palette()
 
         val app1Label = InstalledAppsCatalog.getAppLabel(context, session.app1Pkg).take(16)
         val app2Label = InstalledAppsCatalog.getAppLabel(context, session.app2Pkg).take(16)
@@ -466,9 +485,9 @@ class SplitAppOverlay(private val context: Context) {
 
         content.addView(TextView(context).apply {
             text = if (isNavApp) "App Nativo · $app2Label" else "Janela Sobreposta · $app2Label"
-            setTextColor(Color.parseColor("#E1E2E9"))
+            setTextColor(pal.onSurface)
             textSize = 14f
-            setTypeface(typeface, Typeface.BOLD)
+            typeface = HmiFonts.SANS_BOLD
             gravity = Gravity.CENTER
         })
 
@@ -478,40 +497,45 @@ class SplitAppOverlay(private val context: Context) {
             } else {
                 "O Android não permite embutir apps nativos dentro de um overlay. Use troca em 1 toque, tente PiP, abra versão Web aqui ou mude para Split Nativo / Freeform."
             }
-            setTextColor(Color.parseColor("#A9ABB2"))
-            textSize = 11.5f
+            setTextColor(pal.onSurfaceVariant)
+            textSize = 12f
+            typeface = HmiFonts.SANS_REGULAR
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, dp(12))
         })
 
         fun cardBtn(label: String, primary: Boolean = false, accent: Boolean = false, onClick: () -> Unit): TextView {
             val bg = when {
-                primary -> "#4EDEA3"
-                accent -> "#162922"
-                else -> "#272A30"
+                primary -> pal.primary
+                accent -> pal.tonalActiveBg
+                else -> pal.surfaceHigh
             }
             val fg = when {
-                primary -> "#003824"
-                accent -> "#38BDF8"
-                else -> "#E1E2E9"
+                primary -> pal.onPrimary
+                accent -> pal.cyan
+                else -> pal.onSurface
             }
             return TextView(context).apply {
                 text = label
-                textSize = 12f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.parseColor(fg))
+                textSize = 12.5f
+                typeface = HmiFonts.SANS_BOLD
+                setTextColor(fg)
                 gravity = Gravity.CENTER
+                minHeight = dp(44)
                 setPadding(dp(12), dp(10), dp(12), dp(10))
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor(bg))
+                    setColor(bg)
                     cornerRadius = dp(10).toFloat()
-                    if (accent) setStroke(dp(1), Color.parseColor("#6638BDF8"))
+                    if (accent) setStroke(dp(1).coerceAtLeast(1), ObsidianTokens.withAlpha(pal.cyan, 140))
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = dp(8) }
-                setOnClickListener { onClick() }
+                setOnClickListener {
+                    it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                    onClick()
+                }
             }
         }
 
@@ -541,8 +565,8 @@ class SplitAppOverlay(private val context: Context) {
 
         content.addView(TextView(context).apply {
             text = "Atalhos Web opcionais (versão limitada no navegador):"
-            setTextColor(Color.parseColor("#A9ABB2"))
-            textSize = 11f
+            setTextColor(pal.onSurfaceVariant)
+            textSize = 11.5f
             setPadding(0, dp(6), 0, dp(6))
         })
 
@@ -558,20 +582,23 @@ class SplitAppOverlay(private val context: Context) {
         ).forEachIndexed { idx, (label, url) ->
             webRow.addView(TextView(context).apply {
                 text = label
-                textSize = 10.5f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.parseColor("#38BDF8"))
-                setPadding(dp(8), dp(7), dp(8), dp(7))
+                textSize = 11f
+                typeface = HmiFonts.SANS_BOLD
+                setTextColor(pal.cyan)
+                minHeight = dp(38)
+                gravity = Gravity.CENTER
+                setPadding(dp(9), dp(7), dp(9), dp(7))
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#162922"))
+                    setColor(pal.tonalActiveBg)
                     cornerRadius = dp(8).toFloat()
-                    setStroke(dp(1), Color.parseColor("#6638BDF8"))
+                    setStroke(dp(1).coerceAtLeast(1), ObsidianTokens.withAlpha(pal.cyan, 140))
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { if (idx > 0) marginStart = dp(5) }
                 setOnClickListener {
+                    it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                     titleLabel?.text = "$label · Overlay Web"
                     mountWebBody(body, url, session.app2Pkg)
                 }
@@ -586,6 +613,7 @@ class SplitAppOverlay(private val context: Context) {
     private fun minimizeToPill() {
         val wm = windowManager ?: return
         val session = currentSession ?: return
+        val pal = palette()
         rootView?.visibility = View.GONE
         minimized = true
         if (minimizedPillView != null) return
@@ -594,13 +622,15 @@ class SplitAppOverlay(private val context: Context) {
         val pill = TextView(context).apply {
             text = "▣ $label"
             textSize = 12.5f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor("#E1E2E9"))
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            typeface = HmiFonts.SANS_BOLD
+            setTextColor(pal.onSurface)
+            minHeight = dp(44)
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(10), dp(16), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#EB0E1624"))
+                setColor(ObsidianTokens.withAlpha(pal.modalBg, 240))
                 cornerRadius = dp(99).toFloat()
-                setStroke(dp(2), Color.parseColor("#38BDF8"))
+                setStroke(dp(1).coerceAtLeast(1), pal.cyan)
             }
         }
         val params = WindowManager.LayoutParams(

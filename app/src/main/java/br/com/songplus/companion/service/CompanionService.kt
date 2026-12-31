@@ -13,6 +13,8 @@ import br.com.songplus.companion.adb.AdbConnectionState
 import br.com.songplus.companion.adb.LocalAdbClient
 import br.com.songplus.companion.ai.GeminiLiveSessionManager
 import br.com.songplus.companion.audio.BassBoostEqualizerManager
+import br.com.songplus.companion.audio.MediaSessionHub
+import br.com.songplus.companion.audio.SpeedCompensatedAudioController
 import br.com.songplus.companion.mcp.SongPlusMcpTools
 import br.com.songplus.companion.mcp.VehicleMcpServer
 import br.com.songplus.companion.automation.BydVehicleController
@@ -22,23 +24,40 @@ import br.com.songplus.companion.camera.AvmCameraBackend
 import br.com.songplus.companion.camera.DashcamCaptureEngine
 import br.com.songplus.companion.camera.DashcamSentryManager
 import br.com.songplus.companion.connected.CarCloudSyncManager
+import br.com.songplus.companion.connected.HomeAssistantDiscovery
 import br.com.songplus.companion.connected.LanBackupManager
+import br.com.songplus.companion.connected.MqttClientLite
+import br.com.songplus.companion.connected.ProximityEvent
 import br.com.songplus.companion.connected.ProximityManager
 import br.com.songplus.companion.connected.TelegramNotifier
 import br.com.songplus.companion.connected.WebDashboardServer
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.AutonomyHistoryRepository
+import br.com.songplus.companion.data.Battery12vTrendRepository
+import br.com.songplus.companion.data.ChargeSessionTracker
 import br.com.songplus.companion.data.DockRepository
 import br.com.songplus.companion.data.DriverProfileRepository
+import br.com.songplus.companion.data.MaintenanceRepository
 import br.com.songplus.companion.data.NavBarRepository
 import br.com.songplus.companion.data.RouteRepository
 import br.com.songplus.companion.data.SplitPresetRepository
+import br.com.songplus.companion.data.TpmsTrendRepository
 import br.com.songplus.companion.data.TripAndBatteryRepository
 import br.com.songplus.companion.data.TripRecord
 import br.com.songplus.companion.data.TripSessionTracker
 import br.com.songplus.companion.data.VehicleStateStore
 import br.com.songplus.companion.extras.BackupManager
 import br.com.songplus.companion.extras.CarProjectionHelper
+import br.com.songplus.companion.features.AcChargerLocator
+import br.com.songplus.companion.features.BrazilTariffRepository
+import br.com.songplus.companion.features.EvccSolarAdvisor
+import br.com.songplus.companion.features.GarageReminderManager
+import br.com.songplus.companion.features.HillStrategyAdvisor
+import br.com.songplus.companion.features.OpenMeteoClient
+import br.com.songplus.companion.features.OpenMeteoForecast
+import br.com.songplus.companion.features.ParkingSpotManager
+import br.com.songplus.companion.features.ValetModeController
+import br.com.songplus.companion.features.WeatherSolarAutomation
 import br.com.songplus.companion.launcher.HomeOperationResult
 import br.com.songplus.companion.launcher.LauncherActivity
 import br.com.songplus.companion.launcher.OfficialHomeManager
@@ -47,8 +66,10 @@ import br.com.songplus.companion.overlay.CustomNavBarOverlay
 import br.com.songplus.companion.overlay.FloatingOverlayManager
 import br.com.songplus.companion.overlay.SystemNavBarController
 import br.com.songplus.companion.split.FreeformSplitManager
+import br.com.songplus.companion.tts.GeminiTtsClient
 import br.com.songplus.companion.tts.VehicleTtsManager
 import java.io.File
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -59,10 +80,14 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
 
 /**
  * Foreground service hosting all v2.0 Song Plus DM-i Companion subsystems:
@@ -104,6 +129,29 @@ class CompanionService : Service() {
     private val adbCheckTrigger = Channel<Unit>(Channel.CONFLATED)
     private val telemetryTrigger = Channel<Unit>(Channel.CONFLATED)
     private val foregroundActivities = AtomicInteger(0)
+    private val wakeLaunchMutex = Mutex()
+    private var mqttJob: Job? = null
+
+    @Volatile
+    private var mqttClient: MqttClientLite? = null
+
+    @Volatile
+    private var lastObservedGear: String? = null
+
+    @Volatile
+    private var lastMqttPublishMs: Long = 0L
+
+    @Volatile
+    private var lastWeatherCheckMs: Long = 0L
+
+    @Volatile
+    private var lastTariffRefreshMs: Long = 0L
+
+    @Volatile
+    private var cachedForecast: OpenMeteoForecast? = null
+
+    @Volatile
+    private var powerShutdownFlushed: Boolean = false
 
     @Volatile
     private var autoConnectTriedWhileOpen = false
@@ -153,6 +201,14 @@ class CompanionService : Service() {
         private set
     lateinit var tripTracker: TripSessionTracker
         private set
+    lateinit var chargeTracker: ChargeSessionTracker
+        private set
+    lateinit var battery12vRepo: Battery12vTrendRepository
+        private set
+    lateinit var tpmsTrendRepo: TpmsTrendRepository
+        private set
+    lateinit var maintenanceRepo: MaintenanceRepository
+        private set
     lateinit var routeRepo: RouteRepository
         private set
     lateinit var routeTracker: LiveRouteTracker
@@ -168,6 +224,10 @@ class CompanionService : Service() {
     lateinit var splitManager: FreeformSplitManager
         private set
     lateinit var audioManager: BassBoostEqualizerManager
+        private set
+    lateinit var mediaSessionHub: MediaSessionHub
+        private set
+    lateinit var svcController: SpeedCompensatedAudioController
         private set
     lateinit var ttsManager: VehicleTtsManager
         private set
@@ -197,6 +257,26 @@ class CompanionService : Service() {
         private set
     lateinit var backupManager: BackupManager
         private set
+    lateinit var sharedHttpClient: OkHttpClient
+        private set
+    lateinit var garageReminderManager: GarageReminderManager
+        private set
+    lateinit var parkingSpotManager: ParkingSpotManager
+        private set
+    lateinit var openMeteoClient: OpenMeteoClient
+        private set
+    lateinit var weatherSolarAutomation: WeatherSolarAutomation
+        private set
+    lateinit var hillStrategyAdvisor: HillStrategyAdvisor
+        private set
+    lateinit var brazilTariffRepository: BrazilTariffRepository
+        private set
+    lateinit var acChargerLocator: AcChargerLocator
+        private set
+    lateinit var valetModeController: ValetModeController
+        private set
+    lateinit var evccSolarAdvisor: EvccSolarAdvisor
+        private set
 
     private val audioSessionReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: Intent?) {
@@ -205,12 +285,25 @@ class CompanionService : Service() {
                 -1
             ) ?: return
             if (sessionId <= 0) return
+            val pkg = intent.getStringExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME)
             when (intent.action) {
                 android.media.audiofx.AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION -> {
-                    audioManager.attachSession(sessionId)
+                    audioManager.attachSession(sessionId, pkg)
                 }
                 android.media.audiofx.AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION -> {
                     audioManager.detachSession(sessionId)
+                }
+            }
+        }
+    }
+
+    private val shutdownReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (action == Intent.ACTION_SHUTDOWN || action == "android.intent.action.QUICKBOOT_POWEROFF") {
+                if (!powerShutdownFlushed) {
+                    powerShutdownFlushed = true
+                    runCatching { dashcamEngine.finalizeAndFlushQuickly() }
                 }
             }
         }
@@ -256,16 +349,36 @@ class CompanionService : Service() {
         navBarRepo = NavBarRepository(this)
         tripRepo = TripAndBatteryRepository(this, prefs)
         tripTracker = TripSessionTracker(tripRepo, stateStore, prefs)
+        chargeTracker = ChargeSessionTracker(tripRepo, stateStore, prefs)
+        battery12vRepo = Battery12vTrendRepository(filesDir)
+        tpmsTrendRepo = TpmsTrendRepository(filesDir)
+        maintenanceRepo = MaintenanceRepository(filesDir)
         routeRepo = RouteRepository(this)
         routeTracker = LiveRouteTracker(this, prefs, stateStore, routeRepo)
         autonomyRepo = AutonomyHistoryRepository(this)
+        sharedHttpClient = OpenMeteoClient.defaultHttpClient()
+        garageReminderManager = GarageReminderManager(prefs)
+        parkingSpotManager = ParkingSpotManager(this, prefs)
+        openMeteoClient = OpenMeteoClient(httpClient = sharedHttpClient)
+        weatherSolarAutomation = WeatherSolarAutomation(prefs)
+        hillStrategyAdvisor = HillStrategyAdvisor(prefs, openMeteoClient)
+        brazilTariffRepository = BrazilTariffRepository(this, prefs, httpClient = sharedHttpClient)
+        acChargerLocator = AcChargerLocator(this, prefs, httpClient = sharedHttpClient)
+        valetModeController = ValetModeController(prefs)
+        evccSolarAdvisor = EvccSolarAdvisor(prefs)
         adbClient = LocalAdbClient(this)
         vehicleController = BydVehicleController(adbClient, prefs, stateStore)
         vehicleController.writeLogger.attachPersistence(File(filesDir, "pending_write_logs.json"))
         vehicleController.writeLogger.installCrashHandler()
         splitManager = FreeformSplitManager(this, adbClient, prefs)
         audioManager = BassBoostEqualizerManager(prefs)
-        ttsManager = VehicleTtsManager(this, prefs)
+        mediaSessionHub = MediaSessionHub(this)
+        svcController = SpeedCompensatedAudioController().also { it.enabled = prefs.svcEnabled }
+        val ttsClient = GeminiTtsClient(
+            cacheDir = File(cacheDir, "gemini_tts_cache"),
+            transport = GeminiTtsClient.okHttpTransport(sharedHttpClient)
+        )
+        ttsManager = VehicleTtsManager(this, prefs, client = ttsClient)
         vehicleController.onActionFeedback = { action, report, snapshot ->
             if (!geminiLiveManager.isSessionActive()) {
                 ttsManager.onActionExecuted(action, report, snapshot)
@@ -368,10 +481,11 @@ class CompanionService : Service() {
             dashcamEngine = dashcamEngine,
             tripRepo = tripRepo,
             routeRepo = routeRepo,
-            autonomyRepo = autonomyRepo
+            autonomyRepo = autonomyRepo,
+            commandStateFile = File(filesDir, "cloud_cmd_state.json")
         )
         mcpServer = VehicleMcpServer(
-            applyOnlyInParkProvider = { false },
+            applyOnlyInParkProvider = { true },
             requireConfirmationProvider = { prefs.mcpRequireSensitiveConfirmation },
             isVehicleInParkProvider = { vehicleController.isLikelyInPark() }
         )
@@ -380,7 +494,8 @@ class CompanionService : Service() {
             adb = adbClient,
             prefs = prefs,
             splitManager = splitManager,
-            overlayManager = overlayManager
+            overlayManager = overlayManager,
+            httpClient = sharedHttpClient
         )
         SongPlusMcpTools.registerAll(
             server = mcpServer,
@@ -435,7 +550,9 @@ class CompanionService : Service() {
                 } else {
                     br.com.songplus.companion.mcp.McpToolResult.error(res.message, res.errorCode ?: "YOUTUBE_FAILED", payload)
                 }
-            }
+            },
+            diagnosticsProvider = { buildMcpDiagnosticsJson() },
+            onApplyProfile = { name -> applyMcpDriverProfile(name) }
         )
         geminiLiveManager = GeminiLiveSessionManager(
             context = this,
@@ -443,7 +560,11 @@ class CompanionService : Service() {
             mcpServer = mcpServer,
             vehicleStateFlow = stateStore.state,
             routeInfoProvider = { WazeRouteMonitor.getEffectiveRoute() },
-            onRefreshTelemetry = { refreshLiveTelemetryNow(priority = true) }
+            onRefreshTelemetry = { refreshLiveTelemetryNow(priority = true) },
+            onMicSessionChanged = { active ->
+                if (active) dashcamEngine.pauseMicForVoice() else dashcamEngine.resumeMicAfterVoice()
+            },
+            useVoiceCommunicationProvider = { prefs.useVoiceCommAudio }
         )
         webServer = WebDashboardServer(
             stateStore = stateStore,
@@ -452,7 +573,7 @@ class CompanionService : Service() {
             routeRepo = routeRepo,
             autonomyRepo = autonomyRepo,
             dashcamEngine = dashcamEngine,
-            apiTokenProvider = { prefs.remoteApiToken },
+            apiTokenProvider = { prefs.webAuthToken.ifBlank { prefs.remoteApiToken } },
             vehicleNameProvider = { prefs.vehicleDisplayName },
             onCameraControl = { mode, enabled -> handleRemoteCameraControl(mode, enabled) },
             onSaveCameraEvent = {
@@ -461,7 +582,8 @@ class CompanionService : Service() {
             },
             mcpEnabledProvider = { prefs.mcpHttpEnabled },
             mcpHandler = { body -> mcpServer.handleJsonRpc(body, source = "http_mcp") },
-            onAction = { cmdKey -> executeRemoteCommandKey(cmdKey) }
+            onAction = { cmdKey -> executeRemoteCommandKey(cmdKey) },
+            latestJpegProvider = { dashcamEngine.getLatestJpegWithSeq() }
         )
 
         // Restore initial state from prefs synchronously; load last real autonomy snapshot off the main thread
@@ -505,13 +627,21 @@ class CompanionService : Service() {
             }
         }
 
+        audioManager.setHostPackageName(packageName)
         audioManager.initAndApply()
+        mediaSessionHub.start()
 
         val audioFilter = android.content.IntentFilter().apply {
             addAction(android.media.audiofx.AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
             addAction(android.media.audiofx.AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
         }
         runCatching { registerReceiver(audioSessionReceiver, audioFilter) }
+
+        val shutdownFilter = android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_SHUTDOWN)
+            addAction("android.intent.action.QUICKBOOT_POWEROFF")
+        }
+        runCatching { registerReceiver(shutdownReceiver, shutdownFilter) }
 
         val wakeFilter = android.content.IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
@@ -523,6 +653,7 @@ class CompanionService : Service() {
         runCatching { registerReceiver(screenWakeReceiver, wakeFilter) }
 
         if (prefs.webServerEnabled) {
+            ensureWebAuthTokenPersisted()
             webServer.start(prefs.webServerPort)
         }
         syncOverlays()
@@ -533,6 +664,7 @@ class CompanionService : Service() {
         startTelemetryPolling()
         startReverseGearWatcher()
         startCloudSyncLoop()
+        startMqttLoop()
 
         if (prefs.routeTrackingEnabled && routeTracker.hasLocationPermission()) {
             routeTracker.startTracking()
@@ -570,21 +702,220 @@ class CompanionService : Service() {
     }
 
     suspend fun refreshLiveTelemetryNow(priority: Boolean = true): LiveTelemetryReading {
+        val prevGear = lastObservedGear ?: stateStore.current.gear.takeIf { it.isNotBlank() }
         val reading = vehicleController.refreshLiveTelemetry(priority = priority)
-        tripTracker.onLiveTelemetry(reading)
-        val snap = stateStore.current
-        withContext(Dispatchers.IO) { autonomyRepo.recordIfChanged(snap) }
-        reading.gear?.let { gear ->
-            dashcamEngine.onGearChanged(gear)
-            splitManager.onGearChanged(gear, SongPlusAccessibilityService.currentForegroundPackage)
-        }
-        lastFullPollMs = System.currentTimeMillis()
-        forceNextFullPoll = false
+        postProcessTelemetryReading(reading, prevGear, isFullPoll = true, isWakeReading = lastFullPollMs == 0L)
         return reading
     }
 
     suspend fun refreshClimateQuickNow(priority: Boolean = true): LiveTelemetryReading {
         return vehicleController.refreshClimateQuick(priority = priority)
+    }
+
+    private suspend fun postProcessTelemetryReading(
+        reading: LiveTelemetryReading,
+        prevGear: String?,
+        isFullPoll: Boolean,
+        isWakeReading: Boolean
+    ) {
+        val now = System.currentTimeMillis()
+        val hasCoreData = reading.socPercent != null || reading.evRangeKm != null ||
+            reading.fuelRangeKm != null || reading.gear != null ||
+            reading.outsideTempC != null || reading.battery12vVolts != null
+        stateStore.update { s ->
+            s.copy(
+                hasRealData = hasCoreData || s.hasRealData,
+                lastTelemetrySyncMs = if (hasCoreData) now else s.lastTelemetrySyncMs,
+                odometerKm = reading.odometerKm ?: s.odometerKm,
+                sohRealPercent = reading.batterySohPercent?.toFloat() ?: s.sohRealPercent,
+                batteryTempAvgC = reading.batteryTempAvgC?.toFloat() ?: s.batteryTempAvgC,
+                chargingRestMinutes = reading.chargingRestMinutes ?: s.chargingRestMinutes,
+                pm25In = reading.pm25InsideUgM3 ?: s.pm25In,
+                pm25Out = reading.pm25OutsideUgM3 ?: s.pm25Out,
+                epbState = reading.epbState ?: s.epbState,
+                powerLevel = reading.bodyworkPowerLevel ?: s.powerLevel
+            )
+        }
+        tripTracker.onLiveTelemetry(reading)
+        chargeTracker.onLiveTelemetry(
+            reading = reading,
+            nowMs = now,
+            chargingPowerKw = reading.chargingPowerKw,
+            chargingRestMinutes = reading.chargingRestMinutes
+        )
+        val snap = stateStore.current
+        if (reading.battery12vVolts != null) {
+            withContext(Dispatchers.IO) {
+                battery12vRepo.recordSample(
+                    volts = reading.battery12vVolts,
+                    gear = reading.gear ?: snap.gear,
+                    isCharging = reading.isCharging ?: snap.isCharging,
+                    powerKw = reading.powerKw ?: snap.powerKw,
+                    outsideTempC = reading.outsideTempC ?: snap.outsideTempC,
+                    isWakeReading = isWakeReading,
+                    nowMs = now
+                )
+            }
+        }
+        val tpmsPsi = reading.tpmsPsi
+        if (tpmsPsi != null && tpmsPsi.size >= 4) {
+            withContext(Dispatchers.IO) {
+                tpmsTrendRepo.recordSample(
+                    tpmsPsi = tpmsPsi,
+                    outsideTempC = reading.outsideTempC ?: snap.outsideTempC,
+                    nowMs = now
+                )
+            }
+        }
+        val musicVol = runCatching {
+            getSystemService(android.media.AudioManager::class.java)
+                ?.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+        }.getOrNull()
+        svcController.enabled = prefs.svcEnabled
+        audioManager.setSpeedCompensationDb(
+            svcController.onSpeedSample(snap.speedKmh, snap.gear, musicVol)
+        )
+        if (reading.bodyworkPowerLevel == 0 && !powerShutdownFlushed) {
+            powerShutdownFlushed = true
+            runCatching { dashcamEngine.finalizeAndFlushQuickly() }
+        } else if (reading.bodyworkPowerLevel != null && reading.bodyworkPowerLevel > 0) {
+            powerShutdownFlushed = false
+        }
+        if (isFullPoll) {
+            withContext(Dispatchers.IO) { autonomyRepo.recordIfChanged(snap) }
+            lastFullPollMs = now
+            forceNextFullPoll = false
+        }
+        val gear = reading.gear
+        if (gear != null) {
+            dashcamEngine.onGearChanged(gear)
+            splitManager.onGearChanged(gear, SongPlusAccessibilityService.currentForegroundPackage)
+            if (prevGear == "D" && gear == "P") {
+                onGearTransitionDriveToPark(snap)
+            } else if (prevGear == "P" && gear == "D") {
+                onGearTransitionParkToDrive(snap)
+            }
+            lastObservedGear = gear
+        }
+        if (snap.evHevMode.equals("HEV", ignoreCase = true) && snap.instantFuelLPer100Km > 0.2f) {
+            withContext(Dispatchers.IO) { brazilTariffRepository.markIceRun(now) }
+        }
+        if (isFullPoll) {
+            runBrAutomationsTick(snap, now)
+            publishMqttStateThrottled(now)
+        }
+    }
+
+    private fun onGearTransitionDriveToPark(snap: br.com.songplus.companion.data.VehicleSnapshot) {
+        serviceScope.launch(Dispatchers.IO) {
+            val loc = currentLatLon()
+            val photo = if (prefs.parkingSpotPhotoEnabled) {
+                dashcamEngine.getLatestJpegWithSeq()?.second
+            } else {
+                null
+            }
+            val spot = parkingSpotManager.recordOnPark(
+                latitude = loc?.first,
+                longitude = loc?.second,
+                accuracyM = routeTracker.latestPoint.value?.accuracyM,
+                snapshotJpeg = photo,
+                socPercent = snap.socPercent,
+                evRangeKm = snap.evRangeKm
+            )
+            val ssid = readCurrentWifiSsid()
+            val garageAlert = garageReminderManager.evaluateParked(snap, ssid)
+            if (garageAlert != null) {
+                stateStore.update { it.copy(lastActionStatus = garageAlert.titlePt) }
+                if (prefs.telegramAlertsEnabled) {
+                    telegramNotifier.sendMessage(garageAlert.formatTelegramText())
+                }
+            } else if (prefs.telegramAlertsEnabled && prefs.parkingSpotPhotoEnabled && spot.latitude != null) {
+                telegramNotifier.sendMessage(spot.formatTelegramText())
+            }
+        }
+    }
+
+    private fun onGearTransitionParkToDrive(snap: br.com.songplus.companion.data.VehicleSnapshot) {
+        serviceScope.launch(Dispatchers.IO) {
+            val alert = garageReminderManager.evaluateDepartureChecklist(snap)
+            if (alert != null) {
+                stateStore.update { it.copy(lastActionStatus = alert.titlePt) }
+                if (prefs.telegramAlertsEnabled) {
+                    telegramNotifier.sendMessage(alert.formatTelegramText())
+                }
+            }
+        }
+    }
+
+    private suspend fun runBrAutomationsTick(snap: br.com.songplus.companion.data.VehicleSnapshot, nowMs: Long) {
+        val loc = currentLatLon()
+        val valetAlert = valetModeController.evaluateTelemetry(snap, loc?.first, loc?.second)
+        if (valetAlert != null) {
+            stateStore.update { it.copy(lastActionStatus = valetAlert.messagePt) }
+            if (prefs.telegramAlertsEnabled) {
+                withContext(Dispatchers.IO) { telegramNotifier.sendMessage("🚨 ${valetAlert.messagePt}") }
+            }
+        }
+
+        if (snap.gear == "P") {
+            val ssid = readCurrentWifiSsid()
+            val garageAlert = garageReminderManager.evaluateParked(snap, ssid)
+            if (garageAlert != null) {
+                stateStore.update { it.copy(lastActionStatus = garageAlert.titlePt) }
+                if (prefs.telegramAlertsEnabled) {
+                    withContext(Dispatchers.IO) { telegramNotifier.sendMessage(garageAlert.formatTelegramText()) }
+                }
+            }
+        }
+
+        if (prefs.hillStrategyEnabled) {
+            val hillRec = hillStrategyAdvisor.evaluateWithLiveSlope(snap)
+            if (hillRec != null && hillRec.hasActionableAdvice) {
+                stateStore.update { it.copy(lastActionStatus = hillRec.headlinePt) }
+            }
+        }
+
+        val solarTip = evccSolarAdvisor.evaluate(snap)
+        if (solarTip != null && solarTip.shouldPlugNow) {
+            stateStore.update { it.copy(lastActionStatus = solarTip.headlinePt) }
+        }
+
+        if (prefs.weatherAutomationEnabled && loc != null && nowMs - lastWeatherCheckMs >= 10L * 60_000L) {
+            lastWeatherCheckMs = nowMs
+            val forecastRes = withContext(Dispatchers.IO) {
+                openMeteoClient.fetchForecast(loc.first, loc.second)
+            }
+            val forecast = forecastRes.getOrNull() ?: cachedForecast
+            if (forecast != null) {
+                cachedForecast = forecast
+                val plan = weatherSolarAutomation.evaluate(snap, forecast)
+                if (!plan.isEmpty) {
+                    plan.vehicleActions.forEach { action ->
+                        if (!valetModeController.isActionBlocked(action)) {
+                            vehicleController.executeAction(action, emitFeedback = false, isRemote = false)
+                        }
+                    }
+                    plan.climateCommands.forEach { cmd ->
+                        vehicleController.executeClimateCommand(cmd, emitFeedback = false)
+                    }
+                    val note = plan.safetyWarningPt ?: plan.reasonSummaryPt
+                    if (note.isNotBlank()) {
+                        stateStore.update { it.copy(lastActionStatus = note) }
+                    }
+                    if (plan.notifyTelegram && prefs.telegramAlertsEnabled && note.isNotBlank()) {
+                        withContext(Dispatchers.IO) { telegramNotifier.sendMessage(note) }
+                    }
+                }
+            }
+        }
+
+        if (nowMs - lastTariffRefreshMs >= 24L * 3_600_000L) {
+            lastTariffRefreshMs = nowMs
+            serviceScope.launch(Dispatchers.IO) {
+                brazilTariffRepository.refreshAneelBandeira()
+                brazilTariffRepository.fetchHolidays()
+            }
+        }
     }
 
     private fun observeTripEvents() {
@@ -644,25 +975,15 @@ class CompanionService : Service() {
 
                     if (shouldFullPoll) {
                         forceNextFullPoll = false
+                        val isWake = lastFullPollMs == 0L
                         val reading = vehicleController.refreshLiveTelemetry(priority = forced)
-                        tripTracker.onLiveTelemetry(reading)
-                        val snap = stateStore.current
-                        withContext(Dispatchers.IO) { autonomyRepo.recordIfChanged(snap) }
-                        lastFullPollMs = System.currentTimeMillis()
-                        reading.gear?.let { gear ->
-                            dashcamEngine.onGearChanged(gear)
-                            splitManager.onGearChanged(gear, SongPlusAccessibilityService.currentForegroundPackage)
-                        }
+                        postProcessTelemetryReading(reading, lastGear ?: lastObservedGear, isFullPoll = true, isWakeReading = isWake)
                         lastGear = reading.gear ?: lastGear
                     } else if (fg) {
                         // Fast 1-batch autonomy & gear refresh between full polls while UI is visible
                         val quick = vehicleController.refreshAutonomyQuick(priority = false)
-                        tripTracker.onLiveTelemetry(quick)
+                        postProcessTelemetryReading(quick, lastGear ?: lastObservedGear, isFullPoll = false, isWakeReading = false)
                         val gear = quick.gear
-                        if (gear != null) {
-                            dashcamEngine.onGearChanged(gear)
-                            splitManager.onGearChanged(gear, SongPlusAccessibilityService.currentForegroundPackage)
-                        }
                         if (gear != null && lastGear != null && gear != lastGear) {
                             forceNextFullPoll = true
                             lastGear = gear
@@ -672,9 +993,16 @@ class CompanionService : Service() {
                     } else {
                         val gear = vehicleController.autoservice.readGearQuick()
                         if (gear != null) {
+                            val prev = lastGear ?: lastObservedGear
                             dashcamEngine.onGearChanged(gear)
                             splitManager.onGearChanged(gear, SongPlusAccessibilityService.currentForegroundPackage)
                             stateStore.update { if (it.gear != gear) it.copy(gear = gear) else it }
+                            if (prev == "D" && gear == "P") {
+                                onGearTransitionDriveToPark(stateStore.current)
+                            } else if (prev == "P" && gear == "D") {
+                                onGearTransitionParkToDrive(stateStore.current)
+                            }
+                            lastObservedGear = gear
                             if (gear == "P" && tripTracker.activeTrip.value != null) {
                                 // Grab fresh end autonomy/SoC/fuel in 1 fast roundtrip before closing the trip
                                 val quickEnd = runCatching { vehicleController.refreshAutonomyQuick(priority = true) }.getOrNull()
@@ -711,9 +1039,8 @@ class CompanionService : Service() {
     }
 
     /**
-     * Lightweight 400ms gear watcher that ONLY runs while a split screen is active or temporarily
-     * suspended for reverse, so shifting into `R` exits split quickly for a 100% fullscreen camera
-     * and shifting out of `R` restores the exact previous split.
+     * Lightweight reverse-camera watcher aligned with the telemetry scheduler so shifting into `R`
+     * exits split cleanly without aggressively contending for `shellMutex` with full polls.
      */
     private fun startReverseGearWatcher() {
         reverseGearWatchJob?.cancel()
@@ -721,21 +1048,26 @@ class CompanionService : Service() {
             while (isActive) {
                 if (prefs.splitAutoFullscreenOnReverse && splitManager.hasActiveOrSuspendedSplit) {
                     val fgPkg = SongPlusAccessibilityService.currentForegroundPackage
-                    if (adbClient.isConnected() && !adbClient.isUserActivityRecent()) {
+                    val recentFullPoll = System.currentTimeMillis() - lastFullPollMs in 0L..450L
+                    if (adbClient.isConnected() && !adbClient.isUserActivityRecent() && !recentFullPoll) {
                         val gear = runCatching { vehicleController.autoservice.readGearQuick() }.getOrNull()
                         if (gear != null) {
+                            val prev = lastObservedGear
                             stateStore.update { if (it.gear != gear) it.copy(gear = gear) else it }
                             dashcamEngine.onGearChanged(gear)
                             splitManager.onGearChanged(gear, fgPkg)
+                            if (prev == "D" && gear == "P") onGearTransitionDriveToPark(stateStore.current)
+                            else if (prev == "P" && gear == "D") onGearTransitionParkToDrive(stateStore.current)
+                            lastObservedGear = gear
                         } else {
                             splitManager.checkPendingReverseRestore(fgPkg)
                         }
                     } else {
                         splitManager.checkPendingReverseRestore(fgPkg)
                     }
-                    delay(400L)
+                    delay(550L)
                 } else {
-                    delay(1_200L)
+                    delay(1_500L)
                 }
             }
         }
@@ -767,6 +1099,7 @@ class CompanionService : Service() {
             adbClient.connectionState.collectLatest { state ->
                 val isConnected = state is AdbConnectionState.Connected
                 if (isConnected && !wasConnected) {
+                    splitManager.resetGlobalSettingsCache()
                     serviceScope.launch { vehicleController.writeLogger.flushPending() }
                     // Immediately fetch live autonomy & button states upon ADB connection
                     requestTelemetryRefreshNow()
@@ -851,41 +1184,17 @@ class CompanionService : Service() {
     }
 
     /**
-     * Enables SongPlusAccessibilityService via local ADB without overwriting existing services
-     * (such as SystemUI, Yoldas, DashArc, Sentry, or GPack), so pressing the Home button opens
-     * Song Plus Companion cleanly on BYD DiLink 3.0.
+     * Enables SongPlusAccessibilityService via local ADB without overwriting existing services.
+     * Delegates to [OfficialHomeManager.enableHomeAccessibilityViaAdb].
      */
     suspend fun enableHomeAccessibilityViaAdb(enableHomeIntercept: Boolean = true): Pair<Boolean, String> {
-        val current = adbClient.shell(
-            "settings get secure enabled_accessibility_services",
-            prefs.adbHost,
-            prefs.adbPort
+        val result = OfficialHomeManager.enableHomeAccessibilityViaAdb(
+            context = this,
+            adb = adbClient,
+            prefs = prefs,
+            enableHomeIntercept = enableHomeIntercept
         )
-        if (!current.isSuccess) {
-            return false to "ADB desconectado (${current.error.ifBlank { current.output }})."
-        }
-        val merged = SongPlusAccessibilityService.appendServiceToEnabledList(current.output)
-        val escaped = merged.replace("\"", "\\\"")
-        val putServices = adbClient.shell(
-            "settings put secure enabled_accessibility_services \"$escaped\"",
-            prefs.adbHost,
-            prefs.adbPort
-        )
-        val putEnabled = adbClient.shell(
-            "settings put secure accessibility_enabled 1",
-            prefs.adbHost,
-            prefs.adbPort
-        )
-        return if (putServices.isSuccess && putEnabled.isSuccess) {
-            if (enableHomeIntercept) {
-                prefs.homeButtonInterceptEnabled = true
-                prefs.autoOpenCockpitOnBoot = true
-                prefs.pauseHomeInterceptUntilMs = 0L
-            }
-            true to "Botão Casa (Home) ativado via Acessibilidade! Pressione a casinha para testar."
-        } else {
-            false to "Erro ao gravar acessibilidade: ${putServices.error.ifBlank { putEnabled.error }}"
-        }
+        return result.success to result.summary
     }
 
     suspend fun setAsOfficialHomeViaAdb(): HomeOperationResult =
@@ -1307,8 +1616,11 @@ class CompanionService : Service() {
                 }
             }
             serviceScope.launch {
-                // Give DiLink 3.0 head unit time to finish initializing ADB and services after ignition
-                delay(8000)
+                // Allow DiLink 3.0 services a brief window, then wait reactively for ADB instead of blind 8s sleep
+                delay(2_000L)
+                withTimeoutOrNull(12_000L) {
+                    adbClient.connectionState.first { it is AdbConnectionState.Connected }
+                }
                 if (prefs.keepWifiOn) {
                     vehicleController.ensureWifiEnabled()
                 }
@@ -1341,6 +1653,7 @@ class CompanionService : Service() {
                     audioManager.scanAndAttachActiveSessions(adbClient, prefs.adbHost, prefs.adbPort)
                 }
                 if (prefs.webServerEnabled) {
+                    ensureWebAuthTokenPersisted()
                     webServer.start(prefs.webServerPort)
                 }
                 if (prefs.customNavBarEnabled) {
@@ -1355,6 +1668,11 @@ class CompanionService : Service() {
                     if (!isAnyActivityInForeground()) {
                         launchCockpitFromBackground("boot_voice")
                     }
+                }
+                // Refresh BR tariffs/holidays asynchronously on boot
+                serviceScope.launch(Dispatchers.IO) {
+                    brazilTariffRepository.refreshAneelBandeira()
+                    brazilTariffRepository.fetchHolidays()
                 }
             }
         }
@@ -1375,10 +1693,19 @@ class CompanionService : Service() {
             }
             val wantsHomeOrAutoOpen = prefs.autoOpenCockpitOnBoot ||
                 prefs.officialHomeEnabled ||
-                prefs.homeButtonInterceptEnabled
-            if (wantsHomeOrAutoOpen && !SongPlusAccessibilityService.isEnabledInSettings(this@CompanionService)) {
-                val preserveHomeIntercept = prefs.officialHomeEnabled || prefs.homeButtonInterceptEnabled
-                runCatching { enableHomeAccessibilityViaAdb(enableHomeIntercept = preserveHomeIntercept) }
+                prefs.homeButtonInterceptEnabled ||
+                prefs.customNavBarEnabled
+            if (wantsHomeOrAutoOpen) {
+                val listed = SongPlusAccessibilityService.isEnabledInSettings(this@CompanionService)
+                val running = SongPlusAccessibilityService.isServiceRunning()
+                if (listed && !running) {
+                    runCatching {
+                        OfficialHomeManager.rebindAccessibilityIfStuck(this@CompanionService, adbClient, prefs)
+                    }
+                } else if (!listed) {
+                    val preserveHomeIntercept = prefs.officialHomeEnabled || prefs.homeButtonInterceptEnabled
+                    runCatching { enableHomeAccessibilityViaAdb(enableHomeIntercept = preserveHomeIntercept) }
+                }
             }
             // Reuse WazeNotificationListenerService as a DiLink 3.0 QuickBoot anchor (Android binds
             // enabled listeners at boot even when BroadcastQueue drops BOOT_COMPLETED).
@@ -1401,28 +1728,25 @@ class CompanionService : Service() {
             SongPlusAccessibilityService.currentForegroundPackage == packageName
 
     /**
-     * Opens the Cockpit ([LauncherActivity]) safely across Android 10 & BYD DiLink 3.0 launch limits:
-     * 1) Privileged AccessibilityService context (verified to actually foreground)
-     * 2) Direct startActivity when SYSTEM_ALERT_WINDOW is granted (verified to actually foreground)
-     * 3) Local ADB `am start` via DUMP-protected [WakeActivity] (with direct [LauncherActivity] fallback)
-     * 4) Silent high-priority FullScreenIntent notification (DiAuto pattern)
+     * Opens the Cockpit ([LauncherActivity]) safely across Android 10 & BYD DiLink 3.0 launch limits,
+     * serialized by [wakeLaunchMutex] so concurrent wake/ADB/foreground triggers cannot double-launch.
      */
-    private suspend fun launchCockpitFromBackground(reason: String): Boolean {
+    private suspend fun launchCockpitFromBackground(reason: String): Boolean = wakeLaunchMutex.withLock {
         val now = System.currentTimeMillis()
         if (!OfficialHomeManager.canAutoOpenCockpitNow(prefs, now)) {
             android.util.Log.i(
                 TAG_BOOT,
                 "skip launch reason=$reason autoOpen=${prefs.autoOpenCockpitOnBoot} pauseUntil=${prefs.pauseHomeInterceptUntilMs} now=$now"
             )
-            return false
+            return@withLock false
         }
         if (isAnyActivityInForeground()) {
             pendingBootCockpitOpen = false
-            return true
+            return@withLock true
         }
         if (now - lastWakeLaunchMs < 2_000L) {
             android.util.Log.d(TAG_BOOT, "debounced launch reason=$reason")
-            return false
+            return@withLock false
         }
         lastWakeLaunchMs = now
 
@@ -1431,7 +1755,7 @@ class CompanionService : Service() {
             if (isCockpitForegroundNow()) {
                 pendingBootCockpitOpen = false
                 android.util.Log.i(TAG_BOOT, "launched cockpit via accessibility reason=$reason")
-                return true
+                return@withLock true
             }
             android.util.Log.w(TAG_BOOT, "accessibility startActivity did not foreground app reason=$reason; trying fallbacks")
         }
@@ -1447,7 +1771,7 @@ class CompanionService : Service() {
                 if (isCockpitForegroundNow()) {
                     pendingBootCockpitOpen = false
                     android.util.Log.i(TAG_BOOT, "launched cockpit via overlay reason=$reason")
-                    return true
+                    return@withLock true
                 }
                 android.util.Log.w(TAG_BOOT, "overlay startActivity did not foreground app reason=$reason; trying adb")
             }
@@ -1464,7 +1788,7 @@ class CompanionService : Service() {
             if (OfficialHomeManager.isAdbLaunchSuccessful(wakeRes.exitCode, wakeRes.output, wakeRes.error)) {
                 pendingBootCockpitOpen = false
                 android.util.Log.i(TAG_BOOT, "launched cockpit via adb WakeActivity reason=$reason")
-                return true
+                return@withLock true
             }
             val res = withContext(Dispatchers.IO) {
                 adbClient.shell(
@@ -1476,7 +1800,7 @@ class CompanionService : Service() {
             if (OfficialHomeManager.isAdbLaunchSuccessful(res.exitCode, res.output, res.error)) {
                 pendingBootCockpitOpen = false
                 android.util.Log.i(TAG_BOOT, "launched cockpit via adb reason=$reason")
-                return true
+                return@withLock true
             }
             val detail = "wake=${wakeRes.exitCode}/${wakeRes.output.take(80)} direct=${res.exitCode}/${res.output.take(80)} err=${res.error.take(80)}"
             android.util.Log.w(TAG_BOOT, "adb am start failed reason=$reason $detail")
@@ -1492,7 +1816,7 @@ class CompanionService : Service() {
         val fullScreenPosted = postWakeFullScreenNotification(reason)
         if (fullScreenPosted) {
             android.util.Log.i(TAG_BOOT, "posted FullScreenIntent fallback notification reason=$reason")
-            return true
+            return@withLock true
         }
 
         android.util.Log.w(
@@ -1506,7 +1830,7 @@ class CompanionService : Service() {
             throttleKey = "auto_open_unavailable",
             throttleMs = 60_000L
         )
-        return false
+        false
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -1527,8 +1851,36 @@ class CompanionService : Service() {
         return msg
     }
 
+    private fun isSensitiveRemoteAction(action: VehicleAction): Boolean =
+        action == VehicleAction.DOORS_UNLOCK ||
+            action == VehicleAction.TRUNK_TOGGLE ||
+            action == VehicleAction.WINDOWS_OPEN_ALL ||
+            action == VehicleAction.SUNROOF_OPEN
+
+    private fun verifyRemoteActionPin(providedPin: String?): Boolean {
+        val expected = prefs.remoteActionPin.trim()
+        if (expected.isEmpty()) return true
+        val given = providedPin?.trim().orEmpty()
+        if (given.isEmpty()) return false
+        return MessageDigest.isEqual(
+            expected.toByteArray(Charsets.UTF_8),
+            given.toByteArray(Charsets.UTF_8)
+        )
+    }
+
     suspend fun executeRemoteCommandKey(cmdKey: String): String {
-        return when (cmdKey.trim().uppercase()) {
+        val raw = cmdKey.trim()
+        val pipeIdx = raw.indexOf('|')
+        return if (pipeIdx > 0) {
+            executeRemoteCommandKey(raw.substring(0, pipeIdx), raw.substring(pipeIdx + 1))
+        } else {
+            executeRemoteCommandKey(raw, pin = null)
+        }
+    }
+
+    suspend fun executeRemoteCommandKey(cmdKey: String, pin: String?): String {
+        val normalized = cmdKey.trim().uppercase()
+        return when (normalized) {
             "CAMERA_DASHCAM_ON" -> handleRemoteCameraControl("dashcam", true)
             "CAMERA_DASHCAM_OFF" -> handleRemoteCameraControl("dashcam", false)
             "CAMERA_SENTRY_ON" -> handleRemoteCameraControl("sentry", true)
@@ -1538,11 +1890,21 @@ class CompanionService : Service() {
                 if (saved != null) "Evento protegido: ${saved.name}" else "Nenhum clipe disponível para proteger."
             }
             else -> {
-                val climateCmd = br.com.songplus.companion.automation.ClimateCommand.fromCommandKey(cmdKey)
-                val action = VehicleAction.fromKey(cmdKey)
+                val climateCmd = br.com.songplus.companion.automation.ClimateCommand.fromCommandKey(normalized)
+                val action = VehicleAction.fromKey(normalized)
                 when {
                     climateCmd != null -> vehicleController.executeClimateCommand(climateCmd).summary
-                    action != null -> vehicleController.executeAction(action).summary
+                    action != null -> {
+                        if (valetModeController.isActionBlocked(action)) {
+                            return "Bloqueado pelo modo Manobrista/Lavagem: ${action.label}"
+                        }
+                        if (isSensitiveRemoteAction(action) && !verifyRemoteActionPin(pin)) {
+                            val msg = "PIN remoto obrigatório ou inválido para ${action.label}."
+                            vehicleController.writeLogger.recordError(action.key, "remote_pin_denied", msg)
+                            return msg
+                        }
+                        vehicleController.executeAction(action, isRemote = true).summary
+                    }
                     else -> {
                         val msg = "Comando desconhecido: $cmdKey"
                         vehicleController.writeLogger.recordError(cmdKey, "remote_unknown_cmd", msg)
@@ -1556,10 +1918,18 @@ class CompanionService : Service() {
     private fun startCloudSyncLoop() {
         cloudSyncJob?.cancel()
         cloudSyncJob = serviceScope.launch {
+            var tickCount = 0
             while (isActive) {
                 if (prefs.cloudSyncEnabled && prefs.cloudSyncUrl.isNotBlank()) {
-                    cloudSyncManager.pushTelemetryNow()
-                    cloudSyncManager.pollAndExecuteRemoteCommand { cmd -> executeRemoteCommandKey(cmd) }
+                    if (cloudSyncManager.shouldAttemptPush()) {
+                        if (tickCount % 6 == 0) {
+                            cloudSyncManager.pushTelemetryNow()
+                        } else {
+                            cloudSyncManager.pushLightTelemetryNow()
+                        }
+                        cloudSyncManager.pollAndExecuteRemoteCommand { cmd -> executeRemoteCommandKey(cmd) }
+                        tickCount++
+                    }
                     delay((prefs.cloudSyncIntervalSec * 1000L).coerceAtLeast(5_000L))
                 } else {
                     delay(5_000L)
@@ -1571,11 +1941,180 @@ class CompanionService : Service() {
     suspend fun syncCloudNow(): Result<String> {
         val snap = stateStore.current
         withContext(Dispatchers.IO) { autonomyRepo.recordIfChanged(snap) }
-        val push = cloudSyncManager.pushTelemetryNow()
+        val push = cloudSyncManager.pushSnapshotNow()
         if (push.isSuccess) {
             cloudSyncManager.pollAndExecuteRemoteCommand { cmd -> executeRemoteCommandKey(cmd) }
         }
         return push
+    }
+
+    private fun ensureWebAuthTokenPersisted() {
+        val tok = webServer.ensureToken()
+        if (prefs.webAuthToken.isBlank() && prefs.remoteApiToken.isBlank() && tok.isNotBlank()) {
+            prefs.webAuthToken = tok
+        }
+    }
+
+    private fun buildMcpDiagnosticsJson(): org.json.JSONObject {
+        val snap = stateStore.current
+        val ext = vehicleController.lastExtendedTelemetry
+        val b12 = runCatching { battery12vRepo.analyze() }.getOrNull()
+        val tpms = runCatching { tpmsTrendRepo.analyze() }.getOrNull()
+        return org.json.JSONObject().apply {
+            put("adbConnected", adbClient.isConnected())
+            put("adbErrorKind", adbClient.lastErrorKind.name)
+            put("protocol", ext?.protocol.orEmpty())
+            put("telemetryLive", snap.telemetryLive)
+            put("hasRealData", snap.hasRealData)
+            put("battery12vVolts", snap.battery12vVolts.toDouble())
+            b12?.let {
+                put("battery12vAlert", it.alertLevel.name)
+                put("battery12vMessage", it.messagePt)
+            }
+            put("tpmsPsi", org.json.JSONArray(snap.tpmsPsi))
+            put("tpmsBar", org.json.JSONArray(snap.tpmsBar.map { it.toDouble() }))
+            tpms?.let {
+                put("tpmsAlert", it.alertLevel.name)
+                put("tpmsAlerts", org.json.JSONArray(it.alertsPt))
+            }
+            ext?.batterySohPercent?.let { put("batterySohPercent", it) }
+            ext?.batteryTempAvgC?.let { put("batteryTempAvgC", it) }
+            ext?.pm25InsideUgM3?.let { put("pm25In", it) }
+            ext?.pm25OutsideUgM3?.let { put("pm25Out", it) }
+            ext?.epbState?.let { put("epbState", it) }
+            ext?.bodyworkPowerLevel?.let { put("powerLevel", it) }
+            put("writeLogger", vehicleController.writeLogger.statusSummary())
+        }
+    }
+
+    private suspend fun applyMcpDriverProfile(name: String): br.com.songplus.companion.mcp.McpToolResult {
+        val needle = name.trim()
+        val profiles = profileRepo.loadAll()
+        val match = profiles.firstOrNull {
+            it.name.equals(needle, ignoreCase = true) || it.id.equals(needle, ignoreCase = true)
+        } ?: return br.com.songplus.companion.mcp.McpToolResult.error(
+            "Perfil '$needle' não encontrado. Disponíveis: ${profiles.joinToString { it.name }}",
+            "PROFILE_NOT_FOUND"
+        )
+        profileRepo.setActive(match.id, prefs)
+        val report = vehicleController.applyDriverProfile(match)
+        val payload = org.json.JSONObject().put("profileId", match.id).put("profileName", match.name)
+        return if (report.success) {
+            br.com.songplus.companion.mcp.McpToolResult.ok("Perfil '${match.name}' aplicado: ${report.summary}", payload)
+        } else {
+            br.com.songplus.companion.mcp.McpToolResult.error(report.summary, "PROFILE_APPLY_FAILED", payload)
+        }
+    }
+
+    private fun startMqttLoop() {
+        mqttJob?.cancel()
+        mqttJob = serviceScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                if (!prefs.mqttEnabled || prefs.mqttHost.isBlank()) {
+                    mqttClient?.disconnect()
+                    mqttClient = null
+                    delay(10_000L)
+                    continue
+                }
+                val prefix = prefs.mqttTopicPrefix.trim().trim('/').ifBlank { "songplus" }
+                val port = prefs.mqttPort
+                val useTls = prefs.mqttUseTls || port == 8883
+                val client = MqttClientLite(
+                    host = prefs.mqttHost.trim(),
+                    port = port,
+                    username = prefs.mqttUser,
+                    password = prefs.mqttPassword,
+                    useTls = useTls,
+                    willTopic = "$prefix/availability",
+                    willPayload = "offline",
+                    willRetain = true,
+                    onMessage = { topic, payload -> handleMqttMessage(prefix, topic, payload) }
+                )
+                mqttClient = client
+                val connRes = client.connectWithBackoff()
+                if (connRes.isSuccess) {
+                    client.publish("$prefix/availability", "online", retain = true)
+                    HomeAssistantDiscovery.buildDiscoveryPayloads(prefix).forEach { (t, p) ->
+                        client.publish(t, p, retain = true)
+                    }
+                    HomeAssistantDiscovery.buildControlDiscoveryPayloads(prefix).forEach { (t, p) ->
+                        client.publish(t, p, retain = true)
+                    }
+                    client.subscribe(listOf("$prefix/command", evccSolarAdvisor.topicToSubscribe()), qos = 0)
+                    publishMqttStateThrottled(System.currentTimeMillis(), force = true)
+                    while (isActive && prefs.mqttEnabled && client.isConnected()) {
+                        delay(5_000L)
+                    }
+                } else {
+                    client.disconnect()
+                    delay(30_000L)
+                }
+            }
+        }
+    }
+
+    private fun handleMqttMessage(prefix: String, topic: String, payload: String) {
+        if (topic == evccSolarAdvisor.topicToSubscribe()) {
+            evccSolarAdvisor.onMqttPayload(topic, payload)
+            val tip = evccSolarAdvisor.evaluate(stateStore.current)
+            if (tip != null && tip.shouldPlugNow) {
+                stateStore.update { it.copy(lastActionStatus = tip.headlinePt) }
+            }
+            return
+        }
+        if (topic == "$prefix/command") {
+            serviceScope.launch(Dispatchers.IO) {
+                val res = executeRemoteCommandKey(payload)
+                mqttClient?.publish("$prefix/command/ack", res, retain = false)
+            }
+        }
+    }
+
+    private fun publishMqttStateThrottled(nowMs: Long, force: Boolean = false) {
+        val client = mqttClient ?: return
+        if (!prefs.mqttEnabled || !client.isConnected()) return
+        if (!force && nowMs - lastMqttPublishMs < 10_000L) return
+        lastMqttPublishMs = nowMs
+        val prefix = prefs.mqttTopicPrefix.trim().trim('/').ifBlank { "songplus" }
+        val json = stateStore.toJson().toString()
+        serviceScope.launch(Dispatchers.IO) {
+            client.publish("$prefix/state", json, retain = true)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readCurrentWifiSsid(): String = runCatching {
+        val wm = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+        val raw = wm?.connectionInfo?.ssid
+        val norm = garageReminderManager.normalizeSsid(raw)
+        if (norm.equals("<unknown ssid>", ignoreCase = true)) "" else norm
+    }.getOrDefault("")
+
+    fun isOnHomeWifiNow(): Boolean = lanBackupManager.isOnHomeWifi(readCurrentWifiSsid())
+
+    fun evaluateProximityReading(mac: String, rssiDbm: Int): ProximityEvent {
+        if (valetModeController.shouldPauseProximityLock()) return ProximityEvent.NONE
+        return proximityManager.onReading(mac, rssiDbm)
+    }
+
+    private fun currentLatLon(): Pair<Double, Double>? {
+        routeTracker.latestPoint.value?.let { return it.latitude to it.longitude }
+        val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
+            this,
+            android.Manifest.permission.ACCESS_FINE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(
+            this,
+            android.Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) return null
+        return runCatching {
+            val lm = getSystemService(android.location.LocationManager::class.java) ?: return@runCatching null
+            val gps = if (hasFine) lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER) else null
+            val net = lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
+            val best = listOfNotNull(gps, net).maxByOrNull { it.time } ?: return@runCatching null
+            best.latitude to best.longitude
+        }.getOrNull()
     }
 
     fun getLocalServerUrl(): String {
@@ -1604,13 +2143,18 @@ class CompanionService : Service() {
     override fun onDestroy() {
         SongPlusAccessibilityService.onConnectionChanged = null
         SongPlusAccessibilityService.onForegroundPackageChanged = null
+        mqttJob?.cancel()
+        mqttClient?.disconnect()
+        mqttClient = null
         cloudSyncJob?.cancel()
         telemetryPollJob?.cancel()
         reverseGearWatchJob?.cancel()
         adbMonitorJob?.cancel()
         wakeLaunchJob?.cancel()
         runCatching { unregisterReceiver(audioSessionReceiver) }
+        runCatching { unregisterReceiver(shutdownReceiver) }
         runCatching { unregisterReceiver(screenWakeReceiver) }
+        mediaSessionHub.stop()
         routeTracker.release()
         dashcamEngine.release()
         webServer.stop()

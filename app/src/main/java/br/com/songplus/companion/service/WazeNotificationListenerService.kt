@@ -49,6 +49,11 @@ class WazeNotificationListenerService : NotificationListenerService() {
         extractAndPublish(sbn.notification)
     }
 
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        if (sbn == null || sbn.packageName != WAZE_PACKAGE) return
+        WazeRouteMonitor.onNotificationCleared(debounceMs = 4_000L)
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
         runCatching {
@@ -75,12 +80,13 @@ class WazeNotificationListenerService : NotificationListenerService() {
     private fun extractAndPublish(notification: Notification?) {
         val extras = notification?.extras ?: return
         val texts = mutableListOf<String>()
+        // Prioritize summary fields (EXTRA_SUB_TEXT / EXTRA_INFO_TEXT / EXTRA_TEXT) ahead of turn-by-turn lines
         listOf(
-            Notification.EXTRA_TITLE,
-            Notification.EXTRA_TEXT,
-            Notification.EXTRA_BIG_TEXT,
             Notification.EXTRA_SUB_TEXT,
             Notification.EXTRA_INFO_TEXT,
+            Notification.EXTRA_TEXT,
+            Notification.EXTRA_TITLE,
+            Notification.EXTRA_BIG_TEXT,
             Notification.EXTRA_SUMMARY_TEXT
         ).forEach { key ->
             extras.getCharSequence(key)?.toString()?.takeIf { it.isNotBlank() }?.let { texts.add(it) }

@@ -51,10 +51,12 @@ class ExternalAppNavigator(
     private val adb: LocalAdbClient,
     private val prefs: AppPrefs,
     private val splitManager: FreeformSplitManager? = null,
-    private val overlayManager: FloatingOverlayManager? = null
+    private val overlayManager: FloatingOverlayManager? = null,
+    private val httpClient: OkHttpClient = searchHttpClient
 ) {
     companion object {
         const val WAZE_PACKAGE = "com.waze"
+        const val SPOTIFY_PACKAGE = "com.spotify.music"
         const val TOOL_WAZE_NAVIGATE = "waze_navigate"
         const val TOOL_YOUTUBE_SEARCH_MUSIC = "youtube_search_music"
 
@@ -74,6 +76,16 @@ class ExternalAppNavigator(
             "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
         private const val INNERTUBE_MUSIC_SEARCH_URL =
             "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
+        private const val INNERTUBE_WEB_CLIENT_NAME = "WEB"
+        private const val INNERTUBE_WEB_CLIENT_ID = "1"
+        private const val INNERTUBE_WEB_CLIENT_VERSION = "2.20261201.01.00"
+        private const val INNERTUBE_MUSIC_CLIENT_NAME = "WEB_REMIX"
+        private const val INNERTUBE_MUSIC_CLIENT_ID = "67"
+        private const val INNERTUBE_MUSIC_CLIENT_VERSION = "1.20261201.01.00"
+        private const val INNERTUBE_USER_AGENT =
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        private const val SEARCH_CACHE_MAX_ENTRIES = 50
+        private const val SEARCH_CACHE_TTL_MS = 5 * 60_000L
 
         private val searchHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
@@ -83,7 +95,29 @@ class ExternalAppNavigator(
                 .build()
         }
 
+        private data class CachedTrackEntry(
+            val match: YouTubeTrackMatch,
+            val cachedAtMs: Long
+        )
+
+        private val searchCacheLock = Any()
+        private val searchCache = object : LinkedHashMap<String, CachedTrackEntry>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedTrackEntry>?): Boolean =
+                size > SEARCH_CACHE_MAX_ENTRIES
+        }
+
+        internal var cacheClockMs: () -> Long = { System.currentTimeMillis() }
+
+        fun clearSearchCache() {
+            synchronized(searchCacheLock) { searchCache.clear() }
+        }
+
         val YOUTUBE_CANDIDATES: List<String> = FreeformSplitManager.YOUTUBE_CANDIDATES
+
+        val EXTRA_OPEN_SOURCE_YT_CANDIDATES: List<String> = listOf(
+            "org.schabi.newpipe",
+            "com.github.libretube"
+        )
 
         val YOUTUBE_MUSIC_CANDIDATES: List<String> = listOf(
             "app.revanced.android.apps.youtube.music",
@@ -172,19 +206,32 @@ class ExternalAppNavigator(
             }
         }
 
+        fun buildSpotifySearchUri(query: String): String =
+            "spotify:search:${encodeUriQueryParam(query)}"
+
+        fun buildSpotifySearchWebUrl(query: String): String =
+            "https://open.spotify.com/search/${encodeUriQueryParam(query)}"
+
+        private data class ScoredVideoCandidate(
+            val match: YouTubeTrackMatch,
+            val score: Int
+        )
+
         /**
-         * Parses the first playable video from an InnerTube `/youtubei/v1/search` JSON response
-         * (supports both `WEB` `videoRenderer` and `WEB_REMIX` `musicResponsiveListItemRenderer`).
+         * Parses the best playable video from an InnerTube `/youtubei/v1/search` JSON response
+         * (supports both `WEB` `videoRenderer` and `WEB_REMIX` `musicResponsiveListItemRenderer`),
+         * scoring candidates to filter out Shorts and live streams when music tracks exist.
          */
         fun parseFirstYouTubeVideoFromInnerTube(jsonBody: String): YouTubeTrackMatch? {
             if (jsonBody.isBlank()) return null
             val root = runCatching { JSONObject(jsonBody) }.getOrNull() ?: return null
-            findFirstVideoRenderer(root)?.let { return it }
-            findFirstMusicListItem(root)?.let { return it }
-            return null
+            val candidates = mutableListOf<ScoredVideoCandidate>()
+            collectMusicListItems(root, candidates)
+            collectVideoRenderers(root, candidates)
+            return candidates.maxByOrNull { it.score }?.match
         }
 
-        private fun findFirstVideoRenderer(node: Any?): YouTubeTrackMatch? {
+        private fun collectVideoRenderers(node: Any?, out: MutableList<ScoredVideoCandidate>) {
             when (node) {
                 is JSONObject -> {
                     val vr = node.optJSONObject("videoRenderer")
@@ -193,25 +240,113 @@ class ExternalAppNavigator(
                         if (VIDEO_ID_REGEX.matches(videoId)) {
                             val title = extractRunsText(vr.optJSONObject("title")).ifBlank { null }
                             val artist = extractRunsText(vr.optJSONObject("ownerText")).ifBlank { null }
-                            return YouTubeTrackMatch(videoId = videoId, title = title, artist = artist)
+                            val score = scoreVideoRenderer(vr, title, artist)
+                            out.add(
+                                ScoredVideoCandidate(
+                                    match = YouTubeTrackMatch(videoId = videoId, title = title, artist = artist),
+                                    score = score
+                                )
+                            )
                         }
                     }
                     val keys = node.keys()
                     while (keys.hasNext()) {
-                        val key = keys.next()
-                        findFirstVideoRenderer(node.opt(key))?.let { return it }
+                        collectVideoRenderers(node.opt(keys.next()), out)
                     }
                 }
                 is JSONArray -> {
                     for (i in 0 until node.length()) {
-                        findFirstVideoRenderer(node.opt(i))?.let { return it }
+                        collectVideoRenderers(node.opt(i), out)
                     }
                 }
             }
-            return null
         }
 
-        private fun findFirstMusicListItem(node: Any?): YouTubeTrackMatch? {
+        private fun scoreVideoRenderer(vr: JSONObject, title: String?, artist: String?): Int {
+            var score = 10
+            val titleLower = title.orEmpty().lowercase(Locale.ROOT)
+            val artistLower = artist.orEmpty().lowercase(Locale.ROOT)
+
+            // Strongly penalize YouTube Shorts
+            val hasReelEndpoint = vr.optJSONObject("navigationEndpoint")?.has("reelWatchEndpoint") == true
+            if (hasReelEndpoint || titleLower.contains("#shorts") || titleLower.contains("#short")) {
+                score -= 100
+            }
+
+            // Detect live streams via badges, thumbnail overlay, or view-count text
+            val isLive = isLiveVideoRenderer(vr)
+            if (isLive) {
+                score -= 80
+            }
+
+            // Prefer typical song duration (1:30 .. 8:00 min); neutral when metadata absent
+            val lengthText = extractRunsText(vr.optJSONObject("lengthText"))
+            val durationSec = parseDurationSeconds(lengthText)
+            if (durationSec != null) {
+                score += when {
+                    durationSec < 30 -> -90 // Likely Short / teaser
+                    durationSec < 60 -> -30
+                    durationSec in 90..480 -> 35
+                    durationSec in 60..600 -> 20
+                    durationSec > 1800 -> -35 // Long compilation / full stream
+                    durationSec > 1200 -> -15
+                    else -> 0
+                }
+            }
+
+            // Mild preference for official audio / Topic / VEVO tracks
+            if (titleLower.contains("official audio") ||
+                titleLower.contains("áudio oficial") ||
+                titleLower.contains("audio oficial") ||
+                titleLower.contains("official video")
+            ) {
+                score += 12
+            }
+            if (artistLower.endsWith(" - topic") || artistLower.contains("vevo")) {
+                score += 10
+            }
+            return score
+        }
+
+        private fun isLiveVideoRenderer(vr: JSONObject): Boolean {
+            val badges = vr.optJSONArray("badges")
+            if (badges != null) {
+                for (i in 0 until badges.length()) {
+                    val label = badges.optJSONObject(i)
+                        ?.optJSONObject("metadataBadgeRenderer")
+                        ?.optString("label", "")
+                        .orEmpty()
+                        .uppercase(Locale.ROOT)
+                    if (label == "LIVE" || label == "AO VIVO" || label == "LIVE NOW") return true
+                }
+            }
+            val overlays = vr.optJSONArray("thumbnailOverlays")
+            if (overlays != null) {
+                for (i in 0 until overlays.length()) {
+                    val style = overlays.optJSONObject(i)
+                        ?.optJSONObject("thumbnailOverlayTimeStatusRenderer")
+                        ?.optString("style", "")
+                        .orEmpty()
+                        .uppercase(Locale.ROOT)
+                    if (style == "LIVE") return true
+                }
+            }
+            val viewText = extractRunsText(vr.optJSONObject("viewCountText")).lowercase(Locale.ROOT)
+            return viewText.contains("assistindo") || viewText.contains("watching")
+        }
+
+        internal fun parseDurationSeconds(text: String): Int? {
+            val clean = text.trim()
+            if (clean.isEmpty() || !clean.contains(':')) return null
+            val parts = clean.split(':').map { it.trim().toIntOrNull() ?: return null }
+            return when (parts.size) {
+                2 -> parts[0] * 60 + parts[1]
+                3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+                else -> null
+            }
+        }
+
+        private fun collectMusicListItems(node: Any?, out: MutableList<ScoredVideoCandidate>) {
             when (node) {
                 is JSONObject -> {
                     val item = node.optJSONObject("musicResponsiveListItemRenderer")
@@ -229,22 +364,29 @@ class ExternalAppNavigator(
                                 ?.optJSONObject("text")
                                 ?.let { extractRunsText(it) }
                                 ?.ifBlank { null }
-                            return YouTubeTrackMatch(videoId = videoId, title = title, artist = subtitle)
+                            var score = 50
+                            val lowerSub = subtitle.orEmpty().lowercase(Locale.ROOT)
+                            if (lowerSub.contains("música") || lowerSub.contains("song")) score += 15
+                            if (lowerSub.contains("ao vivo") || lowerSub.contains("live")) score -= 25
+                            out.add(
+                                ScoredVideoCandidate(
+                                    match = YouTubeTrackMatch(videoId = videoId, title = title, artist = subtitle),
+                                    score = score
+                                )
+                            )
                         }
                     }
                     val keys = node.keys()
                     while (keys.hasNext()) {
-                        val key = keys.next()
-                        findFirstMusicListItem(node.opt(key))?.let { return it }
+                        collectMusicListItems(node.opt(keys.next()), out)
                     }
                 }
                 is JSONArray -> {
                     for (i in 0 until node.length()) {
-                        findFirstMusicListItem(node.opt(i))?.let { return it }
+                        collectMusicListItems(node.opt(i), out)
                     }
                 }
             }
-            return null
         }
 
         private fun extractRunsText(obj: JSONObject?): String {
@@ -258,27 +400,56 @@ class ExternalAppNavigator(
             }.trim()
         }
 
-        private suspend fun fetchTopYouTubeVideo(query: String, isMusicApp: Boolean): YouTubeTrackMatch? =
-            withContext(Dispatchers.IO) {
-                if (isMusicApp) {
-                    queryInnerTube(
-                        url = INNERTUBE_MUSIC_SEARCH_URL,
-                        clientName = "WEB_REMIX",
-                        clientVersion = "1.20250101.01.00",
-                        query = query
-                    )?.let { return@withContext it }
+        private suspend fun fetchTopYouTubeVideo(
+            query: String,
+            isMusicApp: Boolean,
+            client: OkHttpClient = searchHttpClient
+        ): YouTubeTrackMatch? = withContext(Dispatchers.IO) {
+            val cacheKey = "${if (isMusicApp) "m" else "v"}:${query.trim().lowercase(Locale.ROOT)}"
+            val now = cacheClockMs()
+            synchronized(searchCacheLock) {
+                val cached = searchCache[cacheKey]
+                if (cached != null && now - cached.cachedAtMs in 0L..SEARCH_CACHE_TTL_MS) {
+                    return@withContext cached.match
                 }
-                queryInnerTube(
-                    url = INNERTUBE_YOUTUBE_SEARCH_URL,
-                    clientName = "WEB",
-                    clientVersion = "2.20250101.00.00",
-                    query = query
-                )
             }
 
+            val resolved = if (isMusicApp) {
+                queryInnerTube(
+                    client = client,
+                    url = INNERTUBE_MUSIC_SEARCH_URL,
+                    origin = "https://music.youtube.com",
+                    clientName = INNERTUBE_MUSIC_CLIENT_NAME,
+                    clientId = INNERTUBE_MUSIC_CLIENT_ID,
+                    clientVersion = INNERTUBE_MUSIC_CLIENT_VERSION,
+                    query = query
+                )
+            } else {
+                null
+            } ?: queryInnerTube(
+                client = client,
+                url = INNERTUBE_YOUTUBE_SEARCH_URL,
+                origin = "https://www.youtube.com",
+                clientName = INNERTUBE_WEB_CLIENT_NAME,
+                clientId = INNERTUBE_WEB_CLIENT_ID,
+                clientVersion = INNERTUBE_WEB_CLIENT_VERSION,
+                query = query
+            )
+
+            if (resolved != null) {
+                synchronized(searchCacheLock) {
+                    searchCache[cacheKey] = CachedTrackEntry(resolved, cacheClockMs())
+                }
+            }
+            resolved
+        }
+
         private fun queryInnerTube(
+            client: OkHttpClient,
             url: String,
+            origin: String,
             clientName: String,
+            clientId: String,
             clientVersion: String,
             query: String
         ): YouTubeTrackMatch? {
@@ -298,10 +469,16 @@ class ExternalAppNavigator(
             }.toString()
             val req = Request.Builder()
                 .url(url)
+                .header("User-Agent", INNERTUBE_USER_AGENT)
+                .header("Origin", origin)
+                .header("Referer", "$origin/")
+                .header("X-YouTube-Client-Name", clientId)
+                .header("X-YouTube-Client-Version", clientVersion)
+                .header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
                 .post(payload.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
             return runCatching {
-                searchHttpClient.newCall(req).execute().use { resp ->
+                client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
                     val body = resp.body?.string().orEmpty()
                     parseFirstYouTubeVideoFromInnerTube(body)
@@ -351,7 +528,7 @@ class ExternalAppNavigator(
         overlayManager?.loadUrlInSplitAppOverlay(url) ?: false
     }
     internal var topVideoResolver: suspend (query: String, isMusicApp: Boolean) -> YouTubeTrackMatch? = { query, isMusicApp ->
-        fetchTopYouTubeVideo(query, isMusicApp)
+        fetchTopYouTubeVideo(query, isMusicApp, httpClient)
     }
 
     /**
@@ -481,6 +658,9 @@ class ExternalAppNavigator(
         }
 
         val normalizedApp = appPreference.trim().lowercase(Locale.ROOT)
+        if (normalizedApp == "spotify") {
+            return searchSpotify(cleanQuery)
+        }
         // 1. Reuse active Overlay WebView if user is already in Split Overlay mode with YouTube/ReVanced/Morphe
         if (preferOverlay && normalizedApp != "music_native") {
             val overlayPkg = activeOverlayYouTubePackageProvider()
@@ -597,11 +777,71 @@ class ExternalAppNavigator(
         )
     }
 
+    /**
+     * Opens search inside Spotify (`spotify:search:<query>`) with fallback to `open.spotify.com`
+     * `ACTION_VIEW` and ADB `am start`.
+     */
+    suspend fun searchSpotify(query: String): ExternalLaunchResult {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) {
+            return ExternalLaunchResult(
+                success = false,
+                packageName = SPOTIFY_PACKAGE,
+                launchMode = "invalid",
+                message = "Informe o nome da música, artista ou playlist para buscar no Spotify.",
+                errorCode = "INVALID_ARGS"
+            )
+        }
+        if (!packageInstalledChecker(SPOTIFY_PACKAGE)) {
+            return ExternalLaunchResult(
+                success = false,
+                packageName = SPOTIFY_PACKAGE,
+                launchMode = "missing",
+                message = "Spotify ($SPOTIFY_PACKAGE) não está instalado nesta central.",
+                errorCode = "APP_NOT_INSTALLED"
+            )
+        }
+
+        val schemeUri = buildSpotifySearchUri(cleanQuery)
+        val schemeIntent = Intent(Intent.ACTION_VIEW, Uri.parse(schemeUri)).apply {
+            setPackage(SPOTIFY_PACKAGE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (intentResolver(schemeIntent) && activityLauncher(schemeIntent)) {
+            return ExternalLaunchResult(
+                success = true,
+                packageName = SPOTIFY_PACKAGE,
+                launchMode = MODE_SCHEME_URI,
+                message = "Busca por \"$cleanQuery\" aberta no Spotify."
+            )
+        }
+
+        val webUri = buildSpotifySearchWebUrl(cleanQuery)
+        val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(webUri)).apply {
+            setPackage(SPOTIFY_PACKAGE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (intentResolver(webIntent) && activityLauncher(webIntent)) {
+            return ExternalLaunchResult(
+                success = true,
+                packageName = SPOTIFY_PACKAGE,
+                launchMode = MODE_VIEW_RESULTS,
+                message = "Busca por \"$cleanQuery\" aberta no Spotify."
+            )
+        }
+
+        return tryAdbViewFallback(
+            pkg = SPOTIFY_PACKAGE,
+            uri = schemeUri,
+            okMessage = "Busca por \"$cleanQuery\" aberta no Spotify (via ADB)."
+        )
+    }
+
     internal fun resolveYouTubePackage(normalizedApp: String): String? {
         val candidates = when (normalizedApp) {
-            "music" -> YOUTUBE_MUSIC_CANDIDATES + YOUTUBE_CANDIDATES
-            // "auto" and "youtube" strictly prefer YouTube ReVanced first
-            else -> YOUTUBE_CANDIDATES + YOUTUBE_MUSIC_CANDIDATES
+            "music" -> YOUTUBE_MUSIC_CANDIDATES + YOUTUBE_CANDIDATES + EXTRA_OPEN_SOURCE_YT_CANDIDATES
+            // "auto" and "youtube" strictly prefer YouTube ReVanced/RVX/Morphe first
+            else -> YOUTUBE_CANDIDATES + YOUTUBE_MUSIC_CANDIDATES + EXTRA_OPEN_SOURCE_YT_CANDIDATES
         }
         return candidates.firstOrNull { packageInstalledChecker(it) }
     }

@@ -4,10 +4,31 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+
+/**
+ * Crash-safe atomic text write (writes sibling `.tmp`, calls `fd.sync()`, then renames).
+ */
+internal fun File.writeTextAtomic(content: String) {
+    parentFile?.let { if (!it.exists()) it.mkdirs() }
+    val tmp = File(parentFile, "$name.tmp")
+    FileOutputStream(tmp).use { out ->
+        out.write(content.toByteArray(Charsets.UTF_8))
+        out.flush()
+        runCatching { out.fd.sync() }
+    }
+    if (!tmp.renameTo(this)) {
+        runCatching {
+            copyTo(File(parentFile, "$name.bak"), overwrite = true)
+        }
+        tmp.copyTo(this, overwrite = true)
+        tmp.delete()
+    }
+}
 
 /**
  * Snapshot of battery SoC, EV/fuel/total autonomy, 12V battery, power, and economy
@@ -104,18 +125,31 @@ data class AutonomySample(
 }
 
 /**
- * Thread-safe file-backed history of vehicle autonomy & battery snapshots (max 500 entries).
+ * Thread-safe, crash-safe file-backed history of vehicle autonomy & battery snapshots
+ * with tiered downsampling rollups so 7d / 30d / ALL views never starve after 500 samples:
+ *   - Raw tier: `autonomy_history.json` (up to [MAX_SAMPLES], pruned into hourly rollup past 7d)
+ *   - Hourly tier: `autonomy_hourly.json` (90 days retention, 1 avg sample/hour)
+ *   - Daily tier: `autonomy_daily.json` (long-term 1 avg sample/day)
  */
 class AutonomyHistoryRepository(private val rootDir: File) {
 
     companion object {
-        const val MAX_SAMPLES = 500
+        const val MAX_SAMPLES = 2000
+        private const val RAW_RETENTION_MS = 7L * 24L * 3600_000L
+        private const val HOURLY_RETENTION_MS = 90L * 24L * 3600_000L
+        private const val HOUR_MS = 3_600_000L
+        private const val DAY_MS = 24L * HOUR_MS
     }
 
     constructor(context: Context) : this(File(context.filesDir, "autonomy"))
 
     private val storageFile: File get() = File(rootDir, "autonomy_history.json")
+    private val hourlyFile: File get() = File(rootDir, "autonomy_hourly.json")
+    private val dailyFile: File get() = File(rootDir, "autonomy_daily.json")
+
     private var cachedSamples: MutableList<AutonomySample>? = null
+    private var cachedHourly: MutableList<AutonomySample>? = null
+    private var cachedDaily: MutableList<AutonomySample>? = null
 
     init {
         if (!rootDir.exists()) rootDir.mkdirs()
@@ -127,7 +161,7 @@ class AutonomyHistoryRepository(private val rootDir: File) {
         nowMs: Long = System.currentTimeMillis(),
         minIntervalMs: Long = 60_000L
     ): Boolean {
-        val current = loadAllInternal()
+        val current = loadRawInternal()
         val last = current.lastOrNull()
         val shouldRecord = when {
             last == null -> true
@@ -141,24 +175,35 @@ class AutonomyHistoryRepository(private val rootDir: File) {
         }
         if (!shouldRecord) return false
         current.add(AutonomySample.fromSnapshot(snapshot, nowMs))
-        saveTrimmed(current)
+        saveTrimmedAndRollup(current, nowMs)
         return true
     }
 
     @Synchronized
     fun recordSample(sample: AutonomySample) {
-        val current = loadAllInternal()
+        val current = loadRawInternal()
         current.add(sample)
-        saveTrimmed(current)
+        saveTrimmedAndRollup(current, maxOf(sample.timestampMs, System.currentTimeMillis()))
     }
 
     @Synchronized
     fun loadSamples(limit: Int = MAX_SAMPLES, sinceMs: Long? = null): List<AutonomySample> {
-        val filtered = loadAllInternal()
-            .filter { sinceMs == null || it.timestampMs >= sinceMs }
-            .sortedBy { it.timestampMs }
+        val raw = loadRawInternal()
+        val merged: List<AutonomySample> = if (sinceMs != null && raw.isNotEmpty() && sinceMs >= raw.first().timestampMs) {
+            raw.filter { it.timestampMs >= sinceMs }
+        } else {
+            val rawStart = raw.firstOrNull()?.timestampMs ?: Long.MAX_VALUE
+            val hourly = loadTierInternal(hourlyFile, isDaily = false)
+            val hourlyStart = hourly.firstOrNull()?.timestampMs ?: rawStart
+            val olderDaily = loadTierInternal(dailyFile, isDaily = true)
+                .filter { it.timestampMs < hourlyStart && (sinceMs == null || it.timestampMs >= sinceMs) }
+            val olderHourly = hourly
+                .filter { it.timestampMs < rawStart && (sinceMs == null || it.timestampMs >= sinceMs) }
+            val recentRaw = raw.filter { sinceMs == null || it.timestampMs >= sinceMs }
+            (olderDaily + olderHourly + recentRaw).sortedBy { it.timestampMs }
+        }
         val safeLimit = limit.coerceIn(1, MAX_SAMPLES)
-        return if (filtered.size > safeLimit) filtered.takeLast(safeLimit) else filtered
+        return if (merged.size > safeLimit) merged.takeLast(safeLimit) else merged
     }
 
     @Synchronized
@@ -190,7 +235,7 @@ class AutonomyHistoryRepository(private val rootDir: File) {
         }
 
         return JSONObject().apply {
-            put("schemaVersion", 1)
+            put("schemaVersion", 2)
             put("exportedAtMs", System.currentTimeMillis())
             put("sampleCount", samples.size)
             put("summary", summary)
@@ -270,28 +315,110 @@ class AutonomyHistoryRepository(private val rootDir: File) {
         return sb.toString()
     }
 
-    private fun loadAllInternal(): MutableList<AutonomySample> {
+    private fun loadRawInternal(): MutableList<AutonomySample> {
         cachedSamples?.let { return it.toMutableList() }
-        val loaded = if (!storageFile.exists()) {
-            mutableListOf()
-        } else {
-            runCatching {
-                val arr = JSONArray(storageFile.readText(Charsets.UTF_8))
-                MutableList(arr.length()) { AutonomySample.fromJson(arr.getJSONObject(it)) }
-                    .sortedBy { it.timestampMs }
-                    .toMutableList()
-            }.getOrElse { mutableListOf() }
-        }
+        val loaded = readJsonList(storageFile)
         cachedSamples = loaded.toMutableList()
         return loaded
     }
 
-    private fun saveTrimmed(samples: List<AutonomySample>) {
-        if (!rootDir.exists()) rootDir.mkdirs()
-        val trimmed = if (samples.size > MAX_SAMPLES) samples.takeLast(MAX_SAMPLES) else samples
-        cachedSamples = trimmed.toMutableList()
+    private fun loadTierInternal(file: File, isDaily: Boolean): MutableList<AutonomySample> {
+        val cached = if (isDaily) cachedDaily else cachedHourly
+        if (cached != null) return cached.toMutableList()
+        val loaded = readJsonList(file)
+        if (isDaily) cachedDaily = loaded.toMutableList() else cachedHourly = loaded.toMutableList()
+        return loaded
+    }
+
+    private fun readJsonList(file: File): MutableList<AutonomySample> {
+        if (!file.exists()) return mutableListOf()
+        return runCatching {
+            val arr = JSONArray(file.readText(Charsets.UTF_8))
+            MutableList(arr.length()) { AutonomySample.fromJson(arr.getJSONObject(it)) }
+                .sortedBy { it.timestampMs }
+                .toMutableList()
+        }.getOrElse { mutableListOf() }
+    }
+
+    private fun writeJsonListAtomic(file: File, items: List<AutonomySample>) {
         val arr = JSONArray()
-        trimmed.forEach { arr.put(it.toJson()) }
-        storageFile.writeText(arr.toString(), Charsets.UTF_8)
+        items.forEach { arr.put(it.toJson()) }
+        file.writeTextAtomic(arr.toString())
+    }
+
+    private fun saveTrimmedAndRollup(samples: List<AutonomySample>, refNowMs: Long) {
+        if (!rootDir.exists()) rootDir.mkdirs()
+        val sorted = samples.sortedBy { it.timestampMs }
+        val rawCutoff = refNowMs - RAW_RETENTION_MS
+
+        val overflowByCount = if (sorted.size > MAX_SAMPLES) sorted.take(sorted.size - MAX_SAMPLES) else emptyList()
+        val overflowByAge = sorted.takeWhile { it.timestampMs < rawCutoff }
+        val toRollup = (overflowByCount + overflowByAge).distinctBy { it.timestampMs }
+        val keepRaw = if (sorted.size > MAX_SAMPLES) {
+            sorted.takeLast(MAX_SAMPLES).filter { it.timestampMs >= rawCutoff }.ifEmpty { sorted.takeLast(MAX_SAMPLES) }
+        } else {
+            sorted.filter { it.timestampMs >= rawCutoff }.ifEmpty { sorted.takeLast(1) }
+        }
+
+        if (toRollup.isNotEmpty()) {
+            val existingHourly = loadTierInternal(hourlyFile, isDaily = false)
+            val mergedHourly = aggregateByBucket(existingHourly + toRollup, HOUR_MS)
+            val hourlyCutoff = refNowMs - HOURLY_RETENTION_MS
+            val oldHourly = mergedHourly.filter { it.timestampMs < hourlyCutoff }
+            val keepHourly = mergedHourly.filter { it.timestampMs >= hourlyCutoff }
+            cachedHourly = keepHourly.toMutableList()
+            writeJsonListAtomic(hourlyFile, keepHourly)
+
+            if (oldHourly.isNotEmpty()) {
+                val existingDaily = loadTierInternal(dailyFile, isDaily = true)
+                val mergedDaily = aggregateByBucket(existingDaily + oldHourly, DAY_MS)
+                cachedDaily = mergedDaily.toMutableList()
+                writeJsonListAtomic(dailyFile, mergedDaily)
+            }
+        }
+
+        cachedSamples = keepRaw.toMutableList()
+        writeJsonListAtomic(storageFile, keepRaw)
+    }
+
+    private fun aggregateByBucket(samples: List<AutonomySample>, bucketMs: Long): List<AutonomySample> {
+        if (samples.isEmpty()) return emptyList()
+        return samples.groupBy { it.timestampMs / bucketMs }
+            .toSortedMap()
+            .values
+            .map { bucket ->
+                val last = bucket.maxByOrNull { it.timestampMs } ?: bucket.last()
+                val avgSocExact = bucket.map { it.socExactPercent.toDouble() }.average().toFloat()
+                val avgEv = bucket.map { it.evRangeKm }.average().toInt()
+                val avgFuelRange = bucket.map { it.fuelRangeKm }.average().toInt()
+                val avgFuelPct = bucket.map { it.fuelPercent }.average().toInt()
+                val avgTotal = bucket.map { it.totalRangeKm }.average().toInt()
+                val avg12v = bucket.map { it.battery12vVolts.toDouble() }.average().toFloat()
+                val avgKw = bucket.map { it.powerKw.toDouble() }.average().toFloat()
+                val validInst = bucket.map { it.instantKmPerL.toDouble() }.filter { it > 0.1 }
+                val valid50 = bucket.map { it.avg50KmPerL.toDouble() }.filter { it > 0.1 }
+                val validElec = bucket.map { it.consumptionKwhPer100.toDouble() }.filter { it > 0.1 }
+                val avgTemp = bucket.map { it.outsideTempC }.average().toInt()
+                AutonomySample(
+                    timestampMs = last.timestampMs,
+                    socPercent = avgSocExact.toInt().coerceIn(0, 100),
+                    socExactPercent = avgSocExact,
+                    evRangeKm = avgEv,
+                    fuelRangeKm = avgFuelRange,
+                    fuelPercent = avgFuelPct,
+                    totalRangeKm = avgTotal,
+                    battery12vVolts = avg12v,
+                    powerKw = avgKw,
+                    instantKmPerL = if (validInst.isNotEmpty()) validInst.average().toFloat() else 0f,
+                    avg50KmPerL = if (valid50.isNotEmpty()) valid50.average().toFloat() else 0f,
+                    consumptionKwhPer100 = if (validElec.isNotEmpty()) validElec.average().toFloat() else 0f,
+                    outsideTempC = avgTemp,
+                    gear = last.gear,
+                    isCharging = bucket.any { it.isCharging },
+                    chargingPowerKw = bucket.maxOf { it.chargingPowerKw },
+                    evHevMode = last.evHevMode,
+                    driveMode = last.driveMode
+                )
+            }
     }
 }

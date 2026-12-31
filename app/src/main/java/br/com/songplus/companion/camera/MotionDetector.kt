@@ -2,6 +2,7 @@ package br.com.songplus.companion.camera
 
 import kotlin.math.abs
 
+@Deprecated("Parked Sentry mode was retired in commit 625b738; kept only for legacy SongPlusV2FeaturesTest compatibility.")
 object MotionDetector {
 
     /**

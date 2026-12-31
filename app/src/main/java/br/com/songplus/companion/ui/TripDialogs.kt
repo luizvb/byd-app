@@ -94,8 +94,15 @@ object TripDialogs {
             record.effectiveCombinedKmPerLEquiv?.let {
                 appendLine("Equivalente combinado: ${"%.1f".format(PT_BR, it)} km/L eq.")
             }
+            if (record.evDistanceKm > 0.1f || record.hevDistanceKm > 0.1f) {
+                appendLine("Distância EV/HEV: ${"%.1f".format(PT_BR, record.evDistanceKm)} km EV / ${"%.1f".format(PT_BR, record.hevDistanceKm)} km HEV")
+            }
             appendLine("Combustível: ${"%.2f".format(PT_BR, record.fuelLiters)} L (R$ ${"%.2f".format(PT_BR, record.fuelCostBrl)})")
-            appendLine("Elétrico: ${"%.2f".format(PT_BR, record.electricKwh)} kWh (R$ ${"%.2f".format(PT_BR, record.electricCostBrl)})")
+            if (record.electricKwhNet < -0.05f) {
+                appendLine("Elétrico líquido: ${"%.2f".format(PT_BR, record.electricKwhNet)} kWh (gerado p/ bateria)")
+            } else {
+                appendLine("Elétrico: ${"%.2f".format(PT_BR, record.electricKwh)} kWh (R$ ${"%.2f".format(PT_BR, record.electricCostBrl)})")
+            }
             appendLine("Autonomia Total: ${formatRangeTransition(record.startTotalRangeKm, record.endTotalRangeKm)}")
             appendLine("Autonomia EV: ${formatRangeTransition(record.startEvRangeKm, record.endEvRangeKm)}")
             appendLine("Autonomia Combustível: ${formatRangeTransition(record.startFuelRangeKm, record.endFuelRangeKm)}")
@@ -209,6 +216,16 @@ object TripDialogs {
             setPadding(22, 16, 22, 16)
         }
         detailCard.addView(sectionHeader(activity, p, "CONSUMO E ENERGIA"))
+        if (record.evDistanceKm > 0.1f || record.hevDistanceKm > 0.1f) {
+            detailCard.addView(
+                metricRow(
+                    activity,
+                    p,
+                    "Trecho EV / HEV",
+                    "${"%.1f".format(PT_BR, record.evDistanceKm)} km EV · ${"%.1f".format(PT_BR, record.hevDistanceKm)} km HEV"
+                )
+            )
+        }
         detailCard.addView(
             metricRow(
                 activity,
@@ -217,12 +234,18 @@ object TripDialogs {
                 "${"%.2f".format(PT_BR, record.fuelLiters)} L · R$ ${"%.2f".format(PT_BR, record.fuelCostBrl)}"
             )
         )
+        val elecLabel = if (record.electricKwhNet < -0.05f) "Energia gerada p/ bateria" else "Energia elétrica usada"
+        val elecVal = if (record.electricKwhNet < -0.05f) {
+            "${"%.2f".format(PT_BR, record.electricKwhNet)} kWh (HEV)"
+        } else {
+            "${"%.2f".format(PT_BR, record.electricKwh)} kWh · R$ ${"%.2f".format(PT_BR, record.electricCostBrl)}"
+        }
         detailCard.addView(
             metricRow(
                 activity,
                 p,
-                "Energia elétrica usada",
-                "${"%.2f".format(PT_BR, record.electricKwh)} kWh · R$ ${"%.2f".format(PT_BR, record.electricCostBrl)}"
+                elecLabel,
+                elecVal
             )
         )
         record.effectiveAvgElecKwhPer100Km?.let {
@@ -535,24 +558,32 @@ object TripDialogs {
                         )
                     }
                 } else if (item is ChargeSession) {
+                    val badge = if (item.autoDetected) "AUTO AC" else "RECARGA AC"
                     val top = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
                     top.addView(TextView(activity).apply {
-                        text = "${dtFmt.format(Date(item.timestampMs))}  ·  RECARGA ${item.type}"
+                        text = "${dtFmt.format(Date(item.timestampMs))}  ·  $badge"
                         textSize = 11.5f
                         fontFeatureSettings = "tnum"
                         setTextColor(p.mint)
                         typeface = HmiFonts.SANS_BOLD
                     }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                     top.addView(TextView(activity).apply {
-                        text = "+${"%.1f".format(PT_BR, item.kwhAdded)} kWh"
+                        text = "+${"%.1f".format(PT_BR, item.batteryKwh)} kWh"
                         textSize = 12.5f
                         typeface = HmiFonts.MONO_BOLD
                         fontFeatureSettings = "tnum"
                         setTextColor(p.onSurface)
                     })
                     rowCard.addView(top)
+                    val gridInfo = if (kotlin.math.abs(item.gridKwh - item.batteryKwh) >= 0.05f) {
+                        " · Rede ${"%.1f".format(PT_BR, item.gridKwh)} kWh"
+                    } else ""
+                    val sohInfo = item.estimatedSohPercent?.let { soh ->
+                        val conf = item.sohConfidence?.let { " ($it)" }.orEmpty()
+                        " · SOH ${"%.1f".format(PT_BR, soh)}%$conf"
+                    }.orEmpty()
                     rowCard.addView(TextView(activity).apply {
-                        text = "Bateria ${item.startSoc}% → ${item.endSoc}% · Custo R$ ${"%.2f".format(PT_BR, item.costBrl)}"
+                        text = "Bateria ${item.startSoc}% → ${item.endSoc}%$gridInfo · R$ ${"%.2f".format(PT_BR, item.costBrl)}$sohInfo"
                         textSize = 11.5f
                         typeface = HmiFonts.SANS_REGULAR
                         fontFeatureSettings = "tnum"
@@ -563,7 +594,7 @@ object TripDialogs {
                         ObsidianDialogs.showConfirm(
                             context = activity,
                             title = "Excluir recarga?",
-                            message = "Remover recarga ${item.type} (+${"%.1f".format(PT_BR, item.kwhAdded)} kWh)?",
+                            message = "Remover recarga AC (+${"%.1f".format(PT_BR, item.batteryKwh)} kWh)?",
                             positiveText = "Excluir",
                             negativeText = "Cancelar",
                             destructive = true,

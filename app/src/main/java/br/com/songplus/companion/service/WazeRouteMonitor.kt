@@ -86,6 +86,17 @@ object WazeRouteParser {
         RegexOption.IGNORE_CASE
     )
 
+    // Turn-by-turn instruction lines whose distances (e.g. "Vire à direita em 200 m") must NOT overwrite total trip distance
+    private val MANEUVER_LINE_REGEX = Regex(
+        """\b(?:vire|mantenha(?:-se)?|siga(?:\s+em\s+frente)?|pegue|entre|saia|rotat[oó]ria|retorno|em\s+\d+(?:[.,]\d+)?\s*(?:m|km)|turn|keep|take|head|merge|exit|roundabout|continue|in\s+\d+(?:[.,]\d+)?\s*(?:m|km))\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val ETA_HINT_REGEX = Regex(
+        """\b(?:chegada|chega|eta|arrival|arriving)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
     private val NOISE_EXACT = setOf(
         "ok", "parar", "stop", "ir", "go", "rotas", "routes", "visão geral", "overview",
         "relatar", "report", "buscar", "search", "waze", "cancelar", "cancel",
@@ -106,34 +117,50 @@ object WazeRouteParser {
 
         if (cleaned.isEmpty()) return null
 
+        // Process summary-looking lines (containing separators like ·/•/| or ETA hints) before maneuver lines
+        val ordered = cleaned.sortedBy { line ->
+            when {
+                isSummaryLine(line) -> 0
+                isManeuverLine(line) -> 2
+                else -> 1
+            }
+        }
+
         var remainingMinutes: Int? = null
         var remainingDistanceKm: Float? = null
         var etaClockText: String? = null
-        var etaClockPrioritized = false
+        var etaClockHasHint = false
         var detectedDestination: String? = null
 
-        for (line in cleaned) {
-            if (remainingMinutes == null) {
+        for (line in ordered) {
+            val isManeuver = isManeuverLine(line) && !isSummaryLine(line)
+            val lineHasEtaHint = ETA_HINT_REGEX.containsMatchIn(line)
+
+            if (remainingMinutes == null && !isManeuver) {
                 remainingMinutes = extractDurationMinutes(line)
             }
-            if (remainingDistanceKm == null) {
+            if (remainingDistanceKm == null && !isManeuver) {
                 remainingDistanceKm = extractDistanceKm(line)
             }
 
-            val lineHasEtaHint = line.contains("chegada", ignoreCase = true) ||
-                line.contains("chega", ignoreCase = true) ||
-                line.contains("eta", ignoreCase = true) ||
-                line.contains("arrival", ignoreCase = true) ||
-                line.contains("arriving", ignoreCase = true)
             val candidateClock = extractClockEta(line)
-            if (candidateClock != null && (etaClockText == null || (lineHasEtaHint && !etaClockPrioritized))) {
-                etaClockText = candidateClock
-                etaClockPrioritized = lineHasEtaHint
+            if (candidateClock != null) {
+                val clockCoherentWithDuration = remainingMinutes == null || lineHasEtaHint ||
+                    isClockCoherentWithMinutes(candidateClock, remainingMinutes, nowMs)
+                if (clockCoherentWithDuration && (etaClockText == null || (lineHasEtaHint && !etaClockHasHint))) {
+                    etaClockText = candidateClock
+                    etaClockHasHint = lineHasEtaHint
+                }
             }
 
-            if (detectedDestination == null) {
+            if (detectedDestination == null && !isManeuver) {
                 detectedDestination = extractDestination(line)
             }
+        }
+
+        // Reject unhinted bare clock strings when there is no duration, distance, or destination
+        if (etaClockText != null && !etaClockHasHint && remainingMinutes == null && remainingDistanceKm == null && detectedDestination == null) {
+            etaClockText = null
         }
 
         // Cross-fill missing ETA clock from duration or vice versa
@@ -157,9 +184,10 @@ object WazeRouteParser {
         }
 
         val finalDest = detectedDestination ?: fallbackDestination?.trim()?.takeIf { it.isNotEmpty() }
-        val relevantSnippets = cleaned
+        val relevantSnippets = ordered
             .filter { s ->
                 s.lowercase(Locale.ROOT) !in NOISE_EXACT &&
+                    !(isManeuverLine(s) && !isSummaryLine(s)) &&
                     (CLOCK_ETA_REGEX.containsMatchIn(s) ||
                         MINUTES_ONLY_REGEX.containsMatchIn(s) ||
                         HOURS_AND_MIN_REGEX.containsMatchIn(s) ||
@@ -178,6 +206,21 @@ object WazeRouteParser {
             source = source,
             capturedAtMs = nowMs
         )
+    }
+
+    internal fun isManeuverLine(line: String): Boolean = MANEUVER_LINE_REGEX.containsMatchIn(line)
+
+    internal fun isSummaryLine(line: String): Boolean =
+        ETA_HINT_REGEX.containsMatchIn(line) ||
+            ((line.contains('·') || line.contains('•') || line.contains('|')) &&
+                (MINUTES_ONLY_REGEX.containsMatchIn(line) ||
+                    HOURS_AND_MIN_REGEX.containsMatchIn(line) ||
+                    DISTANCE_KM_REGEX.containsMatchIn(line)))
+
+    private fun isClockCoherentWithMinutes(clockText: String, remainingMinutes: Int, nowMs: Long): Boolean {
+        val etaEpoch = resolveClockToEpochMs(clockText, nowMs)
+        val diffMin = ((etaEpoch - nowMs) / 60_000.0).roundToInt()
+        return kotlin.math.abs(diffMin - remainingMinutes) <= 15
     }
 
     internal fun extractDurationMinutes(text: String): Int? {
@@ -229,7 +272,6 @@ object WazeRouteParser {
             .trim()
         if (candidate.length < 2) return null
         if (candidate.lowercase(Locale.ROOT) in NOISE_EXACT) return null
-        // Avoid matching pure ETA/distance strings like "para 12 min"
         if (CLOCK_ETA_REGEX.matches(candidate) || DISTANCE_KM_REGEX.matches(candidate) || MINUTES_ONLY_REGEX.matches(candidate)) {
             return null
         }
@@ -272,6 +314,7 @@ object WazeRouteParser {
 object WazeRouteMonitor {
 
     private const val DEST_HISTORY_TTL_MS = 6 * 3_600_000L // 6 hours
+    private const val ACCESSIBILITY_PRECEDENCE_WINDOW_MS = 10_000L
 
     private val _latestRoute = MutableStateFlow<WazeRouteInfo?>(null)
     val latestRoute: StateFlow<WazeRouteInfo?> = _latestRoute.asStateFlow()
@@ -279,10 +322,43 @@ object WazeRouteMonitor {
     private val _lastRequestedDestination = MutableStateFlow<LastWazeDestination?>(null)
     val lastRequestedDestination: StateFlow<LastWazeDestination?> = _lastRequestedDestination.asStateFlow()
 
+    private val clearExecutor = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "waze-route-clear").apply { isDaemon = true }
+    }
+    private val clearLock = Any()
+    private var pendingClearFuture: java.util.concurrent.ScheduledFuture<*>? = null
+
     fun recordRequestedDestination(query: String, nowMs: Long = System.currentTimeMillis()) {
         val clean = query.trim()
         if (clean.isEmpty()) return
         _lastRequestedDestination.value = LastWazeDestination(query = clean, requestedAtMs = nowMs)
+    }
+
+    /**
+     * Schedules clearing a notification-sourced route after [debounceMs] so Waze notification
+     * re-posts do not cause flicker, while canceled/ended trips stop reporting stale ETAs.
+     */
+    fun onNotificationCleared(debounceMs: Long = 4_000L) {
+        synchronized(clearLock) {
+            pendingClearFuture?.cancel(false)
+            val scheduledAt = System.currentTimeMillis()
+            pendingClearFuture = clearExecutor.schedule({
+                val current = _latestRoute.value
+                if (current != null &&
+                    current.source == WazeRouteInfo.SOURCE_NOTIFICATION &&
+                    current.capturedAtMs <= scheduledAt
+                ) {
+                    _latestRoute.value = null
+                }
+            }, debounceMs.coerceAtLeast(0L), java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+    }
+
+    fun cancelPendingClear() {
+        synchronized(clearLock) {
+            pendingClearFuture?.cancel(false)
+            pendingClearFuture = null
+        }
     }
 
     fun updateFromTexts(
@@ -290,6 +366,9 @@ object WazeRouteMonitor {
         source: String,
         nowMs: Long = System.currentTimeMillis()
     ): WazeRouteInfo? {
+        if (source == WazeRouteInfo.SOURCE_NOTIFICATION) {
+            cancelPendingClear()
+        }
         val fallbackDest = getActiveDestinationHint(nowMs)
         val parsed = WazeRouteParser.parseTexts(
             texts = texts,
@@ -299,16 +378,37 @@ object WazeRouteMonitor {
         ) ?: return null
 
         val prev = _latestRoute.value
+        val prevIsFreshA11y = prev != null &&
+            prev.source == WazeRouteInfo.SOURCE_ACCESSIBILITY &&
+            (nowMs - prev.capturedAtMs) <= ACCESSIBILITY_PRECEDENCE_WINDOW_MS
+
         val merged = if (parsed.hasRouteData) {
-            // Preserve previously known destination or distance if the latest partial update omitted it
             val keepPrevDetails = prev != null && prev.isFresh(nowMs) &&
                 (parsed.destination == null || parsed.destination == prev.destination)
+            val preferPrevOverNotif = source == WazeRouteInfo.SOURCE_NOTIFICATION && prevIsFreshA11y
             parsed.copy(
                 destination = parsed.destination ?: if (keepPrevDetails) prev?.destination else fallbackDest,
-                remainingDistanceKm = parsed.remainingDistanceKm ?: if (keepPrevDetails) prev?.remainingDistanceKm else null,
-                remainingMinutes = parsed.remainingMinutes ?: if (keepPrevDetails) prev?.remainingMinutes else null,
-                etaClockText = parsed.etaClockText ?: if (keepPrevDetails) prev?.etaClockText else null,
-                etaEpochMs = parsed.etaEpochMs ?: if (keepPrevDetails) prev?.etaEpochMs else null
+                remainingDistanceKm = if (preferPrevOverNotif) {
+                    prev?.remainingDistanceKm ?: parsed.remainingDistanceKm
+                } else {
+                    parsed.remainingDistanceKm ?: if (keepPrevDetails) prev?.remainingDistanceKm else null
+                },
+                remainingMinutes = if (preferPrevOverNotif) {
+                    prev?.remainingMinutes ?: parsed.remainingMinutes
+                } else {
+                    parsed.remainingMinutes ?: if (keepPrevDetails) prev?.remainingMinutes else null
+                },
+                etaClockText = if (preferPrevOverNotif) {
+                    prev?.etaClockText ?: parsed.etaClockText
+                } else {
+                    parsed.etaClockText ?: if (keepPrevDetails) prev?.etaClockText else null
+                },
+                etaEpochMs = if (preferPrevOverNotif) {
+                    prev?.etaEpochMs ?: parsed.etaEpochMs
+                } else {
+                    parsed.etaEpochMs ?: if (keepPrevDetails) prev?.etaEpochMs else null
+                },
+                source = if (preferPrevOverNotif) prev!!.source else source
             )
         } else if (prev != null && prev.isFresh(nowMs) && parsed.destination != null) {
             prev.copy(destination = parsed.destination, capturedAtMs = nowMs, source = source)
@@ -349,6 +449,7 @@ object WazeRouteMonitor {
     }
 
     fun clear() {
+        cancelPendingClear()
         _latestRoute.value = null
         _lastRequestedDestination.value = null
     }

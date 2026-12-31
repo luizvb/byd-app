@@ -16,7 +16,8 @@ class CarProjectionHelper(private val context: Context) {
 
     private val candidates = listOf(
         "DiPlay (CarPlay)" to "com.shihabal3amri.diplay",
-        "DiAuto (Android Auto)" to "com.shihabal3amri.diauto",
+        "DiAuto (Android Auto)" to "com.andrerinas.headunitrevived",
+        "DiAuto (Android Auto · legado)" to "com.shihabal3amri.diauto",
         "CarLink (CarPlay + AA)" to "com.fenyx.carlink",
         "BYD CarPlay / Auto" to "com.byd.carlink"
     )

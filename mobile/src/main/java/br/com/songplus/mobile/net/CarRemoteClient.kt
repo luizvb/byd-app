@@ -171,8 +171,13 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
                 val token = prefs.apiToken.trim()
                 val encoded = URLEncoder.encode(cleanCmd, "UTF-8")
                 val (code, body) = executeHttp("POST", "$base/api/action?cmd=$encoded", token, "{}")
-                if (code !in 200..299) error("HTTP $code ao executar $cleanCmd")
                 val obj = runCatching { JSONObject(body) }.getOrNull()
+                if (code !in 200..299 || obj?.optBoolean("ok", true) == false) {
+                    val err = obj?.optString("message")?.takeIf { it.isNotBlank() }
+                        ?: obj?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: "HTTP $code ao executar $cleanCmd"
+                    error(sanitizeToken(err, token))
+                }
                 obj?.optString("message")?.takeIf { it.isNotBlank() } ?: "Comando enviado: $cleanCmd"
             }
 
@@ -205,7 +210,11 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
                         if (trimmed.isNotEmpty() && trimmed != "null") {
                             val ackObj = runCatching { JSONObject(trimmed) }.getOrNull()
                             if (ackObj?.optString("id") == cmdId) {
-                                return@runCatching ackObj.optString("message", "Executado pelo carro: $cleanCmd")
+                                val msg = ackObj.optString("message", "Executado pelo carro: $cleanCmd")
+                                if (ackObj.has("ok") && !ackObj.optBoolean("ok", true)) {
+                                    error(msg)
+                                }
+                                return@runCatching msg
                             }
                         }
                     }
@@ -216,27 +225,42 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
     }
 
     suspend fun controlCamera(mode: String, enabled: Boolean): Result<String> = withContext(Dispatchers.IO) {
+        val normMode = mode.trim().lowercase()
         when (prefs.connectionMode) {
             ConnectionMode.DEMO -> {
-                val key = "CAMERA_${mode.uppercase()}_${if (enabled) "ON" else "OFF"}"
+                val key = "CAMERA_${normMode.uppercase()}_${if (enabled) "ON" else "OFF"}"
                 Result.success(applyDemoCommand(key))
             }
 
             ConnectionMode.DIRECT_HTTP -> runCatching {
+                if (normMode == "sentry" && enabled) {
+                    error("Modo Sentinela não é suportado no Song Plus DM-i 2024 (DiLink 3.0). Use a gravação Dashcam em loop.")
+                }
                 val base = requireDirectUrl()
                 val token = prefs.apiToken.trim()
                 val (code, body) = executeHttp(
                     "POST",
-                    "$base/api/cameras/control?mode=${URLEncoder.encode(mode, "UTF-8")}&enabled=$enabled",
+                    "$base/api/cameras/control?mode=${URLEncoder.encode(normMode, "UTF-8")}&enabled=$enabled",
                     token,
                     "{}"
                 )
-                if (code !in 200..299) error("HTTP $code ao controlar câmera")
-                JSONObject(body).optString("message", "OK")
+                val obj = runCatching { JSONObject(body) }.getOrNull()
+                if (code !in 200..299 || obj?.optBoolean("ok", true) == false) {
+                    val err = obj?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: obj?.optString("message")?.takeIf { it.isNotBlank() }
+                        ?: "HTTP $code ao controlar câmera"
+                    error(sanitizeToken(err, token))
+                }
+                obj?.optString("message", "OK") ?: "OK"
             }
 
             ConnectionMode.CLOUD_RELAY -> {
-                val key = "CAMERA_${mode.uppercase()}_${if (enabled) "ON" else "OFF"}"
+                if (normMode == "sentry" && enabled) {
+                    return@withContext Result.failure(
+                        UnsupportedOperationException("Modo Sentinela não é suportado no Song Plus DM-i 2024 (DiLink 3.0).")
+                    )
+                }
+                val key = "CAMERA_${normMode.uppercase()}_${if (enabled) "ON" else "OFF"}"
                 sendVehicleCommand(key)
             }
         }
@@ -319,6 +343,7 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
                     requestMethod = "GET"
                     connectTimeout = 8000
                     readTimeout = 60000
+                    instanceFollowRedirects = false
                     setRequestProperty("Accept-Encoding", "identity")
                     setRequestProperty("Accept", "video/mp4,application/octet-stream,*/*")
                     if (token.isNotBlank()) {
@@ -596,6 +621,7 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
             requestMethod = method
             connectTimeout = 6000
             readTimeout = 10000
+            instanceFollowRedirects = false
             setRequestProperty("Accept", "application/json")
             if (token.isNotBlank()) {
                 setRequestProperty("Authorization", "Bearer $token")
@@ -612,7 +638,7 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
             }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val body = readCappedBytes(stream, MAX_JSON_RESPONSE_BYTES).toString(Charsets.UTF_8)
             code to body
         } finally {
             conn.disconnect()
@@ -624,6 +650,7 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
             requestMethod = "GET"
             connectTimeout = 6000
             readTimeout = 10000
+            instanceFollowRedirects = false
             if (token.isNotBlank()) {
                 setRequestProperty("Authorization", "Bearer $token")
                 setRequestProperty("X-SongPlus-Token", token)
@@ -631,10 +658,51 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
         }
         return try {
             val code = conn.responseCode
-            val bytes = if (code in 200..299) conn.inputStream.use { it.readBytes() } else ByteArray(0)
+            val bytes = if (code in 200..299) {
+                readCappedBytes(conn.inputStream, MAX_SNAPSHOT_BYTES)
+            } else {
+                ByteArray(0)
+            }
             code to bytes
         } finally {
             conn.disconnect()
+        }
+    }
+
+    private fun readCappedBytes(stream: java.io.InputStream?, maxBytes: Int): ByteArray {
+        if (stream == null) return ByteArray(0)
+        return stream.use { input ->
+            val buf = ByteArray(8 * 1024)
+            val out = java.io.ByteArrayOutputStream()
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) error("Resposta excedeu limite de segurança ($maxBytes bytes).")
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        }
+    }
+
+    private fun sanitizeToken(raw: String, token: String): String =
+        if (token.isNotBlank()) raw.replace(token, "[REDACTED]") else raw
+
+    /** Fetches an on-demand JPEG frame published separately by the car at `/snapshot` in CLOUD_RELAY mode. */
+    suspend fun fetchCloudSnapshotOnly(): Result<ByteArray> = withContext(Dispatchers.IO) {
+        when (prefs.connectionMode) {
+            ConnectionMode.CLOUD_RELAY -> runCatching {
+                val base = requireCloudUrl()
+                val token = prefs.apiToken.trim()
+                val url = buildCloudEndpointUrl(base, "snapshot", token)
+                val (code, body) = executeHttp("GET", url, token, null)
+                if (code !in 200..299) error("HTTP $code ao buscar snapshot na nuvem")
+                val b64 = JSONObject(body).optString("latestSnapshotBase64", "")
+                if (b64.isBlank()) error("Nenhum snapshot publicado ainda em /snapshot.")
+                java.util.Base64.getDecoder().decode(b64)
+            }
+            else -> fetchLiveCameraSnapshot()
         }
     }
 
@@ -657,6 +725,8 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
     )
 
     companion object {
+        private const val MAX_JSON_RESPONSE_BYTES = 4 * 1024 * 1024 // 4 MB
+        private const val MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024 // 2 MB
         private val clipMetaCache = ConcurrentHashMap<String, ClipExtraMeta>()
 
         fun captureClipExtraMeta(clipsArray: JSONArray?) {

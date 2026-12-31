@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
     android:layout_gravity="center_horizontal"
@@ -19,7 +20,7 @@
             android:layout_height="18dp"
             android:contentDescription="Vidros"
             android:src="@drawable/ic_window"
-            android:tint="@color/ocean_cyan" />
+            app:tint="@color/ocean_cyan" />
 
         <TextView
             android:id="@+id/tvOceanWindows"
@@ -43,7 +44,7 @@
             android:layout_height="18dp"
             android:contentDescription="Teto"
             android:src="@drawable/ic_sunroof"
-            android:tint="@color/ocean_cyan" />
+            app:tint="@color/ocean_cyan" />
 
         <TextView
             android:id="@+id/tvOceanSunroof"
@@ -67,7 +68,7 @@
             android:layout_height="18dp"
             android:contentDescription="Malas"
             android:src="@drawable/ic_trunk"
-            android:tint="@color/ocean_cyan" />
+            app:tint="@color/ocean_cyan" />
 
         <TextView
             android:id="@+id/tvOceanTrunk"
@@ -92,7 +93,7 @@
             android:layout_height="18dp"
             android:contentDescription="Travas"
             android:src="@drawable/ic_lock"
-            android:tint="@color/ocean_deep" />
+            app:tint="@color/ocean_deep" />
 
         <TextView
             android:id="@+id/tvOceanLocks"
@@ -124,7 +125,7 @@
             android:layout_height="18dp"
             android:contentDescription="Waze"
             android:src="@drawable/ic_navigation"
-            android:tint="@color/ocean_deep" />
+            app:tint="@color/ocean_deep" />
 
         <TextView
             android:id="@+id/tvOceanWaze"
@@ -149,7 +150,7 @@
             android:layout_height="18dp"
             android:contentDescription="Bass EQ"
             android:src="@drawable/ic_equalizer"
-            android:tint="@color/ocean_mint" />
+            app:tint="@color/ocean_mint" />
 
         <TextView
             android:id="@+id/tvOceanEq"
@@ -173,7 +174,7 @@
             android:layout_height="18dp"
             android:contentDescription="Split"
             android:src="@drawable/ic_split"
-            android:tint="@color/ocean_cyan" />
+            app:tint="@color/ocean_cyan" />
 
         <TextView
             android:id="@+id/tvOceanSplit"
@@ -186,4 +187,18 @@
             android:textColor="@color/ocean_ink"
             android:textSize="13sp" />
     </LinearLayout>
+
+    <ImageView
+        android:id="@+id/btnOceanOverlays"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/bg_ocean_pill_ghost"
+        android:clickable="true"
+        android:contentDescription="Overlays e Barra Inferior"
+        android:focusable="true"
+        android:padding="11dp"
+        android:src="@drawable/ic_overlay"
+        app:tint="@color/ocean_cyan"
+        android:visibility="gone" />
 </LinearLayout>

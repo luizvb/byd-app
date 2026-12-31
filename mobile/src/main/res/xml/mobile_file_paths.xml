@@ -8,5 +8,5 @@
         path="mobile_cache/" />
     <cache-path
         name="temp_cache"
-        path="." />
+        path="share_cache/" />
 </paths>

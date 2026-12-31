@@ -46,6 +46,7 @@ val geminiApiKey = (System.getenv("GEMINI_API_KEY")?.takeIf { it.isNotBlank() }
     ?: (project.findProperty("GEMINI_API_KEY") as? String)?.takeIf { it.isNotBlank() }
     ?: dotEnv["GEMINI_API_KEY"]?.takeIf { it.isNotBlank() }
     ?: "").trim()
+val allowEmbeddedGeminiKey = System.getenv("ALLOW_EMBEDDED_GEMINI_KEY")?.equals("true", ignoreCase = true) == true
 val escapedGeminiApiKey = geminiApiKey
     .replace("\\", "\\\\")
     .replace("\"", "\\\"")
@@ -59,9 +60,9 @@ android {
         // DiLink 3.0 (13.1.32.2608) runs Android 10 (API 29)
         minSdk = 29
         targetSdk = 29
-        versionCode = 22
-        versionName = "3.2.10"
-        buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiApiKey\"")
+        versionCode = 23
+        versionName = "3.3.0"
+        buildConfigField("String", "GEMINI_API_KEY", "\"\"")
     }
 
     signingConfigs {
@@ -79,11 +80,19 @@ android {
 
     buildTypes {
         debug {
+            // Chave local opcional apenas em builds debug de desenvolvimento
+            buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiApiKey\"")
             if (hasPersistentSigning) {
                 signingConfig = signingConfigs.getByName("persistent")
             }
         }
         release {
+            // Nunca embutir GEMINI_API_KEY em APK público de release; opt-in local explícito apenas
+            buildConfigField(
+                "String",
+                "GEMINI_API_KEY",
+                if (allowEmbeddedGeminiKey) "\"$escapedGeminiApiKey\"" else "\"\""
+            )
             isMinifyEnabled = false
             if (hasPersistentSigning) {
                 signingConfig = signingConfigs.getByName("persistent")

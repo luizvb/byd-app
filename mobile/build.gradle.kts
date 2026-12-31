@@ -3,6 +3,52 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+fun loadKeystoreProps(file: java.io.File): Map<String, String> {
+    if (!file.isFile) return emptyMap()
+    return file.readLines()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains("=") }
+        .associate { line ->
+            val idx = line.indexOf('=')
+            val key = line.substring(0, idx).trim()
+            val rawVal = line.substring(idx + 1).trim()
+            val value = if (rawVal.length >= 2 &&
+                ((rawVal.startsWith("\"") && rawVal.endsWith("\"")) ||
+                    (rawVal.startsWith("'") && rawVal.endsWith("'")))
+            ) {
+                rawVal.substring(1, rawVal.length - 1)
+            } else {
+                rawVal
+            }
+            key to value
+        }
+}
+
+val mobileKeystoreProps = loadKeystoreProps(rootProject.file("keystore.properties"))
+val mobileSigningStoreFilePath = (System.getenv("MOBILE_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    ?: System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    ?: mobileKeystoreProps["mobileStoreFile"]?.takeIf { it.isNotBlank() }
+    ?: mobileKeystoreProps["storeFile"]?.takeIf { it.isNotBlank() })?.trim()
+val mobileSigningStorePassword = (System.getenv("MOBILE_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    ?: System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    ?: mobileKeystoreProps["mobileStorePassword"]?.takeIf { it.isNotBlank() }
+    ?: mobileKeystoreProps["storePassword"]?.takeIf { it.isNotBlank() })?.trim()
+val mobileSigningKeyAlias = (System.getenv("MOBILE_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    ?: System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    ?: mobileKeystoreProps["mobileKeyAlias"]?.takeIf { it.isNotBlank() }
+    ?: mobileKeystoreProps["keyAlias"]?.takeIf { it.isNotBlank() })?.trim()
+val mobileSigningKeyPassword = (System.getenv("MOBILE_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    ?: System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    ?: mobileKeystoreProps["mobileKeyPassword"]?.takeIf { it.isNotBlank() }
+    ?: mobileKeystoreProps["keyPassword"]?.takeIf { it.isNotBlank() })?.trim()
+val mobileSigningStoreFile = mobileSigningStoreFilePath
+    ?.let { rootProject.file(it) }
+    ?.takeIf { it.isFile }
+val hasMobilePersistentSigning = mobileSigningStoreFile != null &&
+    !mobileSigningStorePassword.isNullOrBlank() &&
+    !mobileSigningKeyAlias.isNullOrBlank() &&
+    !mobileSigningKeyPassword.isNullOrBlank()
+
 android {
     namespace = "br.com.songplus.mobile"
     compileSdk = 34
@@ -15,9 +61,30 @@ android {
         versionName = "1.0.0"
     }
 
+    signingConfigs {
+        if (hasMobilePersistentSigning) {
+            create("persistent") {
+                storeFile = mobileSigningStoreFile
+                storePassword = mobileSigningStorePassword
+                keyAlias = mobileSigningKeyAlias
+                keyPassword = mobileSigningKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (hasMobilePersistentSigning) {
+                signingConfig = signingConfigs.getByName("persistent")
+            }
+        }
         release {
             isMinifyEnabled = false
+            if (hasMobilePersistentSigning) {
+                signingConfig = signingConfigs.getByName("persistent")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

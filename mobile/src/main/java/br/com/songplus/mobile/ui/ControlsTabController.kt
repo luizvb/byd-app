@@ -1,5 +1,6 @@
 package br.com.songplus.mobile.ui
 
+import android.view.HapticFeedbackConstants
 import br.com.songplus.mobile.data.CarSyncBundle
 import br.com.songplus.mobile.databinding.TabMobileControlsBinding
 
@@ -18,91 +19,136 @@ class ControlsTabController(
     private var rearDef = false
     private var purifier = false
     private var recircInternal = true
+    private var busy = false
+
+    private val allActionButtons by lazy {
+        listOf(
+            binding.btnDrvTempMinus, binding.btnDrvTempPlus,
+            binding.btnPassTempMinus, binding.btnPassTempPlus,
+            binding.btnFanMinus, binding.btnFanPlus,
+            binding.btnAcOn, binding.btnAcOff, binding.btnAcMaxCool,
+            binding.btnAcAuto, binding.btnAcSync, binding.btnAcRecirc,
+            binding.btnAcDefrostFront, binding.btnAcDefrostRear, binding.btnAcPurifier,
+            binding.btnSeatDrvVent, binding.btnSeatDrvHeat,
+            binding.btnSeatPassVent, binding.btnSeatPassHeat, binding.btnSeatsAllOff,
+            binding.btnModeEco, binding.btnModeNormal, binding.btnModeSport, binding.btnModeSnow,
+            binding.btnEvMode, binding.btnHevMode, binding.btnRegenHigh, binding.btnRegenStd,
+            binding.btnSocOff, binding.btnSoc30, binding.btnSoc50, binding.btnSoc70,
+            binding.btnBrakeNormal, binding.btnBrakeSport, binding.btnSteerComfort, binding.btnSteerSport,
+            binding.btnLaneOff, binding.btnLaneWarn, binding.btnLaneKeep,
+            binding.btnDoorsLock, binding.btnDoorsUnlock, binding.btnTrunkToggle,
+            binding.btnWinClose, binding.btnWinVent, binding.btnWinOpen,
+            binding.btnWinFl, binding.btnWinFr, binding.btnWinRl, binding.btnWinRr,
+            binding.btnSunroofOpen, binding.btnSunroofTilt, binding.btnSunroofClose,
+            binding.btnSunshadeOpen, binding.btnSunshadeClose, binding.btnLightsHorn
+        )
+    }
+
+    private fun send(cmd: String) {
+        if (busy) return
+        binding.root.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        onCommand(cmd)
+    }
 
     init {
         binding.btnDrvTempMinus.setOnClickListener {
+            if (busy) return@setOnClickListener
             drvTemp = (drvTemp - 1).coerceIn(MIN_TEMP_C, MAX_TEMP_C)
             binding.tvDrvTempVal.text = formatTemp(drvTemp)
-            onCommand("AC_TEMP_DRIVER_$drvTemp")
+            send("AC_TEMP_DRIVER_$drvTemp")
         }
         binding.btnDrvTempPlus.setOnClickListener {
+            if (busy) return@setOnClickListener
             drvTemp = (drvTemp + 1).coerceIn(MIN_TEMP_C, MAX_TEMP_C)
             binding.tvDrvTempVal.text = formatTemp(drvTemp)
-            onCommand("AC_TEMP_DRIVER_$drvTemp")
+            send("AC_TEMP_DRIVER_$drvTemp")
         }
         binding.btnPassTempMinus.setOnClickListener {
+            if (busy) return@setOnClickListener
             passTemp = (passTemp - 1).coerceIn(MIN_TEMP_C, MAX_TEMP_C)
             binding.tvPassTempVal.text = formatTemp(passTemp)
-            onCommand("AC_TEMP_PASSENGER_$passTemp")
+            send("AC_TEMP_PASSENGER_$passTemp")
         }
         binding.btnPassTempPlus.setOnClickListener {
+            if (busy) return@setOnClickListener
             passTemp = (passTemp + 1).coerceIn(MIN_TEMP_C, MAX_TEMP_C)
             binding.tvPassTempVal.text = formatTemp(passTemp)
-            onCommand("AC_TEMP_PASSENGER_$passTemp")
+            send("AC_TEMP_PASSENGER_$passTemp")
         }
         binding.btnFanMinus.setOnClickListener {
+            if (busy) return@setOnClickListener
             fanLevel = (fanLevel - 1).coerceIn(0, MAX_FAN_LEVEL)
             binding.tvFanVal.text = formatFan(fanLevel)
-            onCommand("AC_FAN_$fanLevel")
+            send("AC_FAN_$fanLevel")
         }
         binding.btnFanPlus.setOnClickListener {
+            if (busy) return@setOnClickListener
             fanLevel = (fanLevel + 1).coerceIn(0, MAX_FAN_LEVEL)
             binding.tvFanVal.text = formatFan(fanLevel)
-            onCommand("AC_FAN_$fanLevel")
+            send("AC_FAN_$fanLevel")
         }
 
-        binding.btnAcOn.setOnClickListener { onCommand("AC_ON") }
-        binding.btnAcOff.setOnClickListener { onCommand("AC_OFF") }
-        binding.btnAcMaxCool.setOnClickListener { onCommand("AC_MAX_COOL") }
-        binding.btnAcAuto.setOnClickListener { onCommand("AC_AUTO_ON") }
-        binding.btnAcSync.setOnClickListener { onCommand("AC_SYNC_ON") }
-        binding.btnAcRecirc.setOnClickListener { onCommand(if (recircInternal) "AC_CYCLE_EXTERNAL" else "AC_CYCLE_INTERNAL") }
-        binding.btnAcDefrostFront.setOnClickListener { onCommand(if (frontDef) "AC_DEFROST_OFF" else "AC_DEFROST_ON") }
-        binding.btnAcDefrostRear.setOnClickListener { onCommand(if (rearDef) "AC_DEFROST_REAR_OFF" else "AC_DEFROST_REAR_ON") }
-        binding.btnAcPurifier.setOnClickListener { onCommand(if (purifier) "AC_PURIFIER_OFF" else "AC_PURIFIER_ON") }
+        binding.btnAcOn.setOnClickListener { send("AC_ON") }
+        binding.btnAcOff.setOnClickListener { send("AC_OFF") }
+        binding.btnAcMaxCool.setOnClickListener { send("AC_MAX_COOL") }
+        binding.btnAcAuto.setOnClickListener { send("AC_AUTO_ON") }
+        binding.btnAcSync.setOnClickListener { send("AC_SYNC_ON") }
+        binding.btnAcRecirc.setOnClickListener { send(if (recircInternal) "AC_CYCLE_EXTERNAL" else "AC_CYCLE_INTERNAL") }
+        binding.btnAcDefrostFront.setOnClickListener { send(if (frontDef) "AC_DEFROST_OFF" else "AC_DEFROST_ON") }
+        binding.btnAcDefrostRear.setOnClickListener { send(if (rearDef) "AC_DEFROST_REAR_OFF" else "AC_DEFROST_REAR_ON") }
+        binding.btnAcPurifier.setOnClickListener { send(if (purifier) "AC_PURIFIER_OFF" else "AC_PURIFIER_ON") }
 
-        binding.btnSeatDrvVent.setOnClickListener { onCommand("SEAT_VENT_DRIVER_${(drvVent + 1) % 3}") }
-        binding.btnSeatDrvHeat.setOnClickListener { onCommand("SEAT_HEAT_DRIVER_${(drvHeat + 1) % 3}") }
-        binding.btnSeatPassVent.setOnClickListener { onCommand("SEAT_VENT_PASSENGER_${(passVent + 1) % 3}") }
-        binding.btnSeatPassHeat.setOnClickListener { onCommand("SEAT_HEAT_PASSENGER_${(passHeat + 1) % 3}") }
-        binding.btnSeatsAllOff.setOnClickListener { onCommand("SEAT_ALL_OFF") }
+        binding.btnSeatDrvVent.setOnClickListener { send("SEAT_VENT_DRIVER_${(drvVent + 1) % 3}") }
+        binding.btnSeatDrvHeat.setOnClickListener { send("SEAT_HEAT_DRIVER_${(drvHeat + 1) % 3}") }
+        binding.btnSeatPassVent.setOnClickListener { send("SEAT_VENT_PASSENGER_${(passVent + 1) % 3}") }
+        binding.btnSeatPassHeat.setOnClickListener { send("SEAT_HEAT_PASSENGER_${(passHeat + 1) % 3}") }
+        binding.btnSeatsAllOff.setOnClickListener { send("SEAT_ALL_OFF") }
 
-        binding.btnModeEco.setOnClickListener { onCommand("DRIVE_MODE_ECO") }
-        binding.btnModeNormal.setOnClickListener { onCommand("DRIVE_MODE_NORMAL") }
-        binding.btnModeSport.setOnClickListener { onCommand("DRIVE_MODE_SPORT") }
-        binding.btnModeSnow.setOnClickListener { onCommand("DRIVE_MODE_SNOW") }
-        binding.btnEvMode.setOnClickListener { onCommand("EV_MODE") }
-        binding.btnHevMode.setOnClickListener { onCommand("HEV_MODE") }
-        binding.btnRegenHigh.setOnClickListener { onCommand("REGEN_HIGH") }
-        binding.btnRegenStd.setOnClickListener { onCommand("REGEN_STANDARD") }
-        binding.btnSocOff.setOnClickListener { onCommand("SOC_TARGET_OFF") }
-        binding.btnSoc30.setOnClickListener { onCommand("SOC_TARGET_30") }
-        binding.btnSoc50.setOnClickListener { onCommand("SOC_TARGET_50") }
-        binding.btnSoc70.setOnClickListener { onCommand("SOC_TARGET_70") }
-        binding.btnBrakeNormal.setOnClickListener { onCommand("BRAKE_COMFORT") }
-        binding.btnBrakeSport.setOnClickListener { onCommand("BRAKE_SPORT") }
-        binding.btnSteerComfort.setOnClickListener { onCommand("STEERING_COMFORT") }
-        binding.btnSteerSport.setOnClickListener { onCommand("STEERING_SPORT") }
-        binding.btnLaneOff.setOnClickListener { onCommand("LKA_OFF") }
-        binding.btnLaneWarn.setOnClickListener { onCommand("LANE_ASSIST_WARNING") }
-        binding.btnLaneKeep.setOnClickListener { onCommand("LANE_ASSIST_KEEP") }
+        binding.btnModeEco.setOnClickListener { send("DRIVE_MODE_ECO") }
+        binding.btnModeNormal.setOnClickListener { send("DRIVE_MODE_NORMAL") }
+        binding.btnModeSport.setOnClickListener { send("DRIVE_MODE_SPORT") }
+        binding.btnModeSnow.setOnClickListener { send("DRIVE_MODE_SNOW") }
+        binding.btnEvMode.setOnClickListener { send("EV_MODE") }
+        binding.btnHevMode.setOnClickListener { send("HEV_MODE") }
+        binding.btnRegenHigh.setOnClickListener { send("REGEN_HIGH") }
+        binding.btnRegenStd.setOnClickListener { send("REGEN_STANDARD") }
+        binding.btnSocOff.setOnClickListener { send("SOC_TARGET_OFF") }
+        binding.btnSoc30.setOnClickListener { send("SOC_TARGET_30") }
+        binding.btnSoc50.setOnClickListener { send("SOC_TARGET_50") }
+        binding.btnSoc70.setOnClickListener { send("SOC_TARGET_70") }
+        binding.btnBrakeNormal.setOnClickListener { send("BRAKE_COMFORT") }
+        binding.btnBrakeSport.setOnClickListener { send("BRAKE_SPORT") }
+        binding.btnSteerComfort.setOnClickListener { send("STEERING_COMFORT") }
+        binding.btnSteerSport.setOnClickListener { send("STEERING_SPORT") }
+        binding.btnLaneOff.setOnClickListener { send("LKA_OFF") }
+        binding.btnLaneWarn.setOnClickListener { send("LANE_ASSIST_WARNING") }
+        binding.btnLaneKeep.setOnClickListener { send("LANE_ASSIST_KEEP") }
 
-        binding.btnDoorsLock.setOnClickListener { onCommand("DOORS_LOCK") }
-        binding.btnDoorsUnlock.setOnClickListener { onCommand("DOORS_UNLOCK") }
-        binding.btnTrunkToggle.setOnClickListener { onCommand("TRUNK_TOGGLE") }
-        binding.btnWinClose.setOnClickListener { onCommand("WINDOWS_CLOSE_ALL") }
-        binding.btnWinVent.setOnClickListener { onCommand("WINDOWS_VENT") }
-        binding.btnWinOpen.setOnClickListener { onCommand("WINDOWS_OPEN_ALL") }
-        binding.btnWinFl.setOnClickListener { onCommand("WINDOW_FL_TOGGLE") }
-        binding.btnWinFr.setOnClickListener { onCommand("WINDOW_FR_TOGGLE") }
-        binding.btnWinRl.setOnClickListener { onCommand("WINDOW_RL_TOGGLE") }
-        binding.btnWinRr.setOnClickListener { onCommand("WINDOW_RR_TOGGLE") }
-        binding.btnSunroofOpen.setOnClickListener { onCommand("SUNROOF_OPEN") }
-        binding.btnSunroofTilt.setOnClickListener { onCommand("SUNROOF_TILT") }
-        binding.btnSunroofClose.setOnClickListener { onCommand("SUNROOF_CLOSE") }
-        binding.btnSunshadeOpen.setOnClickListener { onCommand("SUNSHADE_OPEN") }
-        binding.btnSunshadeClose.setOnClickListener { onCommand("SUNSHADE_CLOSE") }
-        binding.btnLightsHorn.setOnClickListener { onCommand("LIGHTS_FLASH_HORN") }
+        binding.btnDoorsLock.setOnClickListener { send("DOORS_LOCK") }
+        binding.btnDoorsUnlock.setOnClickListener { send("DOORS_UNLOCK") }
+        binding.btnTrunkToggle.setOnClickListener { send("TRUNK_TOGGLE") }
+        binding.btnWinClose.setOnClickListener { send("WINDOWS_CLOSE_ALL") }
+        binding.btnWinVent.setOnClickListener { send("WINDOWS_VENT") }
+        binding.btnWinOpen.setOnClickListener { send("WINDOWS_OPEN_ALL") }
+        binding.btnWinFl.setOnClickListener { send("WINDOW_FL_TOGGLE") }
+        binding.btnWinFr.setOnClickListener { send("WINDOW_FR_TOGGLE") }
+        binding.btnWinRl.setOnClickListener { send("WINDOW_RL_TOGGLE") }
+        binding.btnWinRr.setOnClickListener { send("WINDOW_RR_TOGGLE") }
+        binding.btnSunroofOpen.setOnClickListener { send("SUNROOF_OPEN") }
+        binding.btnSunroofTilt.setOnClickListener { send("SUNROOF_TILT") }
+        binding.btnSunroofClose.setOnClickListener { send("SUNROOF_CLOSE") }
+        binding.btnSunshadeOpen.setOnClickListener { send("SUNSHADE_OPEN") }
+        binding.btnSunshadeClose.setOnClickListener { send("SUNSHADE_CLOSE") }
+        binding.btnLightsHorn.setOnClickListener { send("LIGHTS_FLASH_HORN") }
+    }
+
+    fun setBusy(isBusy: Boolean) {
+        busy = isBusy
+        val alpha = if (isBusy) 0.65f else 1f
+        allActionButtons.forEach {
+            it.isEnabled = !isBusy
+            it.alpha = alpha
+        }
     }
 
     fun render(bundle: CarSyncBundle) {
@@ -174,8 +220,15 @@ class ControlsTabController(
         MobileUiUtils.styleControlButton(binding.btnTrunkToggle, s.trunkOpen)
     }
 
-    fun showFeedback(message: String) {
+    fun showFeedback(message: String, isError: Boolean = false, isPending: Boolean = false) {
         binding.tvControlFeedback.text = message
+        binding.tvControlFeedback.setTextColor(
+            when {
+                isError -> ObsidianTokens.ERROR
+                isPending -> ObsidianTokens.EV_CYAN
+                else -> ObsidianTokens.PRIMARY
+            }
+        )
     }
 
     private fun formatTemp(tempC: Int): String = when {

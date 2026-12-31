@@ -7,6 +7,7 @@ import androidx.core.content.ContextCompat
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.VehicleSnapshot
 import br.com.songplus.companion.mcp.McpAuditEntry
+import br.com.songplus.companion.mcp.McpToolDefinition
 import br.com.songplus.companion.mcp.VehicleMcpServer
 import br.com.songplus.companion.service.WazeRouteInfo
 import br.com.songplus.companion.service.WazeRouteMonitor
@@ -14,6 +15,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,14 +24,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.random.Random
 
 /**
  * Orchestrates continuous hands-free Gemini Live sessions on BYD DiLink 3.0.
  *
- * Once started with a single tap, the session stays open for multi-turn conversation:
- * the driver can issue multiple commands in one sentence (parallel MCP tool calls) or
- * back-to-back across turns without tapping again, and can interrupt speech at any time
- * (barge-in). Closes cleanly on user tap or after configurable silence timeout (`0` = no timeout).
+ * Supports:
+ * - Multi-turn hands-free conversation & parallel MCP tool execution (writes serialized via `Mutex`).
+ * - Session resumption (`sessionResumptionUpdate`) & context window compression (`slidingWindow`).
+ * - Exponential backoff + jitter reconnection on `GoAway`, abnormal close, or transient failure.
+ * - `toolCallCancellation` handling and smart rolling-caption delta concatenation.
  */
 class GeminiLiveSessionManager(
     context: Context,
@@ -37,8 +46,17 @@ class GeminiLiveSessionManager(
     private val liveClient: GeminiLiveClient = GeminiLiveClient(),
     private val vehicleStateFlow: StateFlow<VehicleSnapshot>? = null,
     private val routeInfoProvider: () -> WazeRouteInfo? = { WazeRouteMonitor.getEffectiveRoute() },
-    private val onRefreshTelemetry: (suspend () -> Unit)? = null
+    private val onRefreshTelemetry: (suspend () -> Unit)? = null,
+    private val onMicSessionChanged: ((Boolean) -> Unit)? = null,
+    private val useVoiceCommunicationProvider: () -> Boolean = { false }
 ) {
+    companion object {
+        private const val MAX_RECONNECT_ATTEMPTS = 3
+        private const val BASE_BACKOFF_MS = 500L
+        private const val MAX_TRANSCRIPT_ITEMS = 20
+        private const val ROLLING_CAPTION_MERGE_WINDOW_MS = 3_000L
+    }
+
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -63,8 +81,14 @@ class GeminiLiveSessionManager(
     val mcpAuditLog: StateFlow<List<McpAuditEntry>>
         get() = mcpServer.auditLog
 
+    val mcpTools: List<McpToolDefinition>
+        get() = mcpServer.listTools()
+
     val mcpToolCount: Int
         get() = mcpServer.listTools().size
+
+    val hasHardwareAec: Boolean
+        get() = audioEngine.hasHardwareAec
 
     val isGoogleSearchEnabled: Boolean
         get() = currentConfig?.googleSearchEnabled ?: prefs.geminiLiveGoogleSearchEnabled
@@ -79,6 +103,10 @@ class GeminiLiveSessionManager(
     private var bootCountdownJob: Job? = null
     private var bootGreetingTimeoutJob: Job? = null
     private var proactiveMonitorJob: Job? = null
+    private var reconnectJob: Job? = null
+
+    private val canWriteMutex = Mutex()
+    private val cancelledToolCallIds: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
 
     @Volatile
     private var lastActivityMs: Long = 0L
@@ -113,6 +141,24 @@ class GeminiLiveSessionManager(
     @Volatile
     private var currentConfig: GeminiLiveConfig? = null
 
+    @Volatile
+    private var currentSystemInstruction: String = ""
+
+    @Volatile
+    private var currentToolDeclarations: org.json.JSONArray = org.json.JSONArray()
+
+    @Volatile
+    private var sessionResumptionHandle: String? = null
+
+    @Volatile
+    private var sessionResumable: Boolean = false
+
+    @Volatile
+    private var reconnectAttempts: Int = 0
+
+    @Volatile
+    private var userRequestedStop: Boolean = false
+
     private val audioChannelGate = AudioChannelGate()
 
     private val audioEngine = GeminiLiveAudioEngine(
@@ -131,7 +177,14 @@ class GeminiLiveSessionManager(
                 }
             }
         },
-        channelGate = audioChannelGate
+        channelGate = audioChannelGate,
+        useVoiceCommunication = false,
+        onMicSessionChanged = { active -> onMicSessionChanged?.invoke(active) },
+        onAudioFocusLost = {
+            if (setupCompleted && _state.value is GeminiLiveState.Speaking) {
+                scheduleReopenListening(250L)
+            }
+        }
     )
 
     fun isSessionActive(): Boolean = _state.value.isActive
@@ -158,6 +211,11 @@ class GeminiLiveSessionManager(
         }
 
         stopSession(resetState = false)
+        userRequestedStop = false
+        reconnectAttempts = 0
+        sessionResumptionHandle = null
+        sessionResumable = false
+        cancelledToolCallIds.clear()
         _transcript.value = emptyList()
         _webSearchChips.value = emptyList()
         setupCompleted = false
@@ -171,46 +229,64 @@ class GeminiLiveSessionManager(
         _bootCountdownSec.value = null
         lastActivityMs = System.currentTimeMillis()
 
+        val useVoiceComm = runCatching { useVoiceCommunicationProvider() }.getOrDefault(false)
         val config = GeminiLiveConfig(
             apiKey = apiKey,
             model = prefs.geminiLiveModel,
             voiceName = prefs.geminiLiveVoice,
             idleTimeoutSec = prefs.geminiLiveIdleTimeoutSec,
             autoFallbackOffline = prefs.geminiLiveFallbackOffline,
-            googleSearchEnabled = prefs.geminiLiveGoogleSearchEnabled
+            googleSearchEnabled = prefs.geminiLiveGoogleSearchEnabled,
+            useVoiceCommunication = useVoiceComm
         )
         currentConfig = config
-        _state.value = GeminiLiveState.Connecting
-
-        audioEngine.startOutput()
-        val systemInstruction = GeminiLivePromptBuilder.buildSystemInstruction(
+        currentSystemInstruction = GeminiLivePromptBuilder.buildSystemInstruction(
             bootAddendum = bootSystemAddendum,
             googleSearchEnabled = config.googleSearchEnabled
         )
-        val toolDeclarations = GeminiLiveProtocol.withSessionTools(mcpServer.listGeminiFunctionDeclarations())
+        currentToolDeclarations = GeminiLiveProtocol.withSessionTools(mcpServer.listGeminiFunctionDeclarations())
 
+        _state.value = GeminiLiveState.Connecting
+        audioEngine.setUseVoiceCommunication(useVoiceComm)
+        audioEngine.startOutput()
+        connectSocket(config, resumeHandle = null)
+        startIdleWatchdog(config.idleTimeoutSec)
+    }
+
+    private fun connectSocket(config: GeminiLiveConfig, resumeHandle: String?) {
         liveClient.connect(
             config = config,
-            systemInstruction = systemInstruction,
-            functionDeclarations = toolDeclarations,
+            systemInstruction = currentSystemInstruction,
+            functionDeclarations = currentToolDeclarations,
+            resumeHandle = resumeHandle,
             listener = object : GeminiLiveClient.Listener {
                 override fun onEvent(event: GeminiLiveProtocol.ServerEvent) {
                     handleServerEvent(event)
                 }
 
                 override fun onClosed(code: Int, reason: String) {
-                    if (_state.value.isActive) {
+                    if (userRequestedStop || !_state.value.isActive) return
+                    if (code != 1000 && reconnectAttempts < MAX_RECONNECT_ATTEMPTS && currentConfig != null) {
+                        scheduleReconnect(reason = "conexão encerrada ($code)")
+                    } else {
                         stopSession(resetState = true)
                     }
                 }
 
                 override fun onFailure(error: Throwable, httpCode: Int?) {
+                    if (userRequestedStop) return
                     val detail = buildString {
                         if (httpCode != null) append("HTTP $httpCode · ")
                         append(error.message ?: error::class.simpleName)
                     }
+                    val nonRetryable = httpCode in setOf(400, 401, 403, 404)
+                    if (!nonRetryable && reconnectAttempts < MAX_RECONNECT_ATTEMPTS && currentConfig != null) {
+                        scheduleReconnect(reason = detail)
+                        return
+                    }
+                    val hadSetup = setupCompleted
                     stopSession(resetState = false)
-                    if (!setupCompleted && config.autoFallbackOffline) {
+                    if (!hadSetup && config.autoFallbackOffline) {
                         _state.value = GeminiLiveState.FallbackOffline(detail)
                     } else {
                         _state.value = GeminiLiveState.Error(detail)
@@ -218,8 +294,37 @@ class GeminiLiveSessionManager(
                 }
             }
         )
+    }
 
-        startIdleWatchdog(config.idleTimeoutSec)
+    private fun scheduleReconnect(reason: String, immediate: Boolean = false) {
+        val cfg = currentConfig ?: return
+        if (userRequestedStop || reconnectJob?.isActive == true) return
+        val nextAttempt = reconnectAttempts + 1
+        if (nextAttempt > MAX_RECONNECT_ATTEMPTS) {
+            val hadSetup = setupCompleted
+            stopSession(resetState = false)
+            if (!hadSetup && cfg.autoFallbackOffline) {
+                _state.value = GeminiLiveState.FallbackOffline(reason)
+            } else {
+                _state.value = GeminiLiveState.Error(reason)
+            }
+            return
+        }
+        reconnectAttempts = nextAttempt
+        setupCompleted = false
+        _state.value = GeminiLiveState.Reconnecting(nextAttempt, MAX_RECONNECT_ATTEMPTS, reason)
+        appendTranscript("tool", "Reconectando ($nextAttempt/$MAX_RECONNECT_ATTEMPTS): $reason")
+
+        val baseDelay = if (immediate) 150L else (BASE_BACKOFF_MS shl (nextAttempt - 1))
+        val jitter = Random.nextLong(-(baseDelay / 5).coerceAtLeast(1L), (baseDelay / 5).coerceAtLeast(2L))
+        val delayMs = (baseDelay + jitter).coerceAtLeast(120L)
+
+        reconnectJob = scope.launch {
+            delay(delayMs)
+            if (userRequestedStop || !_state.value.isActive) return@launch
+            val handle = if (sessionResumable) sessionResumptionHandle else null
+            connectSocket(cfg, resumeHandle = handle)
+        }
     }
 
     fun sendTextTurn(text: String) {
@@ -228,7 +333,7 @@ class GeminiLiveSessionManager(
         cancelBootSilenceCountdown()
         reopenListeningJob?.cancel()
         lastActivityMs = System.currentTimeMillis()
-        appendTranscript("user", trimmed)
+        appendTranscript("user", trimmed, allowSmartMerge = false)
         _state.value = GeminiLiveState.Thinking
         liveClient.sendTextTurn(trimmed)
     }
@@ -293,6 +398,7 @@ class GeminiLiveSessionManager(
     }
 
     fun stopSession(resetState: Boolean = true) {
+        userRequestedStop = true
         setupCompleted = false
         pendingAutoCloseAfterTurn = false
         isBootModeSession = false
@@ -300,9 +406,14 @@ class GeminiLiveSessionManager(
         pendingBootPrompt = null
         pendingStartProactive = false
         lastProactiveEmission = null
+        sessionResumptionHandle = null
+        sessionResumable = false
+        cancelledToolCallIds.clear()
         _proactiveModeActive.value = false
         _webSearchChips.value = emptyList()
         _bootCountdownSec.value = null
+        reconnectJob?.cancel()
+        reconnectJob = null
         proactiveMonitorJob?.cancel()
         proactiveMonitorJob = null
         bootCountdownJob?.cancel()
@@ -333,6 +444,8 @@ class GeminiLiveSessionManager(
         lastActivityMs = System.currentTimeMillis()
         when (event) {
             GeminiLiveProtocol.ServerEvent.SetupComplete -> {
+                val isReconnect = reconnectAttempts > 0
+                reconnectAttempts = 0
                 setupCompleted = true
                 val captureRes = audioEngine.startCapture(scope)
                 if (captureRes.isSuccess) {
@@ -340,7 +453,7 @@ class GeminiLiveSessionManager(
                     pendingBootPrompt = null
                     val shouldStartProactive = pendingStartProactive
                     pendingStartProactive = false
-                    if (isBootModeSession && !bootPrompt.isNullOrBlank()) {
+                    if (!isReconnect && isBootModeSession && !bootPrompt.isNullOrBlank()) {
                         _state.value = GeminiLiveState.Thinking
                         liveClient.sendTextTurn(bootPrompt)
                         bootGreetingTimeoutJob?.cancel()
@@ -353,16 +466,33 @@ class GeminiLiveSessionManager(
                         if (shouldStartProactive) {
                             setProactiveMode(enabled = true, announceNow = false, intervalSec = proactiveIntervalSec)
                         }
-                    } else if (shouldStartProactive) {
+                    } else if (!isReconnect && shouldStartProactive) {
                         _state.value = GeminiLiveState.Listening
                         setProactiveMode(enabled = true, announceNow = true, intervalSec = proactiveIntervalSec)
                     } else {
                         _state.value = GeminiLiveState.Listening
+                        if (isReconnect && _proactiveModeActive.value) {
+                            startProactiveMonitor()
+                        }
                     }
                 } else {
                     val msg = captureRes.exceptionOrNull()?.message ?: "Falha ao abrir microfone."
                     stopSession(resetState = false)
                     emitFallbackOrError(msg)
+                }
+            }
+
+            is GeminiLiveProtocol.ServerEvent.SessionResumptionUpdate -> {
+                sessionResumable = event.resumable
+                if (!event.newHandle.isNullOrBlank()) {
+                    sessionResumptionHandle = event.newHandle
+                }
+            }
+
+            is GeminiLiveProtocol.ServerEvent.ToolCallCancellation -> {
+                cancelledToolCallIds.addAll(event.ids)
+                if (toolExecutionJob?.isActive == true) {
+                    appendTranscript("tool", "Ação cancelada pelo servidor.")
                 }
             }
 
@@ -388,18 +518,18 @@ class GeminiLiveSessionManager(
             }
 
             is GeminiLiveProtocol.ServerEvent.ModelText -> {
-                appendTranscript("assistant", event.text)
+                appendTranscript("assistant", event.text, allowSmartMerge = true)
             }
 
             is GeminiLiveProtocol.ServerEvent.InputTranscript -> {
                 if (awaitingUserAfterBootGreeting) {
                     cancelBootSilenceCountdown()
                 }
-                appendTranscript("user", event.text)
+                appendTranscript("user", event.text, allowSmartMerge = true)
             }
 
             is GeminiLiveProtocol.ServerEvent.OutputTranscript -> {
-                appendTranscript("assistant", event.text)
+                appendTranscript("assistant", event.text, allowSmartMerge = true)
             }
 
             is GeminiLiveProtocol.ServerEvent.GroundingMetadata -> {
@@ -441,7 +571,11 @@ class GeminiLiveSessionManager(
             }
 
             is GeminiLiveProtocol.ServerEvent.GoAway -> {
-                appendTranscript("tool", "Sessão atingiu limite do servidor (${event.timeLeft}). Reabra para continuar.")
+                if (sessionResumable && !sessionResumptionHandle.isNullOrBlank() && !userRequestedStop) {
+                    scheduleReconnect(reason = "renovando sessão (${event.timeLeft})", immediate = true)
+                } else {
+                    appendTranscript("tool", "Sessão atingiu limite do servidor (${event.timeLeft}). Reabra para continuar.")
+                }
             }
 
             is GeminiLiveProtocol.ServerEvent.Unknown -> Unit
@@ -469,43 +603,63 @@ class GeminiLiveSessionManager(
         }
 
         toolExecutionJob = scope.launch {
-            var shouldAutoCloseForMedia = false
-            var shouldAutoCloseForEnd = false
+            val shouldAutoCloseForMedia = AtomicBoolean(false)
+            val shouldAutoCloseForEnd = AtomicBoolean(false)
+
+            // Read-only & external app tools run in parallel; CAN/hardware writes serialize via Mutex
             val responses = calls.map { call ->
-                if (call.name == GeminiLiveProtocol.END_CONVERSATION_TOOL_NAME) {
-                    shouldAutoCloseForEnd = true
-                    val reason = call.args.optString("reason", "user_request").ifBlank { "user_request" }
-                    GeminiLiveProtocol.FunctionResponseItem(
-                        id = call.id,
-                        name = call.name,
-                        output = org.json.JSONObject()
-                            .put("ok", true)
-                            .put("closing", true)
-                            .put("reason", reason)
-                            .put("message", "Sessão de voz será encerrada após sua despedida breve.")
-                    )
-                } else if (call.name == GeminiLiveProtocol.PROACTIVE_TRIP_MODE_TOOL_NAME) {
-                    handleProactiveToolCall(call)
-                } else {
-                    val result = mcpServer.callTool(
-                        name = call.name,
-                        arguments = call.args,
-                        source = "gemini_live"
-                    )
-                    if (call.name == br.com.songplus.companion.extras.ExternalAppNavigator.TOOL_YOUTUBE_SEARCH_MUSIC && !result.isError) {
-                        shouldAutoCloseForMedia = true
+                async {
+                    if (call.id in cancelledToolCallIds) return@async null
+                    when (call.name) {
+                        GeminiLiveProtocol.END_CONVERSATION_TOOL_NAME -> {
+                            shouldAutoCloseForEnd.set(true)
+                            val reason = call.args.optString("reason", "user_request").ifBlank { "user_request" }
+                            GeminiLiveProtocol.FunctionResponseItem(
+                                id = call.id,
+                                name = call.name,
+                                output = org.json.JSONObject()
+                                    .put("ok", true)
+                                    .put("closing", true)
+                                    .put("reason", reason)
+                                    .put("message", "Sessão de voz será encerrada após sua despedida breve.")
+                            )
+                        }
+                        GeminiLiveProtocol.PROACTIVE_TRIP_MODE_TOOL_NAME -> {
+                            handleProactiveToolCall(call)
+                        }
+                        else -> {
+                            val toolDef = mcpServer.getTool(call.name)
+                            val isReadOnly = toolDef?.annotations?.readOnlyHint == true
+                            val isExternalOpenWorld = toolDef?.annotations?.openWorldHint == true
+                            val result = if (isReadOnly || isExternalOpenWorld) {
+                                mcpServer.callTool(call.name, call.args, source = "gemini_live")
+                            } else {
+                                canWriteMutex.withLock {
+                                    if (call.id in cancelledToolCallIds) {
+                                        return@withLock null
+                                    }
+                                    mcpServer.callTool(call.name, call.args, source = "gemini_live")
+                                }
+                            } ?: return@async null
+                            if (call.name == br.com.songplus.companion.extras.ExternalAppNavigator.TOOL_YOUTUBE_SEARCH_MUSIC && !result.isError) {
+                                shouldAutoCloseForMedia.set(true)
+                            }
+                            GeminiLiveProtocol.FunctionResponseItem(
+                                id = call.id,
+                                name = call.name,
+                                output = result.toGeminiResponsePayload()
+                            )
+                        }
                     }
-                    GeminiLiveProtocol.FunctionResponseItem(
-                        id = call.id,
-                        name = call.name,
-                        output = result.toGeminiResponsePayload()
-                    )
                 }
-            }
-            if (shouldAutoCloseForMedia || shouldAutoCloseForEnd) {
+            }.awaitAll().filterNotNull().filter { it.id !in cancelledToolCallIds }
+
+            calls.forEach { cancelledToolCallIds.remove(it.id) }
+            if (responses.isEmpty()) return@launch
+
+            if (shouldAutoCloseForMedia.get() || shouldAutoCloseForEnd.get()) {
                 pendingAutoCloseAfterTurn = true
-                // Safety fallback in case the model doesn't send TurnComplete promptly
-                val baseTimeoutMs = if (shouldAutoCloseForEnd) 6_000L else 4_500L
+                val baseTimeoutMs = if (shouldAutoCloseForEnd.get()) 6_000L else 4_500L
                 val safetyDelayMs = if (audioEngine.isMicGated()) {
                     val rem = audioEngine.remainingGateMs()
                     val safeRem = if (rem == Long.MAX_VALUE) 0L else rem
@@ -629,7 +783,6 @@ class GeminiLiveSessionManager(
                     .put("briefing", briefing.toJson())
             }
             else -> {
-                // "enable" (default)
                 runCatching { onRefreshTelemetry?.invoke() }
                 val nowMs = System.currentTimeMillis()
                 val route = routeInfoProvider()
@@ -684,12 +837,12 @@ class GeminiLiveSessionManager(
 
     private fun startIdleWatchdog(idleTimeoutSec: Int) {
         watchdogJob?.cancel()
-        if (idleTimeoutSec <= 0) return // 0 = no automatic timeout until user taps Close
+        if (idleTimeoutSec <= 0) return
         val timeoutMs = idleTimeoutSec * 1_000L
         watchdogJob = scope.launch {
             while (isActive && _state.value.isActive) {
                 delay(2_000L)
-                if (_proactiveModeActive.value) {
+                if (_proactiveModeActive.value || _state.value is GeminiLiveState.Reconnecting) {
                     lastActivityMs = System.currentTimeMillis()
                     continue
                 }
@@ -702,19 +855,41 @@ class GeminiLiveSessionManager(
         }
     }
 
-    private fun appendTranscript(role: String, text: String) {
-        val clean = text.trim()
-        if (clean.isEmpty()) return
+    private fun appendTranscript(role: String, rawText: String, allowSmartMerge: Boolean = false) {
+        if (rawText.isBlank()) return
+        val nowMs = System.currentTimeMillis()
         val list = _transcript.value
         val last = list.lastOrNull()
-        val updated = if (last != null && last.role == role && role != "tool" &&
-            (System.currentTimeMillis() - last.timestampMs) < 3_500L
+        val updated = if (
+            allowSmartMerge &&
+            last != null &&
+            last.role == role &&
+            role != "tool" &&
+            (nowMs - last.timestampMs) < ROLLING_CAPTION_MERGE_WINDOW_MS
         ) {
-            list.dropLast(1) + last.copy(text = (last.text + " " + clean).trim())
+            val merged = mergeTranscriptDelta(last.text, rawText)
+            list.dropLast(1) + last.copy(text = merged, timestampMs = nowMs)
         } else {
-            (list + GeminiTranscriptItem(role = role, text = clean)).takeLast(14)
+            (list + GeminiTranscriptItem(role = role, text = rawText.trim(), timestampMs = nowMs))
+                .takeLast(MAX_TRANSCRIPT_ITEMS)
         }
         _transcript.value = updated
+    }
+
+    private fun mergeTranscriptDelta(existing: String, delta: String): String {
+        if (existing.isEmpty()) return delta.trim()
+        val prevEndsSpace = existing.last().isWhitespace()
+        val nextStartsSpace = delta.first().isWhitespace()
+        val cleanDelta = delta.trim()
+        if (cleanDelta.isEmpty()) return existing
+        val startsWithPunct = cleanDelta.first() in setOf('.', ',', '!', '?', ':', ';', ')', '”', ']')
+        val prevEndsSentence = existing.last() in setOf('.', '!', '?', ':')
+        val needsSpace = !startsWithPunct && (prevEndsSpace || nextStartsSpace || prevEndsSentence)
+        return if (needsSpace) {
+            "${existing.trimEnd()} $cleanDelta"
+        } else {
+            "${existing.trimEnd()}$cleanDelta"
+        }
     }
 
     private fun emitFallbackOrError(reason: String) {

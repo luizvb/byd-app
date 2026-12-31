@@ -73,7 +73,7 @@ class VehicleMcpServerTest {
 
         val listRaw = server.handleJsonRpc("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
         val toolsArr = JSONObject(listRaw!!).getJSONObject("result").getJSONArray("tools")
-        assertEquals(19, toolsArr.length())
+        assertEquals(21, toolsArr.length())
 
         val names = (0 until toolsArr.length()).map { toolsArr.getJSONObject(it).getString("name") }
         assertEquals(names.size, names.toSet().size) // no duplicates
@@ -112,42 +112,44 @@ class VehicleMcpServerTest {
     }
 
     @Test
-    fun mcpTools_doNotBlockOnParkGear_whenDriving() = runTest {
+    fun mcpTools_blockRestrictedActionsOnDriveGear_andAllowSafeOnes() = runTest {
         val (server, _) = buildServer(gear = "D", applyOnlyInPark = true, requireConfirmation = true)
 
-        // Confirmed unlock doors succeeds past safety gates even in D (no REQUIRES_PARK)
+        // Unlock doors and trunk MUST be blocked with REQUIRES_PARK when driving (even if confirmed=true)
         val unlockConfirmed = server.callTool(
             name = "body_access_control",
             arguments = JSONObject().put("action", "unlock_doors").put("confirmed", true),
             source = "gemini_live"
         )
-        assertTrue(unlockConfirmed.contentJson.optString("code") != "REQUIRES_PARK")
+        assertTrue(unlockConfirmed.isError)
+        assertEquals("REQUIRES_PARK", unlockConfirmed.contentJson.optString("code"))
 
-        // Windows open_all does NOT require Park or confirmation
+        val trunkConfirmed = server.callTool(
+            name = "body_access_control",
+            arguments = JSONObject().put("action", "toggle_trunk").put("confirmed", true),
+            source = "gemini_live"
+        )
+        assertTrue(trunkConfirmed.isError)
+        assertEquals("REQUIRES_PARK", trunkConfirmed.contentJson.optString("code"))
+
+        // Windows open_all and sunroof open are blocked fail-closed by controller Park guard in D / UNKNOWN
         val windowsOpen = server.callTool(
             name = "windows_control",
             arguments = JSONObject().put("action", "open_all"),
             source = "gemini_live"
         )
         assertFalse(windowsOpen.contentJson.optBoolean("requiresConfirmation", false))
-        assertTrue(windowsOpen.contentJson.optString("code") != "REQUIRES_PARK")
+        assertTrue(windowsOpen.isError)
+        assertTrue(windowsOpen.textSummary.contains("Abortado", ignoreCase = true))
 
-        // Sunroof open does NOT require Park or confirmation
         val sunroofOpen = server.callTool(
             name = "sunroof_control",
             arguments = JSONObject().put("sunroof", "open"),
             source = "gemini_live"
         )
         assertFalse(sunroofOpen.contentJson.optBoolean("requiresConfirmation", false))
-        assertTrue(sunroofOpen.contentJson.optString("code") != "REQUIRES_PARK")
-
-        // ADAS Off does NOT require Park
-        val adasOff = server.callTool(
-            name = "adas_control",
-            arguments = JSONObject().put("laneAssistMode", "Off"),
-            source = "gemini_live"
-        )
-        assertTrue(adasOff.contentJson.optString("code") != "REQUIRES_PARK")
+        assertTrue(sunroofOpen.isError)
+        assertTrue(sunroofOpen.textSummary.contains("Abortado", ignoreCase = true))
 
         // Waze navigation and YouTube ReVanced search do NOT require Park or confirmation
         val wazeRes = server.callTool(
@@ -171,7 +173,8 @@ class VehicleMcpServerTest {
 
     @Test
     fun twoStepConfirmationGate_onlyForUnlockDoorsAndTrunk() = runTest {
-        val (server, _) = buildServer(gear = "D", applyOnlyInPark = true, requireConfirmation = true)
+        // Run in P so Gate 1 (REQUIRES_PARK) passes and Gate 2 (confirmation) is verified
+        val (server, _) = buildServer(gear = "P", applyOnlyInPark = true, requireConfirmation = true)
 
         val unlockUnconfirmed = server.callTool(
             name = "body_access_control",
@@ -211,7 +214,7 @@ class VehicleMcpServerTest {
     fun geminiSchemaConverter_uppercasesTypesAndDropsAdditionalProperties() {
         val (server, _) = buildServer()
         val decls = server.listGeminiFunctionDeclarations()
-        assertEquals(19, decls.length())
+        assertEquals(21, decls.length())
 
         val waze = (0 until decls.length())
             .map { decls.getJSONObject(it) }

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/obsidian_surface"
@@ -10,7 +11,7 @@
     <!-- Row 1: Primary A/C Mode Bar -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="46dp"
+        android:layout_height="48dp"
         android:layout_marginBottom="12dp"
         android:baselineAligned="false"
         android:orientation="horizontal">
@@ -33,7 +34,7 @@
                 android:layout_height="18dp"
                 android:contentDescription="A/C"
                 android:src="@drawable/ic_power"
-                android:tint="@color/obsidian_on_ev_cyan" />
+                app:tint="@color/obsidian_on_ev_cyan" />
 
             <TextView
                 android:id="@+id/tvAcPower"
@@ -42,7 +43,7 @@
                 android:layout_marginStart="8dp"
                 android:text="A/C Ligado"
                 android:textColor="@color/obsidian_on_ev_cyan"
-                android:textSize="12.5sp"
+                android:textSize="13sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -64,7 +65,7 @@
                 android:layout_height="18dp"
                 android:contentDescription="Modo AUTO"
                 android:src="@drawable/ic_hdr_auto"
-                android:tint="@color/obsidian_primary" />
+                app:tint="@color/obsidian_primary" />
 
             <TextView
                 android:id="@+id/tvAcAuto"
@@ -73,7 +74,7 @@
                 android:layout_marginStart="8dp"
                 android:text="Modo AUTO"
                 android:textColor="@color/obsidian_on_surface"
-                android:textSize="12.5sp"
+                android:textSize="13sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -95,7 +96,7 @@
                 android:layout_height="18dp"
                 android:contentDescription="Max Cool"
                 android:src="@drawable/ic_climate"
-                android:tint="@color/obsidian_ev_cyan" />
+                app:tint="@color/obsidian_ev_cyan" />
 
             <TextView
                 android:id="@+id/tvAcMaxCool"
@@ -104,7 +105,7 @@
                 android:layout_marginStart="8dp"
                 android:text="Max Cool"
                 android:textColor="@color/obsidian_on_surface"
-                android:textSize="12.5sp"
+                android:textSize="13sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -125,7 +126,7 @@
                 android:layout_height="18dp"
                 android:contentDescription="Hot Day Start"
                 android:src="@drawable/ic_sun"
-                android:tint="@color/obsidian_secondary" />
+                app:tint="@color/obsidian_secondary" />
 
             <TextView
                 android:id="@+id/tvAcHotDay"
@@ -134,7 +135,7 @@
                 android:layout_marginStart="8dp"
                 android:text="Hot Day Start"
                 android:textColor="@color/obsidian_secondary"
-                android:textSize="12.5sp"
+                android:textSize="13sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
@@ -171,15 +172,16 @@
                     android:letterSpacing="0.06"
                     android:text="ZONA MOTORISTA"
                     android:textColor="@color/obsidian_on_surface_variant"
-                    android:textSize="10.5sp"
+                    android:textSize="11.5sp"
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/tvDriverLiveBadge"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="HW ✓"
-                    android:textColor="@color/obsidian_primary"
-                    android:textSize="10.5sp"
+                    android:text="Offline"
+                    android:textColor="@color/obsidian_on_surface_variant"
+                    android:textSize="11.5sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -192,8 +194,8 @@
 
                 <TextView
                     android:id="@+id/btnDriverTempMinus"
-                    android:layout_width="54dp"
-                    android:layout_height="46dp"
+                    android:layout_width="56dp"
+                    android:layout_height="48dp"
                     android:background="@drawable/bg_btn_secondary_obsidian"
                     android:clickable="true"
                     android:focusable="true"
@@ -218,8 +220,8 @@
 
                 <TextView
                     android:id="@+id/btnDriverTempPlus"
-                    android:layout_width="54dp"
-                    android:layout_height="46dp"
+                    android:layout_width="56dp"
+                    android:layout_height="48dp"
                     android:background="@drawable/bg_btn_secondary_obsidian"
                     android:clickable="true"
                     android:focusable="true"
@@ -233,7 +235,7 @@
             <!-- 5 Driver Temp Presets -->
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="38dp"
+                android:layout_height="42dp"
                 android:orientation="horizontal">
 
                 <TextView
@@ -340,7 +342,7 @@
                     android:layout_height="22dp"
                     android:contentDescription="SYNC"
                     android:src="@drawable/ic_sync_alt"
-                    android:tint="@color/obsidian_on_primary" />
+                    app:tint="@color/obsidian_on_primary" />
 
                 <TextView
                     android:id="@+id/tvSyncLabel"
@@ -407,8 +409,8 @@
 
                 <TextView
                     android:id="@+id/btnPassTempMinus"
-                    android:layout_width="54dp"
-                    android:layout_height="46dp"
+                    android:layout_width="56dp"
+                    android:layout_height="48dp"
                     android:background="@drawable/bg_btn_secondary_obsidian"
                     android:clickable="true"
                     android:focusable="true"
@@ -433,8 +435,8 @@
 
                 <TextView
                     android:id="@+id/btnPassTempPlus"
-                    android:layout_width="54dp"
-                    android:layout_height="46dp"
+                    android:layout_width="56dp"
+                    android:layout_height="48dp"
                     android:background="@drawable/bg_btn_secondary_obsidian"
                     android:clickable="true"
                     android:focusable="true"
@@ -448,7 +450,7 @@
             <!-- 5 Passenger Temp Presets -->
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="38dp"
+                android:layout_height="42dp"
                 android:orientation="horizontal">
 
                 <TextView
@@ -617,21 +619,21 @@
                 <TextView
                     android:id="@+id/btnAirPurifier"
                     android:layout_width="wrap_content"
-                    android:layout_height="30dp"
+                    android:layout_height="40dp"
                     android:background="@drawable/bg_stage_pill"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center"
-                    android:paddingHorizontal="12dp"
+                    android:paddingHorizontal="14dp"
                     android:text="PM2.5: Purificar"
                     android:textColor="@color/obsidian_on_surface"
-                    android:textSize="10.5sp"
+                    android:textSize="11.5sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
+                android:layout_height="46dp"
                 android:layout_marginTop="10dp"
                 android:orientation="horizontal">
 
@@ -719,9 +721,9 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="HW ✓"
-                    android:textColor="@color/obsidian_primary"
-                    android:textSize="10.5sp"
+                    android:text="Dianteiro"
+                    android:textColor="@color/obsidian_on_surface_variant"
+                    android:textSize="11.5sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -744,13 +746,13 @@
                         android:layout_height="wrap_content"
                         android:text="Ventilação"
                         android:textColor="@color/obsidian_ev_cyan"
-                        android:textSize="11sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
 
                     <LinearLayout
                         android:id="@+id/rowDriverVent"
                         android:layout_width="match_parent"
-                        android:layout_height="42dp"
+                        android:layout_height="44dp"
                         android:layout_marginTop="5dp"
                         android:background="@drawable/bg_seg_container"
                         android:orientation="horizontal"
@@ -768,13 +770,13 @@
                         android:layout_height="wrap_content"
                         android:text="Aquecimento"
                         android:textColor="@color/obsidian_secondary"
-                        android:textSize="11sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
 
                     <LinearLayout
                         android:id="@+id/rowDriverHeat"
                         android:layout_width="match_parent"
-                        android:layout_height="42dp"
+                        android:layout_height="44dp"
                         android:layout_marginTop="5dp"
                         android:background="@drawable/bg_seg_container"
                         android:orientation="horizontal"
@@ -814,11 +816,12 @@
                     android:layout_height="wrap_content"
                     android:clickable="true"
                     android:focusable="true"
-                    android:paddingHorizontal="4dp"
-                    android:paddingVertical="2dp"
+                    android:gravity="center"
+                    android:minHeight="40dp"
+                    android:paddingHorizontal="10dp"
                     android:text="Desligar bancos"
                     android:textColor="@color/obsidian_error"
-                    android:textSize="11.5sp"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
 

@@ -186,7 +186,12 @@ class SongPlusLogicTest {
         assertTrue(result.message.contains("Split Freeform 70% / 30%"))
         assertTrue(result.message.contains("80..990px"))
         // (1920 - 8) * 70 / 100 = 1338; safe viewport 80..990px; launches both apps + runs AdbWindowTool
-        assertTrue(fakeAdb.commands.contains("settings put global enable_freeform_support 1"))
+        assertTrue(
+            fakeAdb.commands.any {
+                it.contains("settings put global enable_freeform_support 1") &&
+                    it.contains("settings put global force_resizable_activities 1")
+            }
+        )
         assertTrue(fakeAdb.commands.any { it.contains("am start -f 0x10000000 -n com.waze/") })
         assertTrue(fakeAdb.commands.any { it.contains("am start -f 0x10000000 -n app.revanced.android.youtube/") })
         assertTrue(
@@ -602,7 +607,7 @@ class SongPlusLogicTest {
         manager.applyPreset("Bass")
         assertEquals("Bass", prefs.eqPreset)
         assertEquals(750, prefs.bassBoostStrength)
-        assertTrue(manager.getBands().size == 5)
+        assertEquals(10, manager.getBands().size)
     }
 
     @Test

@@ -77,6 +77,21 @@ data class LiveTelemetryReading(
     val windowLevels: Map<String, Int>? = null,
     val ecoSportSetting: Int? = null,
     val odometerKm: Float? = null,
+    val bodyworkPowerLevel: Int? = null,
+    val roadSlopePercent: Int? = null,
+    val pm25InsideUgM3: Int? = null,
+    val pm25OutsideUgM3: Int? = null,
+    val epbState: Int? = null,
+    val batterySohPercent: Int? = null,
+    val batteryTempHighC: Int? = null,
+    val batteryTempLowC: Int? = null,
+    val batteryTempAvgC: Int? = null,
+    val chargingRestMinutes: Int? = null,
+    val chargingAcCoverOpen: Boolean? = null,
+    val chargingGunState: Int? = null,
+    val chargingBatteryVoltV: Float? = null,
+    val chargingCurrentA: Float? = null,
+    val chargingPowerKw: Float? = null,
     val protocol: String = ""
 )
 
@@ -278,6 +293,19 @@ class BydAutoserviceBridge(
         const val FID_TIRE_KPA_RL = -1728052948
         const val FID_TIRE_KPA_RR = -1728052944
 
+        // Candidate extended read-only FIDs (guarded by reflection preference, range checks & cooldown on 13.1.32.2608)
+        const val FID_GEARBOX_EPB_STATE = 562036753               // dev 1011: 0=releasing, 1=released, 2=applying, 3=applied, 4=fault
+        const val FID_CHARGING_GUN_CONNECT_STATE = 0x34400832     // dev 1009: 1=none, 2=AC, ...
+        const val FID_CHARGING_AC_COVER_STATE = 0x12D00012        // dev 1009: 0=closed, 1=open
+        const val FID_CHARGING_FULL_REST_HOUR = 0x44500818        // dev 1009: hours
+        const val FID_CHARGING_FULL_REST_MINUTE = 0x44500820      // dev 1009: minutes
+        const val FID_CHARGING_BATTERY_VOLT = 0x44400808          // dev 1009: V (int)
+        const val FID_CHARGING_CURRENT = 0x44400818               // dev 1009: A (tx 7 double!)
+        const val FID_STATISTIC_BATTERY_SOH = 0x44400828          // dev 1014: %
+        const val FID_STATISTIC_BATTERY_TEMP_HIGH = 0x44700820    // dev 1014: raw - 40 °C
+        const val FID_STATISTIC_BATTERY_TEMP_AVG = 0x44700838     // dev 1014: raw - 40 °C
+        const val FID_STATISTIC_BATTERY_TEMP_LOW = 0x44700810     // dev 1014: raw - 40 °C
+
         // Drive mode READ enum values (`ENERGY_OPERATION_MODE` = 555745294)
         const val OP_MODE_READ_ECO = 1
         const val OP_MODE_READ_SPORT = 2
@@ -321,6 +349,13 @@ class BydAutoserviceBridge(
 
         private const val WINDOW_BATCH_DELAY_MS = 400L
         private const val READBACK_VERIFY_DELAY_MS = 180L
+        private const val EXTENDED_PROBE_COOLDOWN_MS = 300_000L
+
+        fun normalizeWindowPercent(raw: Int?): Int? =
+            raw?.takeIf { it in 0..100 }?.let { if (it >= 95) 100 else it }
+
+        fun decodeBatteryTempC(raw: Int?): Int? =
+            raw?.takeIf { it in 1..140 }?.minus(40)
 
         fun parseParcelInt(output: String): Int? {
             val words = extractParcelWords(output)
@@ -355,14 +390,12 @@ class BydAutoserviceBridge(
          *   `Parcel(00000000 ffffd8e5)` (-10011) or `ffffd8e2` (-10014) -> rejected by car;
          *   `Parcel(00000000 ffffffff)` (-1) or `800003ea` (-2147482646) -> ambiguous (verified via read-back in [executeWriteBatch]);
          *   non-zero Binder exception header in `words[0]` (e.g. EX_SECURITY = -1 + UTF-16 message) -> rejected.
+         * - Empty / non-Parcel output -> fail-closed `false to null`.
          */
         fun parseWriteReply(output: String): Pair<Boolean, Int?> {
             val words = extractParcelWords(output)
             if (words.isEmpty()) {
-                if (isAutoserviceUnavailableOutput(output, "") || output.contains("Error:", ignoreCase = true)) {
-                    return false to null
-                }
-                return true to null
+                return false to null
             }
             if (words.size == 1) {
                 val rc = words[0]
@@ -579,6 +612,15 @@ class BydAutoserviceBridge(
 
     @Volatile
     private var autoserviceUnavailableUntilMs: Long = 0L
+
+    @Volatile
+    private var extendedSensorsCooldownUntilMs: Long = 0L
+
+    @Volatile
+    private var bmsProbeCooldownUntilMs: Long = 0L
+
+    @Volatile
+    private var acChargeProbeCooldownUntilMs: Long = 0L
 
     private fun buildFirmwareLabel(): String {
         val display = Build.DISPLAY.orEmpty().trim()
@@ -1879,11 +1921,10 @@ class BydAutoserviceBridge(
                     if (sec != null) parseWriteReply(sec) else (false to null)
                 }
             } else {
-                // Compatibility fallback for simple test mocks that don't execute `echo @@W<i>`
-                val fallbackReply = parseWriteReply(res.output)
+                // Fail closed: without @@W<i> markers we cannot attribute a single Parcel reply to every write.
                 perStepRawOut = List(writes.size) { res.output }
-                perStepNotes = List(writes.size) { "missing_batch_markers" }
-                rawReplies = List(writes.size) { fallbackReply }
+                perStepNotes = List(writes.size) { "missing_batch_markers_unconfirmed" }
+                rawReplies = List(writes.size) { false to null }
             }
         }
 
@@ -2176,6 +2217,29 @@ class BydAutoserviceBridge(
         return decodeGear(parseParcelInt(res.output))
     }
 
+    /** Single-roundtrip high-priority gear + speed read for fail-closed park verification. */
+    suspend fun readGearAndSpeedQuick(): Pair<String?, Float?> {
+        val b = runTelemetryBatch(
+            listOf(
+                intQuery("gear", DEV_GEARBOX, FID_GEAR_AUTO_MODE),
+                dblQuery("speed", DEV_SPEED, FID_SPEED_FLOAT)
+            ),
+            priority = true
+        ) ?: return null to null
+        val gear = b["gear"]?.let { decodeGear(parseParcelInt(it)) }
+        val speed = b["speed"]?.let { parseParcelNumber(it)?.takeIf { v -> v in 0.0..300.0 }?.toFloat() }
+        return gear to speed
+    }
+
+    /** Reads BODYWORK_POWER_LEVEL (0=OFF, 1=ACC, 2=ON, 3=READY) when reflected on this ROM. */
+    suspend fun readPowerLevel(): Int? {
+        if (System.currentTimeMillis() < extendedSensorsCooldownUntilMs) return null
+        val pwrFid = fid(listOf("BODYWORK_POWER_LEVEL"), "BODYWORK_", listOf("POWER", "LEVEL"), mustBeSet = false)?.second
+            ?: return null
+        val raw = getIntBackground(dev("BODYWORK", DEV_BODYWORK), pwrFid)
+        return raw?.takeIf { it in 0..5 }
+    }
+
     private data class TelemetryQuery(val key: String, val command: String)
 
     private fun intQuery(key: String, devId: Int, fidVal: Int) =
@@ -2186,8 +2250,8 @@ class BydAutoserviceBridge(
 
     /**
      * Executes a compact batch of telemetry shell commands in a single ADB roundtrip.
-     * Falls back to individual calls ONLY when a simple unit-test mock returns exitCode 0 without
-     * `@@<key>` framing markers. Returns `null` on transport error so callers can abort fast.
+     * If exitCode is 0 but `@@<key>` framing markers are missing, performs AT MOST 1 retry
+     * of the single batched script (never falling back to 16–20 sequential ADB calls).
      */
     private suspend fun runTelemetryBatch(
         queries: List<TelemetryQuery>,
@@ -2196,11 +2260,14 @@ class BydAutoserviceBridge(
         if (queries.isEmpty()) return emptyMap()
         if (!priority && System.currentTimeMillis() < autoserviceUnavailableUntilMs) return null
         val script = queries.joinToString("; ") { "echo @@${it.key}; ${it.command}" }
-        val res = if (priority) {
+
+        suspend fun runOnce() = if (priority) {
             adb.shellPriority(script, prefs.adbHost, prefs.adbPort)
         } else {
             adb.shellBackground(script, prefs.adbHost, prefs.adbPort)
         }
+
+        var res = runOnce()
         if (!res.isSuccess) {
             val unavailable = isAutoserviceUnavailableOutput(res.output, res.error)
             if (unavailable) {
@@ -2222,20 +2289,28 @@ class BydAutoserviceBridge(
             return null
         }
         autoserviceUnavailableUntilMs = 0L
-        val sections = parseBatchSections(res.output)
+        var sections = parseBatchSections(res.output)
         if (sections.isNotEmpty()) return sections
 
-        // Fallback for unit-test mocks that match single commands and don't execute shell `echo`
-        val out = linkedMapOf<String, String>()
-        for (q in queries) {
-            val r = if (priority) {
-                adb.shellPriority(q.command, prefs.adbHost, prefs.adbPort)
-            } else {
-                adb.shellBackground(q.command, prefs.adbHost, prefs.adbPort)
-            }
-            if (r.isSuccess) out[q.key] = r.output
+        // Single retry of the batch only (avoid flooding adbd with 16-20 sequential calls)
+        res = runOnce()
+        if (res.isSuccess) {
+            sections = parseBatchSections(res.output)
+            if (sections.isNotEmpty()) return sections
         }
-        return out
+        writeLogger?.recordError(
+            actionLabel = "TELEMETRY_BATCH",
+            mode = "missing_batch_markers",
+            message = "Saída sem marcadores @@ após retry único",
+            rawStdout = res.output,
+            rawStderr = res.error,
+            exitCode = res.exitCode,
+            firmware = buildFirmwareLabel(),
+            notes = "queries=${queries.joinToString(",") { it.key }.take(120)}",
+            throttleKey = "telemetry_batch_no_markers",
+            throttleMs = 60_000L
+        )
+        return null
     }
 
     /**
@@ -2374,10 +2449,10 @@ class BydAutoserviceBridge(
 
     private fun parseControlsSection(all: Map<String, String>): LiveTelemetryReading {
         fun rInt(key: String): Int? = all[key]?.let { parseParcelInt(it) }
-        val wFl = rInt("wFl")?.takeIf { it in 0..100 }
-        val wFr = rInt("wFr")?.takeIf { it in 0..100 }
-        val wRl = rInt("wRl")?.takeIf { it in 0..100 }
-        val wRr = rInt("wRr")?.takeIf { it in 0..100 }
+        val wFl = normalizeWindowPercent(rInt("wFl"))
+        val wFr = normalizeWindowPercent(rInt("wFr"))
+        val wRl = normalizeWindowPercent(rInt("wRl"))
+        val wRr = normalizeWindowPercent(rInt("wRr"))
         val winLevels = if (wFl != null || wFr != null || wRl != null || wRr != null) {
             mapOf("FL" to (wFl ?: 0), "FR" to (wFr ?: 0), "RL" to (wRl ?: 0), "RR" to (wRr ?: 0))
         } else {
@@ -2478,29 +2553,77 @@ class BydAutoserviceBridge(
         val sunroofPctFid = fid(listOf("BODYWORK_MOON_ROOF_OPEN_PERCENT"), mustBeSet = false)?.second ?: FID_SUNROOF_OPEN_PERCENT_READ
 
         val nowMs = System.currentTimeMillis()
+        val includeExtendedSensors = nowMs >= extendedSensorsCooldownUntilMs
+        val includeBmsProbes = nowMs >= bmsProbeCooldownUntilMs
+        val includeAcChargeProbes = nowMs >= acChargeProbeCooldownUntilMs
 
-        // --- Batch 1: Core Powertrain, Battery, Range, 12V, TPMS ---
-        val b1 = runTelemetryBatch(
-            listOf(
-                intQuery("gear", DEV_GEARBOX, FID_GEAR_AUTO_MODE),
-                dblQuery("soc", statDev, FID_CANFD_SOC),
-                intQuery("evRange", statDev, FID_CANFD_RANGE),
-                intQuery("fuelRange", statDev, fuelRangeFid),
-                intQuery("fuelRangeYun", statDev, fuelRangeYunFid),
-                intQuery("fuelPct", statDev, fuelPctFid),
-                intQuery("chg", DEV_CHARGING, FID_CANFD_CHARGING),
-                dblQuery("speed", DEV_SPEED, FID_SPEED_FLOAT),
-                intQuery("powerKw", DEV_ENGINE, FID_ENGINE_POWER_KW),
-                dblQuery("remainKwh", DEV_POWER, FID_CANFD_REMAIN_KWH),
-                dblQuery("volt12v", bodyDev, FID_12V_BATTERY_VOLT),
-                intQuery("outTemp", acDev, FID_AC_TEMP_OUT),
-                intQuery("tpmsFl", bodyDev, FID_TIRE_KPA_FL),
-                intQuery("tpmsFr", bodyDev, FID_TIRE_KPA_FR),
-                intQuery("tpmsRl", bodyDev, FID_TIRE_KPA_RL),
-                intQuery("tpmsRr", bodyDev, FID_TIRE_KPA_RR)
-            ),
-            priority = priority
-        ) ?: return LiveTelemetryReading()
+        val powerLevelFid = if (includeExtendedSensors) {
+            fid(listOf("BODYWORK_POWER_LEVEL"), "BODYWORK_", listOf("POWER", "LEVEL"), mustBeSet = false)?.second
+        } else null
+        val slopeFid = if (includeExtendedSensors) {
+            fid(listOf("SENSOR_AUTO_SLOPE"), "SENSOR_", listOf("SLOPE"), mustBeSet = false)?.second
+        } else null
+        val pm25InFid = if (includeExtendedSensors) {
+            fid(listOf("PM2P5_VALUE_IN"), "PM2P5_", listOf("VALUE", "IN"), mustBeSet = false)?.second
+        } else null
+        val pm25OutFid = if (includeExtendedSensors) {
+            fid(listOf("PM2P5_VALUE_OUT"), "PM2P5_", listOf("VALUE", "OUT"), mustBeSet = false)?.second
+        } else null
+        val pm25Dev = dev("PM2P5", 0)
+        val sensorDev = dev("SENSOR", DEV_SENSOR)
+        val epbFid = if (includeExtendedSensors) {
+            fid(listOf("GEARBOX_EPB_STATE"), "GEARBOX_", listOf("EPB"), mustBeSet = false)?.second
+                ?: FID_GEARBOX_EPB_STATE
+        } else null
+        val sohFid = if (includeBmsProbes) {
+            fid(listOf("STATISTIC_BATTERY_HEALTHY_INDEX"), "STATISTIC_", listOf("HEALTHY", "INDEX"), mustBeSet = false)?.second
+                ?: FID_STATISTIC_BATTERY_SOH
+        } else null
+        val batTempHighFid = if (includeBmsProbes) {
+            fid(listOf("STATISTIC_HIGHEST_BATTERY_TEMP"), "STATISTIC_", listOf("HIGHEST", "TEMP"), mustBeSet = false)?.second
+                ?: FID_STATISTIC_BATTERY_TEMP_HIGH
+        } else null
+        val batTempAvgFid = if (includeBmsProbes) {
+            fid(listOf("STATISTIC_AVERAGE_BATTERY_TEMP"), "STATISTIC_", listOf("AVERAGE", "TEMP"), mustBeSet = false)?.second
+                ?: FID_STATISTIC_BATTERY_TEMP_AVG
+        } else null
+        val batTempLowFid = if (includeBmsProbes) {
+            fid(listOf("STATISTIC_LOWEST_BATTERY_TEMP"), "STATISTIC_", listOf("LOWEST", "TEMP"), mustBeSet = false)?.second
+                ?: FID_STATISTIC_BATTERY_TEMP_LOW
+        } else null
+
+        // --- Batch 1: Core Powertrain, Battery, Range, 12V, TPMS + guarded AC Charge / PowerLevel ---
+        val b1Queries = mutableListOf(
+            intQuery("gear", DEV_GEARBOX, FID_GEAR_AUTO_MODE),
+            dblQuery("soc", statDev, FID_CANFD_SOC),
+            intQuery("evRange", statDev, FID_CANFD_RANGE),
+            intQuery("fuelRange", statDev, fuelRangeFid),
+            intQuery("fuelRangeYun", statDev, fuelRangeYunFid),
+            intQuery("fuelPct", statDev, fuelPctFid),
+            intQuery("chg", DEV_CHARGING, FID_CANFD_CHARGING),
+            dblQuery("speed", DEV_SPEED, FID_SPEED_FLOAT),
+            intQuery("powerKw", DEV_ENGINE, FID_ENGINE_POWER_KW),
+            dblQuery("remainKwh", DEV_POWER, FID_CANFD_REMAIN_KWH),
+            dblQuery("volt12v", bodyDev, FID_12V_BATTERY_VOLT),
+            intQuery("outTemp", acDev, FID_AC_TEMP_OUT),
+            intQuery("tpmsFl", bodyDev, FID_TIRE_KPA_FL),
+            intQuery("tpmsFr", bodyDev, FID_TIRE_KPA_FR),
+            intQuery("tpmsRl", bodyDev, FID_TIRE_KPA_RL),
+            intQuery("tpmsRr", bodyDev, FID_TIRE_KPA_RR)
+        )
+        if (powerLevelFid != null) {
+            b1Queries.add(intQuery("pwrLvl", bodyDev, powerLevelFid))
+        }
+        if (includeAcChargeProbes) {
+            b1Queries.add(intQuery("chgGun", DEV_CHARGING, FID_CHARGING_GUN_CONNECT_STATE))
+            b1Queries.add(intQuery("chgAcCov", DEV_CHARGING, FID_CHARGING_AC_COVER_STATE))
+            b1Queries.add(intQuery("chgRestH", DEV_CHARGING, FID_CHARGING_FULL_REST_HOUR))
+            b1Queries.add(intQuery("chgRestM", DEV_CHARGING, FID_CHARGING_FULL_REST_MINUTE))
+            b1Queries.add(intQuery("chgVolt", DEV_CHARGING, FID_CHARGING_BATTERY_VOLT))
+            // MUST use tx 7 (getDouble): int tx 5 returns -10013 on BYDAutoChargingDevice current!
+            b1Queries.add(dblQuery("chgCurr", DEV_CHARGING, FID_CHARGING_CURRENT))
+        }
+        val b1 = runTelemetryBatch(b1Queries, priority = priority) ?: return LiveTelemetryReading()
 
         fun b1Int(key: String): Int? = b1[key]?.let { parseParcelInt(it) }
         fun b1Dbl(key: String): Double? = b1[key]?.let { parseParcelNumber(it) }
@@ -2536,6 +2659,27 @@ class BydAutoserviceBridge(
         val powerKw = b1Int("powerKw")?.takeIf { it in -200..350 }?.toFloat()
         val remainKwh = b1Dbl("remainKwh")?.takeIf { it in 0.0..200.0 }?.toFloat()
         val outTemp = b1Int("outTemp")?.takeIf { it in -40..70 }
+        val powerLevel = b1Int("pwrLvl")?.takeIf { it in 0..5 }
+
+        // Extended AC charging telemetry (Song Plus DM-i 2024 BR: AC Tipo 2 only, <= 6.6 kW)
+        val chgGunState = b1Int("chgGun")?.takeIf { it in 1..6 }
+        val chgAcCoverOpen = parseBool01(b1Int("chgAcCov"))
+        val chgRestH = b1Int("chgRestH")?.takeIf { it in 0..48 }
+        val chgRestM = b1Int("chgRestM")?.takeIf { it in 0..59 }
+        val chgRestMinutes = if (chgRestH != null && chgRestM != null && (chgRestH > 0 || chgRestM > 0)) {
+            chgRestH * 60 + chgRestM
+        } else null
+        val chgVolt = b1Int("chgVolt")?.takeIf { it in 150..800 }?.toFloat()
+        val chgCurr = b1Dbl("chgCurr")?.takeIf { it in -500.0..500.0 }?.toFloat()
+        val chgPowerKw = if (chgVolt != null && chgCurr != null && kotlin.math.abs(chgCurr) > 0.5f) {
+            (chgVolt * kotlin.math.abs(chgCurr)) / 1000f
+        } else null
+        if (includeAcChargeProbes &&
+            chgGunState == null && chgAcCoverOpen == null && chgRestMinutes == null &&
+            chgVolt == null && chgCurr == null && gear != null
+        ) {
+            acChargeProbeCooldownUntilMs = nowMs + EXTENDED_PROBE_COOLDOWN_MS
+        }
 
         // 12V Battery Voltage
         val rawVolt = b1Num("volt12v")
@@ -2588,7 +2732,14 @@ class BydAutoserviceBridge(
             battery12vVolts = volts12v,
             outsideTempC = outTemp,
             tpmsPsi = tpmsPsi,
-            tpmsBar = tpmsBar
+            tpmsBar = tpmsBar,
+            bodyworkPowerLevel = powerLevel,
+            chargingRestMinutes = chgRestMinutes,
+            chargingAcCoverOpen = chgAcCoverOpen,
+            chargingGunState = chgGunState,
+            chargingBatteryVoltV = chgVolt,
+            chargingCurrentA = chgCurr,
+            chargingPowerKw = chgPowerKw
         )
         onPartial?.invoke(partial1)
 
@@ -2648,7 +2799,7 @@ class BydAutoserviceBridge(
         val partial3 = parseControlsSection(b3)
         if (b3.isNotEmpty()) onPartial?.invoke(partial3)
 
-        // --- Batch 4: Consumption, Odometer & Protocol (settings query only on diagnostics!) ---
+        // --- Batch 4: Consumption, Odometer, Protocol + guarded EPB/Slope/PM2.5/BMS SOH & Temps ---
         val b4Queries = mutableListOf(
             dblQuery("instFuel", statDev, instFuelFid),
             dblQuery("avg50Fuel", statDev, avg50FuelFid),
@@ -2658,6 +2809,14 @@ class BydAutoserviceBridge(
             dblQuery("instEv", statDev, instEvFid),
             intQuery("odo", statDev, odoFid)
         )
+        if (epbFid != null) b4Queries.add(intQuery("epb", DEV_GEARBOX, epbFid))
+        if (slopeFid != null) b4Queries.add(intQuery("slope", sensorDev, slopeFid))
+        if (pm25InFid != null && pm25Dev > 0) b4Queries.add(intQuery("pm25In", pm25Dev, pm25InFid))
+        if (pm25OutFid != null && pm25Dev > 0) b4Queries.add(intQuery("pm25Out", pm25Dev, pm25OutFid))
+        if (sohFid != null) b4Queries.add(intQuery("batSoh", statDev, sohFid))
+        if (batTempHighFid != null) b4Queries.add(intQuery("batTempH", statDev, batTempHighFid))
+        if (batTempAvgFid != null) b4Queries.add(intQuery("batTempA", statDev, batTempAvgFid))
+        if (batTempLowFid != null) b4Queries.add(intQuery("batTempL", statDev, batTempLowFid))
         if (includeEcoSetting) {
             b4Queries.add(TelemetryQuery("ecoSet", "settings get global key_eco_sport_state"))
         }
@@ -2679,6 +2838,26 @@ class BydAutoserviceBridge(
             ?: b4Num("instEv")?.takeIf { it in 1.0..80.0 })?.toFloat()
         val ecoState = b4["ecoSet"]?.trim()?.toIntOrNull()
         val odometerKm = b4Int("odo")?.takeIf { it in 1..2_000_000 }?.toFloat()
+
+        val epbState = b4Int("epb")?.takeIf { it in 0..4 }
+        val roadSlope = b4Int("slope")?.takeIf { it in -60..60 }
+        val pm25In = b4Int("pm25In")?.takeIf { it in 0..999 }
+        val pm25Out = b4Int("pm25Out")?.takeIf { it in 0..999 }
+        if (includeExtendedSensors && powerLevel == null && epbState == null &&
+            roadSlope == null && pm25In == null && pm25Out == null && gear != null
+        ) {
+            extendedSensorsCooldownUntilMs = nowMs + EXTENDED_PROBE_COOLDOWN_MS
+        }
+
+        val batSoh = b4Int("batSoh")?.takeIf { it in 1..100 }
+        val batTempH = decodeBatteryTempC(b4Int("batTempH"))
+        val batTempA = decodeBatteryTempC(b4Int("batTempA"))
+        val batTempL = decodeBatteryTempC(b4Int("batTempL"))
+        if (includeBmsProbes && batSoh == null && batTempH == null &&
+            batTempA == null && batTempL == null && gear != null
+        ) {
+            bmsProbeCooldownUntilMs = nowMs + EXTENDED_PROBE_COOLDOWN_MS
+        }
 
         return LiveTelemetryReading(
             socPercent = partial1.socPercent,
@@ -2730,6 +2909,21 @@ class BydAutoserviceBridge(
             windowLevels = partial3.windowLevels,
             ecoSportSetting = ecoState,
             odometerKm = odometerKm,
+            bodyworkPowerLevel = powerLevel,
+            roadSlopePercent = roadSlope,
+            pm25InsideUgM3 = pm25In,
+            pm25OutsideUgM3 = pm25Out,
+            epbState = epbState,
+            batterySohPercent = batSoh,
+            batteryTempHighC = batTempH,
+            batteryTempLowC = batTempL,
+            batteryTempAvgC = batTempA,
+            chargingRestMinutes = partial1.chargingRestMinutes,
+            chargingAcCoverOpen = partial1.chargingAcCoverOpen,
+            chargingGunState = partial1.chargingGunState,
+            chargingBatteryVoltV = partial1.chargingBatteryVoltV,
+            chargingCurrentA = partial1.chargingCurrentA,
+            chargingPowerKw = partial1.chargingPowerKw,
             protocol = proto
         )
     }

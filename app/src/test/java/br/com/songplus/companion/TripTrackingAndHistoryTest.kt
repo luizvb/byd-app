@@ -247,7 +247,7 @@ class TripTrackingAndHistoryTest {
         // WebDashboardServer serves /api/history and /api/history/export?format=csv|json
         val tempDir = File(context.cacheDir, "hist_clips_${System.nanoTime()}").apply { mkdirs() }
         val dashcam = DashcamSentryManager(context, prefs, tempDir)
-        val server = WebDashboardServer(stateStore, dashcam, tripRepo) { "ok" }
+        val server = WebDashboardServer(stateStore, dashcam, tripRepo, onAction = { "ok" })
         try {
             val port = server.start(0).getOrThrow()
             val (csvCode, csvBody, csvDisp) = httpGetWithMeta("http://127.0.0.1:$port/api/history/export?format=csv")

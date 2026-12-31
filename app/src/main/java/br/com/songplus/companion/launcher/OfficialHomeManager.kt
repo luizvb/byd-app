@@ -155,10 +155,29 @@ object OfficialHomeManager {
         )
     }
 
-    suspend fun setAsOfficialHomeViaAdb(
+    @Volatile
+    private var rebindInFlightUntilMs: Long = 0L
+
+    private val rebindMutex = kotlinx.coroutines.sync.Mutex()
+
+    fun isRebindInProgress(nowMs: Long = System.currentTimeMillis()): Boolean =
+        nowMs < rebindInFlightUntilMs
+
+    fun buildRemoveAccessibilityServiceCommand(existingEnabledServices: String): String {
+        val remaining = SongPlusAccessibilityService.removeServiceFromEnabledList(existingEnabledServices)
+        val escaped = remaining.replace("\"", "\\\"")
+        return "settings put secure enabled_accessibility_services \"$escaped\""
+    }
+
+    /**
+     * Enables [SongPlusAccessibilityService] via local ADB without clobbering existing services.
+     * Single source of truth used by both Home takeover and custom NavBar setup.
+     */
+    suspend fun enableHomeAccessibilityViaAdb(
         context: Context,
         adb: LocalAdbClient,
-        prefs: AppPrefs
+        prefs: AppPrefs,
+        enableHomeIntercept: Boolean = true
     ): HomeOperationResult {
         val alreadyActiveInSystem = SongPlusAccessibilityService.isServiceRunning() ||
             SongPlusAccessibilityService.isEnabledInSettings(context)
@@ -170,10 +189,12 @@ object OfficialHomeManager {
         )
 
         if (!currentA11y.isSuccess) {
-            prefs.officialHomeEnabled = true
-            prefs.homeButtonInterceptEnabled = true
-            prefs.autoOpenCockpitOnBoot = true
-            prefs.pauseHomeInterceptUntilMs = 0L
+            if (enableHomeIntercept) {
+                prefs.officialHomeEnabled = true
+                prefs.homeButtonInterceptEnabled = true
+                prefs.autoOpenCockpitOnBoot = true
+                prefs.pauseHomeInterceptUntilMs = 0L
+            }
             return if (alreadyActiveInSystem) {
                 HomeOperationResult(
                     success = true,
@@ -201,10 +222,12 @@ object OfficialHomeManager {
         }
 
         return if (allSucceeded || alreadyActiveInSystem) {
-            prefs.officialHomeEnabled = true
-            prefs.homeButtonInterceptEnabled = true
-            prefs.autoOpenCockpitOnBoot = true
-            prefs.pauseHomeInterceptUntilMs = 0L
+            if (enableHomeIntercept) {
+                prefs.officialHomeEnabled = true
+                prefs.homeButtonInterceptEnabled = true
+                prefs.autoOpenCockpitOnBoot = true
+                prefs.pauseHomeInterceptUntilMs = 0L
+            }
             HomeOperationResult(
                 success = true,
                 summary = "Home Song Plus ativada via Acessibilidade! Pressione o botão Home para abrir o cockpit."
@@ -218,6 +241,136 @@ object OfficialHomeManager {
             )
         }
     }
+
+    /**
+     * Recovers an AccessibilityService that is listed in `enabled_accessibility_services` yet stuck
+     * unbound ("Binding services" state common on Android 10 / DiLink 3.0 after kills or third-party
+     * overwrites). Removes ONLY our component, waits [holdMs] so AccessibilityManagerService tears
+     * down the half-open binding, and re-appends our component without clobbering other services.
+     *
+     * Prefers direct `Settings.Secure` when `WRITE_SECURE_SETTINGS` is held, falling back to ADB.
+     */
+    suspend fun rebindAccessibilityIfStuck(
+        context: Context,
+        adb: LocalAdbClient,
+        prefs: AppPrefs,
+        holdMs: Long = 1_500L
+    ): HomeOperationResult {
+        if (!SongPlusAccessibilityService.isEnabledInSettings(context) ||
+            SongPlusAccessibilityService.isServiceRunning()
+        ) {
+            return HomeOperationResult(success = true, summary = "Acessibilidade já conectada.")
+        }
+        if (!rebindMutex.tryLock()) {
+            return HomeOperationResult(success = false, summary = "Rebind de Acessibilidade já em andamento.")
+        }
+        return try {
+            val safeHoldMs = holdMs.coerceIn(500L, 4_000L)
+            rebindInFlightUntilMs = System.currentTimeMillis() + safeHoldMs + 1_000L
+
+            val directOk = runCatching {
+                val resolver = context.contentResolver
+                val existing = Settings.Secure.getString(
+                    resolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                ).orEmpty()
+                val withoutUs = SongPlusAccessibilityService.removeServiceFromEnabledList(existing)
+                Settings.Secure.putString(
+                    resolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                    withoutUs
+                )
+                true
+            }.getOrDefault(false)
+
+            if (directOk) {
+                kotlinx.coroutines.delay(safeHoldMs)
+                val readded = runCatching {
+                    val resolver = context.contentResolver
+                    val current = Settings.Secure.getString(
+                        resolver,
+                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                    ).orEmpty()
+                    val merged = SongPlusAccessibilityService.appendServiceToEnabledList(current)
+                    Settings.Secure.putString(
+                        resolver,
+                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                        merged
+                    )
+                    Settings.Secure.putInt(resolver, "accessibility_enabled", 1)
+                    true
+                }.getOrDefault(false)
+                if (readded) {
+                    return HomeOperationResult(
+                        success = true,
+                        summary = "Acessibilidade reconectada via Settings.Secure (rebind limpo)."
+                    )
+                }
+            }
+
+            val currentAdb = adb.shell(
+                "settings get secure enabled_accessibility_services",
+                prefs.adbHost,
+                prefs.adbPort
+            )
+            if (!currentAdb.isSuccess) {
+                return HomeOperationResult(
+                    success = false,
+                    summary = "Falha no rebind: sem WRITE_SECURE_SETTINGS e ADB indisponível.",
+                    needsManualChooser = true
+                )
+            }
+            val removeRes = adb.shell(
+                buildRemoveAccessibilityServiceCommand(currentAdb.output),
+                prefs.adbHost,
+                prefs.adbPort
+            )
+            if (!removeRes.isSuccess) {
+                return HomeOperationResult(
+                    success = false,
+                    summary = "Falha ao remover serviço para rebind: ${removeRes.error.ifBlank { removeRes.output }}",
+                    needsManualChooser = true
+                )
+            }
+            kotlinx.coroutines.delay(safeHoldMs)
+            val refreshed = adb.shell(
+                "settings get secure enabled_accessibility_services",
+                prefs.adbHost,
+                prefs.adbPort
+            )
+            val baseList = if (refreshed.isSuccess) refreshed.output else currentAdb.output
+            val readdCmds = buildEnableAccessibilityHomeCommands(baseList)
+            val allOk = readdCmds.all { cmd ->
+                adb.shell(cmd, prefs.adbHost, prefs.adbPort).isSuccess
+            }
+            if (allOk) {
+                HomeOperationResult(
+                    success = true,
+                    summary = "Acessibilidade reconectada via ADB (rebind limpo)."
+                )
+            } else {
+                HomeOperationResult(
+                    success = false,
+                    summary = "Rebind parcial — verifique Acessibilidade manualmente.",
+                    needsManualChooser = true
+                )
+            }
+        } finally {
+            rebindInFlightUntilMs = 0L
+            rebindMutex.unlock()
+        }
+    }
+
+    suspend fun setAsOfficialHomeViaAdb(
+        context: Context,
+        adb: LocalAdbClient,
+        prefs: AppPrefs
+    ): HomeOperationResult = enableHomeAccessibilityViaAdb(
+        context = context,
+        adb = adb,
+        prefs = prefs,
+        enableHomeIntercept = true
+    )
 
     suspend fun restoreStockBydHomeViaAdb(
         context: Context,

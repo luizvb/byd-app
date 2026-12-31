@@ -4,10 +4,12 @@ import android.content.Context
 import dadb.AdbKeyPair
 import dadb.Dadb
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -15,7 +17,18 @@ import java.io.File
 import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+
+enum class AdbErrorKind {
+    NONE,
+    AUTH_REQUIRED,
+    TIMEOUT,
+    REFUSED,
+    CONNECTION_LOST,
+    UNKNOWN
+}
 
 data class ShellResult(
     val exitCode: Int,
@@ -66,6 +79,33 @@ sealed class AdbConnectionState {
  */
 open class LocalAdbClient(context: Context) {
 
+    companion object {
+        const val CONNECT_TIMEOUT_MS = 3_000
+        const val SOCKET_TIMEOUT_MS = 18_000
+        const val SHELL_WATCHDOG_TIMEOUT_MS = 22_000L
+        const val HEALTH_CHECK_TIMEOUT_MS = 4_000L
+
+        fun classifyError(error: Throwable): Pair<AdbErrorKind, String> {
+            val msg = error.message.orEmpty()
+            val cls = error.javaClass.simpleName
+            return when {
+                error is ConnectException || msg.contains("refused", ignoreCase = true) ->
+                    AdbErrorKind.REFUSED to "ADB desativado (porta recusada)"
+                error is SocketTimeoutException || msg.contains("timed out", ignoreCase = true) ||
+                    msg.contains("timeout", ignoreCase = true) ->
+                    AdbErrorKind.TIMEOUT to "Sem resposta do ADB (verifique o aviso 'Sempre permitir' na tela do carro)"
+                cls.contains("Auth", ignoreCase = true) || msg.contains("auth", ignoreCase = true) ||
+                    msg.contains("unauthorized", ignoreCase = true) ->
+                    AdbErrorKind.AUTH_REQUIRED to "Chave ADB recusada — aprove o aviso 'Sempre permitir' ou revogue autorizações nas opções de desenvolvedor"
+                msg.contains("closed", ignoreCase = true) || msg.contains("broken pipe", ignoreCase = true) ||
+                    msg.contains("reset", ignoreCase = true) ->
+                    AdbErrorKind.CONNECTION_LOST to "Conexão ADB interrompida ($msg)"
+                else ->
+                    AdbErrorKind.UNKNOWN to (msg.ifBlank { "Erro ADB ($cls)" })
+            }
+        }
+    }
+
     private val appContext = context.applicationContext
     private val keyDir = File(appContext.filesDir, "adb").apply { mkdirs() }
     private val privateKeyFile = File(keyDir, "adbkey")
@@ -76,6 +116,10 @@ open class LocalAdbClient(context: Context) {
     private val pendingPriorityCount = AtomicInteger(0)
     private val _connectionState = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Disconnected())
     val connectionState: StateFlow<AdbConnectionState> = _connectionState.asStateFlow()
+
+    @Volatile
+    var lastErrorKind: AdbErrorKind = AdbErrorKind.NONE
+        private set
 
     @Volatile
     private var dadb: Dadb? = null
@@ -132,6 +176,37 @@ open class LocalAdbClient(context: Context) {
         }
     }
 
+    private suspend fun <T> runWithClientWatchdog(
+        client: Dadb,
+        timeoutMs: Long,
+        block: () -> T
+    ): T = coroutineScope {
+        val finished = AtomicBoolean(false)
+        val timedOut = AtomicBoolean(false)
+        val watchdog = launch(Dispatchers.IO) {
+            delay(timeoutMs)
+            if (finished.compareAndSet(false, true)) {
+                timedOut.set(true)
+                runCatching { client.close() }
+            }
+        }
+        try {
+            val result = withContext(Dispatchers.IO) { block() }
+            if (timedOut.get()) {
+                throw SocketTimeoutException("ADB command timed out after ${timeoutMs}ms")
+            }
+            result
+        } catch (e: Exception) {
+            if (timedOut.get()) {
+                throw SocketTimeoutException("ADB command timed out after ${timeoutMs}ms")
+            }
+            throw e
+        } finally {
+            finished.set(true)
+            watchdog.cancel()
+        }
+    }
+
     open suspend fun connect(host: String = "127.0.0.1", port: Int = 5555): Result<Unit> =
         withContext(Dispatchers.IO) {
             connectMutex.withLock {
@@ -145,12 +220,26 @@ open class LocalAdbClient(context: Context) {
                     connectedPort = 0
 
                     val keyPair = getOrCreateKeyPair()
-                    val client = Dadb.create(host, port, keyPair)
+                    val client = Dadb.create(
+                        host = host,
+                        port = port,
+                        keyPair = keyPair,
+                        connectTimeout = CONNECT_TIMEOUT_MS,
+                        socketTimeout = SOCKET_TIMEOUT_MS
+                    )
                     // Smoke check to trigger the authorization popup immediately if needed
-                    val check = client.shell("echo ok")
+                    val check = try {
+                        runWithClientWatchdog(client, SOCKET_TIMEOUT_MS.toLong()) {
+                            client.shell("echo ok")
+                        }
+                    } catch (e: Exception) {
+                        runCatching { client.close() }
+                        throw e
+                    }
                     if (check.exitCode != 0) {
                         runCatching { client.close() }
                         val msg = "ADB handshake failed: ${check.allOutput}"
+                        lastErrorKind = AdbErrorKind.UNKNOWN
                         _connectionState.value = AdbConnectionState.Error(host, port, msg)
                         return@withLock Result.failure(IllegalStateException(msg))
                     }
@@ -159,12 +248,13 @@ open class LocalAdbClient(context: Context) {
                     connectedHost = host
                     connectedPort = port
                     lastSuccessAtMs = now
+                    lastErrorKind = AdbErrorKind.NONE
                     _connectionState.value = AdbConnectionState.Connected(host, port, now)
                     Result.success(Unit)
                 } catch (e: Exception) {
-                    val isRefused = e is ConnectException ||
-                        e.message?.contains("refused", ignoreCase = true) == true
-                    if (isRefused) {
+                    val (kind, friendlyMsg) = classifyError(e)
+                    lastErrorKind = kind
+                    if (kind == AdbErrorKind.REFUSED) {
                         _connectionState.value = AdbConnectionState.Disconnected(
                             host = host,
                             port = port,
@@ -174,7 +264,7 @@ open class LocalAdbClient(context: Context) {
                         _connectionState.value = AdbConnectionState.Error(
                             host = host,
                             port = port,
-                            message = e.message ?: "Erro ADB desconhecido"
+                            message = friendlyMsg
                         )
                     }
                     Result.failure(e)
@@ -202,18 +292,24 @@ open class LocalAdbClient(context: Context) {
                     return@withLock false
                 }
                 try {
-                    val resp = activeClient.shell("echo ok")
+                    val resp = runWithClientWatchdog(activeClient, HEALTH_CHECK_TIMEOUT_MS) {
+                        activeClient.shell("echo ok")
+                    }
                     if (resp.exitCode == 0) {
                         val ts = System.currentTimeMillis()
                         lastSuccessAtMs = ts
+                        lastErrorKind = AdbErrorKind.NONE
                         _connectionState.value = AdbConnectionState.Connected(host, port, ts)
                         true
                     } else {
+                        lastErrorKind = AdbErrorKind.CONNECTION_LOST
                         clearClientIfSame(activeClient, host, port, "handshake inválido")
                         false
                     }
                 } catch (e: Exception) {
-                    clearClientIfSame(activeClient, host, port, e.message ?: "conexão perdida")
+                    val (kind, friendlyMsg) = classifyError(e)
+                    lastErrorKind = kind
+                    clearClientIfSame(activeClient, host, port, friendlyMsg)
                     false
                 }
             }
@@ -246,6 +342,7 @@ open class LocalAdbClient(context: Context) {
                 _connectionState.value = if (reachable) {
                     AdbConnectionState.Error(host, port, errorMsg)
                 } else {
+                    lastErrorKind = AdbErrorKind.REFUSED
                     AdbConnectionState.Disconnected(host, port, "ADB desativado")
                 }
             }
@@ -314,6 +411,7 @@ open class LocalAdbClient(context: Context) {
         var currentClient = dadb
         if (currentClient == null || connectedHost != host || connectedPort != port) {
             if (!isPortReachable(host, port)) {
+                lastErrorKind = AdbErrorKind.REFUSED
                 markDisconnected(host, port, "ADB desativado")
                 return ShellResult(
                     exitCode = -1,
@@ -323,10 +421,12 @@ open class LocalAdbClient(context: Context) {
             }
             val res = connect(host, port)
             if (res.isFailure) {
+                val errMsg = res.exceptionOrNull()?.let { classifyError(it).second }
+                    ?: "Falha ao conectar via ADB"
                 return ShellResult(
                     exitCode = -1,
                     output = "",
-                    error = res.exceptionOrNull()?.message ?: "Falha ao conectar via ADB"
+                    error = errMsg
                 )
             }
             currentClient = dadb
@@ -337,9 +437,12 @@ open class LocalAdbClient(context: Context) {
             error = "Falha ao conectar via ADB"
         )
         return try {
-            val resp = client.shell(command)
+            val resp = runWithClientWatchdog(client, SHELL_WATCHDOG_TIMEOUT_MS) {
+                client.shell(command)
+            }
             val ts = System.currentTimeMillis()
             lastSuccessAtMs = ts
+            lastErrorKind = AdbErrorKind.NONE
             _connectionState.value = AdbConnectionState.Connected(host, port, ts)
             ShellResult(
                 exitCode = resp.exitCode,
@@ -347,9 +450,10 @@ open class LocalAdbClient(context: Context) {
                 error = resp.errorOutput.trim()
             )
         } catch (e: Exception) {
-            val msg = e.message ?: "Erro ADB desconhecido"
-            clearClientIfSame(client, host, port, msg)
-            ShellResult(exitCode = -1, output = "", error = msg)
+            val (kind, friendlyMsg) = classifyError(e)
+            lastErrorKind = kind
+            clearClientIfSame(client, host, port, friendlyMsg)
+            ShellResult(exitCode = -1, output = "", error = friendlyMsg)
         }
     }
 
@@ -361,6 +465,7 @@ open class LocalAdbClient(context: Context) {
         connectedHost = ""
         connectedPort = 0
         lastSuccessAtMs = 0L
+        lastErrorKind = AdbErrorKind.NONE
         runCatching { old?.close() }
         _connectionState.value = AdbConnectionState.Disconnected(lastHost, lastPort)
     }

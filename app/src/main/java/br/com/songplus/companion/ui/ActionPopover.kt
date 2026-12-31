@@ -62,11 +62,11 @@ object ActionPopover {
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            val panelBg = if (palette.isOcean) {
+            val panelBg = if (palette.isOcean && !ObsidianTokens.isHighContrastDay(context)) {
                 context.getDrawable(R.drawable.bg_ocean_dropdown_panel)
             } else {
                 ObsidianTokens.surfaceDrawable(
-                    fillColor = ObsidianTokens.withAlpha(ObsidianTokens.SURFACE_CARD, 245),
+                    fillColor = ObsidianTokens.withAlpha(palette.modalBg, 245),
                     strokeColor = palette.outlineVariant,
                     radiusPx = palette.cardRadiusDp * density,
                     strokeWidthPx = dp(1).coerceAtLeast(1)
@@ -106,7 +106,7 @@ object ActionPopover {
         }
 
         if (savedAnchorState != null) {
-            applyOceanAnchorActive(anchorView)
+            applyOceanAnchorActive(anchorView, palette)
         }
 
         // Measure content to position accurately above/below anchor
@@ -176,7 +176,7 @@ object ActionPopover {
         val titleView = TextView(context).apply {
             text = title.uppercase()
             setTextColor(palette.cyan)
-            textSize = 11.5f
+            textSize = 12f
             letterSpacing = 0.08f
             typeface = HmiFonts.SANS_BOLD
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -187,7 +187,7 @@ object ActionPopover {
             TextView(context).apply {
                 text = statusText
                 setTextColor(statusColor ?: palette.mint)
-                textSize = 11.5f
+                textSize = 12f
                 typeface = HmiFonts.MONO_MEDIUM
                 fontFeatureSettings = "tnum"
             }.also { row.addView(it) }
@@ -199,9 +199,10 @@ object ActionPopover {
 
     fun addDivider(context: Context, container: LinearLayout) {
         val density = context.resources.displayMetrics.density
+        val palette = ObsidianTokens.palette(context)
         container.addView(
             View(context).apply {
-                setBackgroundColor(Color.parseColor("#1AFFFFFF"))
+                setBackgroundColor(ObsidianTokens.withAlpha(palette.outlineVariant, 170))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     (1 * density).roundToInt().coerceAtLeast(1)
@@ -234,8 +235,8 @@ object ActionPopover {
             gravity = Gravity.CENTER
             isClickable = true
             isFocusable = true
-            minimumHeight = dp(40)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            minimumHeight = dp(46)
+            setPadding(dp(8), dp(10), dp(8), dp(10))
             applyActionTileStyle(this, palette, active, activeBgColor, activeFgColor)
             setOnClickListener { onClick() }
         }
@@ -245,7 +246,7 @@ object ActionPopover {
                 ImageView(context).apply {
                     setImageResource(iconRes)
                     imageTintList = ColorStateList.valueOf(if (active) activeFgColor else palette.cyan)
-                    layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
                         marginEnd = dp(4)
                     }
                 }
@@ -255,7 +256,7 @@ object ActionPopover {
         tile.addView(
             TextView(context).apply {
                 text = label
-                textSize = 12f
+                textSize = 12.5f
                 maxLines = 1
                 setTextColor(if (active) activeFgColor else palette.onSurface)
                 typeface = HmiFonts.sans(active)
@@ -273,14 +274,14 @@ object ActionPopover {
         activeFgColor: Int = palette.onMint
     ) {
         val context = tile.context
-        val fill = if (active) activeBgColor else Color.parseColor("#1AFFFFFF")
+        val fill = if (active) activeBgColor else palette.surfaceHigh
         val ripple = ObsidianTokens.withAlpha(if (active) activeFgColor else palette.cyan, 40)
         tile.background = ObsidianTokens.rippleSurface(
             context = context,
             fillColor = fill,
-            strokeColor = null,
+            strokeColor = if (active) null else ObsidianTokens.withAlpha(palette.outlineVariant, 120),
             radiusDp = if (palette.isOcean) 14f else 8f,
-            strokeWidthDp = 0f,
+            strokeWidthDp = if (active) 0f else 1f,
             rippleColor = ripple
         )
         for (i in 0 until tile.childCount) {
@@ -312,14 +313,14 @@ object ActionPopover {
             gravity = Gravity.CENTER_VERTICAL
             isClickable = true
             isFocusable = true
-            minimumHeight = dp(38)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            minimumHeight = dp(44)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
             background = ObsidianTokens.rippleSurface(
                 context = context,
-                fillColor = Color.parseColor("#0DFFFFFF"),
-                strokeColor = null,
+                fillColor = palette.surfaceLow,
+                strokeColor = ObsidianTokens.withAlpha(palette.outlineVariant, 110),
                 radiusDp = if (palette.isOcean) 14f else 8f,
-                strokeWidthDp = 0f,
+                strokeWidthDp = 1f,
                 rippleColor = ObsidianTokens.withAlpha(palette.cyan, 35)
             )
             setOnClickListener { onClick() }
@@ -328,7 +329,7 @@ object ActionPopover {
         cell.addView(
             TextView(context).apply {
                 text = label
-                textSize = 12f
+                textSize = 12.5f
                 maxLines = 1
                 setTextColor(palette.onSurface)
                 typeface = HmiFonts.SANS_REGULAR
@@ -338,7 +339,7 @@ object ActionPopover {
 
         val valueView = TextView(context).apply {
             text = valueText
-            textSize = 12f
+            textSize = 12.5f
             setTextColor(palette.mint)
             typeface = HmiFonts.MONO_MEDIUM
             fontFeatureSettings = "tnum"
@@ -369,10 +370,10 @@ object ActionPopover {
             gravity = Gravity.CENTER_VERTICAL
             isClickable = true
             isFocusable = true
-            minimumHeight = dp(44)
-            setPadding(dp(12), dp(9), dp(12), dp(9))
-            val fill = if (selected) palette.tonalActiveBg else Color.parseColor("#0DFFFFFF")
-            val stroke = if (selected) ObsidianTokens.withAlpha(palette.cyan, 110) else null
+            minimumHeight = dp(48)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            val fill = if (selected) palette.tonalActiveBg else palette.surfaceLow
+            val stroke = if (selected) ObsidianTokens.withAlpha(palette.cyan, 140) else null
             background = ObsidianTokens.rippleSurface(
                 context = context,
                 fillColor = fill,
@@ -392,7 +393,7 @@ object ActionPopover {
         textCol.addView(
             TextView(context).apply {
                 text = title
-                textSize = 12.5f
+                textSize = 13f
                 setTextColor(palette.onSurface)
                 typeface = HmiFonts.sans(selected)
                 maxLines = 1
@@ -403,11 +404,11 @@ object ActionPopover {
             textCol.addView(
                 TextView(context).apply {
                     text = subtitle
-                    textSize = 10.5f
+                    textSize = 11.5f
                     setTextColor(palette.onSurfaceVariant)
                     typeface = HmiFonts.SANS_REGULAR
                     maxLines = 2
-                    setPadding(0, dp(1), dp(8), 0)
+                    setPadding(0, dp(2), dp(8), 0)
                 }
             )
         }
@@ -418,7 +419,7 @@ object ActionPopover {
             row.addView(
                 TextView(context).apply {
                     text = badge
-                    textSize = 10f
+                    textSize = 11f
                     typeface = HmiFonts.MONO_MEDIUM
                     fontFeatureSettings = "tnum"
                     setTextColor(badgeColor)
@@ -468,12 +469,17 @@ object ActionPopover {
         )
     }
 
-    private fun applyOceanAnchorActive(view: View) {
-        view.setBackgroundResource(R.drawable.bg_ocean_pill_cyan)
+    private fun applyOceanAnchorActive(view: View, palette: HmiPalette) {
+        view.background = ObsidianTokens.surfaceDrawable(
+            fillColor = palette.primary,
+            strokeColor = null,
+            radiusPx = ObsidianTokens.RADIUS_FULL_DP * view.resources.displayMetrics.density,
+            strokeWidthPx = 0
+        )
         fun walk(v: View) {
             when (v) {
-                is TextView -> v.setTextColor(ObsidianTokens.OCEAN_DEEP)
-                is ImageView -> v.imageTintList = ColorStateList.valueOf(ObsidianTokens.OCEAN_DEEP)
+                is TextView -> v.setTextColor(palette.onPrimary)
+                is ImageView -> v.imageTintList = ColorStateList.valueOf(palette.onPrimary)
                 is ViewGroup -> {
                     for (i in 0 until v.childCount) walk(v.getChildAt(i))
                 }

@@ -30,6 +30,8 @@ import br.com.songplus.companion.split.FreeformSplitManager
 import br.com.songplus.companion.split.InstalledAppEntry
 import br.com.songplus.companion.split.InstalledAppsCatalog
 import br.com.songplus.companion.split.WindowRect
+import br.com.songplus.companion.ui.HmiFonts
+import br.com.songplus.companion.ui.ObsidianTokens
 import kotlin.math.abs
 
 /**
@@ -38,9 +40,7 @@ import kotlin.math.abs
  *
  * - Dragging the handle shows a live 60fps preview guide line + pixel/percent badge.
  * - Releasing snaps both apps live in place via `AdbWindowTool resize` (no relaunch).
- * - Tapping the handle opens an Obsidian floating toolbar to swap sides, flip orientation
- *   (Horizontal/Vertical), swap either app for ANY installed app, pick quick ratios,
- *   edit exact freeform X/Y/W/H dimensions, or maximize either app fullscreen.
+ * - Tapping the handle opens a floating toolbar harmonized with the active Cockpit theme.
  */
 class SplitResizeOverlay(private val context: Context) {
 
@@ -70,6 +70,7 @@ class SplitResizeOverlay(private val context: Context) {
 
     private val density: Float get() = context.resources.displayMetrics.density
     private fun dp(value: Int): Int = (value * density).toInt()
+    private fun palette() = ObsidianTokens.palette(context)
 
     private fun canDrawOverlays(): Boolean = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
 
@@ -117,24 +118,25 @@ class SplitResizeOverlay(private val context: Context) {
     private fun addHandle(session: ActiveSplitSession): Boolean {
         val wm = windowManager ?: return false
         val layout = session.layout
+        val pal = palette()
         val isVertical = layout.orientation == FreeformSplitManager.ORIENTATION_VERTICAL
 
-        val touchW = if (isVertical) dp(128) else dp(34)
-        val touchH = if (isVertical) dp(34) else dp(128)
+        val touchW = if (isVertical) dp(128) else dp(40)
+        val touchH = if (isVertical) dp(40) else dp(128)
 
         val pill = View(context).apply {
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#E6F8FAFC"))
+                setColor(ObsidianTokens.withAlpha(pal.onSurface, 230))
                 cornerRadius = dp(6).toFloat()
-                setStroke(dp(1), Color.parseColor("#8000D4FF"))
+                setStroke(dp(1).coerceAtLeast(1), ObsidianTokens.withAlpha(pal.cyan, 160))
             }
         }
         val root = FrameLayout(context).apply {
             tag = layout.orientation
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#B30B121E"))
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#8038BDF8"))
+                setColor(ObsidianTokens.withAlpha(pal.modalBg, 195))
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1).coerceAtLeast(1), ObsidianTokens.withAlpha(pal.cyan, 140))
             }
             addView(
                 pill,
@@ -221,6 +223,7 @@ class SplitResizeOverlay(private val context: Context) {
                     if (moved) {
                         callbacks?.onResizeRatio(pendingRatio)
                     } else {
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                         toggleToolbar()
                     }
                     true
@@ -262,10 +265,11 @@ class SplitResizeOverlay(private val context: Context) {
 
     private fun showDragPreview(layout: br.com.songplus.companion.split.SplitLayout, seamPos: Int, text: String) {
         val wm = windowManager ?: return
+        val pal = palette()
         val isVert = layout.orientation == FreeformSplitManager.ORIENTATION_VERTICAL
 
         val line = guideLineView ?: View(context).apply {
-            setBackgroundColor(Color.parseColor("#CC00D4FF"))
+            setBackgroundColor(ObsidianTokens.withAlpha(pal.cyan, 204))
         }
         val lineParams = WindowManager.LayoutParams(
             if (isVert) layout.screenW else dp(3),
@@ -288,14 +292,15 @@ class SplitResizeOverlay(private val context: Context) {
         }
 
         val badge = previewBadgeView ?: TextView(context).apply {
-            setTextColor(Color.parseColor("#E1E2E9"))
+            setTextColor(pal.onSurface)
             textSize = 14f
-            setTypeface(typeface, Typeface.BOLD)
+            typeface = HmiFonts.MONO_BOLD
+            fontFeatureSettings = "tnum"
             setPadding(dp(18), dp(9), dp(18), dp(9))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F00B121E"))
+                setColor(ObsidianTokens.withAlpha(pal.modalBg, 240))
                 cornerRadius = dp(99).toFloat()
-                setStroke(dp(1), Color.parseColor("#38BDF8"))
+                setStroke(dp(1).coerceAtLeast(1), pal.cyan)
             }
         }
         badge.text = text
@@ -325,33 +330,38 @@ class SplitResizeOverlay(private val context: Context) {
     }
 
     private fun makeChip(text: String, active: Boolean = false, accent: Boolean = false, onClick: () -> Unit): TextView {
+        val pal = palette()
         val isDanger = accent && text.startsWith("✕")
         val bg = when {
-            active -> "#4EDEA3"
-            isDanger -> "#3B1822"
-            accent -> "#162922"
-            else -> "#272A30"
+            active -> pal.primary
+            isDanger -> pal.tonalDangerBg
+            accent -> pal.tonalActiveBg
+            else -> pal.surfaceHigh
         }
         val fg = when {
-            active -> "#003824"
-            isDanger -> "#FCA5A5"
-            accent -> "#38BDF8"
-            else -> "#E1E2E9"
+            active -> pal.onPrimary
+            isDanger -> pal.error
+            accent -> pal.cyan
+            else -> pal.onSurface
         }
         return TextView(context).apply {
             this.text = text
-            textSize = 12f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor(fg))
+            textSize = 12.5f
+            typeface = HmiFonts.SANS_BOLD
+            setTextColor(fg)
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            minHeight = dp(40)
+            setPadding(dp(13), dp(9), dp(13), dp(9))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor(bg))
+                setColor(bg)
                 cornerRadius = dp(10).toFloat()
-                if (isDanger) setStroke(dp(1), Color.parseColor("#80FCA5A5"))
-                else if (accent) setStroke(dp(1), Color.parseColor("#6638BDF8"))
+                if (isDanger) setStroke(dp(1).coerceAtLeast(1), ObsidianTokens.withAlpha(pal.error, 140))
+                else if (accent) setStroke(dp(1).coerceAtLeast(1), ObsidianTokens.withAlpha(pal.cyan, 140))
             }
-            setOnClickListener { onClick() }
+            setOnClickListener {
+                it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                onClick()
+            }
         }
     }
 
@@ -359,6 +369,7 @@ class SplitResizeOverlay(private val context: Context) {
         val wm = windowManager ?: return
         val s = currentSession ?: return
         val l = s.layout
+        val pal = palette()
         val label1 = InstalledAppsCatalog.getAppLabel(context, s.app1Pkg).take(14)
         val label2 = InstalledAppsCatalog.getAppLabel(context, s.app2Pkg).take(14)
         val isVert = l.orientation == FreeformSplitManager.ORIENTATION_VERTICAL
@@ -367,9 +378,9 @@ class SplitResizeOverlay(private val context: Context) {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F20E1420"))
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#9938BDF8"))
+                setColor(ObsidianTokens.withAlpha(pal.modalBg, 245))
+                cornerRadius = dp(if (pal.isOcean) 20 else 14).toFloat()
+                setStroke(dp(1).coerceAtLeast(1), ObsidianTokens.withAlpha(pal.cyan, 160))
             }
         }
 
@@ -379,9 +390,10 @@ class SplitResizeOverlay(private val context: Context) {
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(context).apply {
                 text = "$label1  ${l.app1Rect.width}×${l.app1Rect.height}  |  $label2  ${l.app2Rect.width}×${l.app2Rect.height}"
-                setTextColor(Color.parseColor("#E1E2E9"))
+                setTextColor(pal.onSurface)
                 textSize = 12.5f
-                setTypeface(typeface, Typeface.BOLD)
+                typeface = HmiFonts.MONO_BOLD
+                fontFeatureSettings = "tnum"
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
             addView(
@@ -510,6 +522,7 @@ class SplitResizeOverlay(private val context: Context) {
     private fun showOverlayAppPicker(slot: Int) {
         val wm = windowManager ?: return
         hidePanel()
+        val pal = palette()
 
         val pm = context.packageManager
         var currentList: List<InstalledAppEntry> = InstalledAppsCatalog.loadApps(context, includeAllInstalled = false)
@@ -519,9 +532,9 @@ class SplitResizeOverlay(private val context: Context) {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(12))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F5111620"))
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#9938BDF8"))
+                setColor(ObsidianTokens.withAlpha(pal.modalBg, 246))
+                cornerRadius = dp(if (pal.isOcean) 20 else 14).toFloat()
+                setStroke(dp(1).coerceAtLeast(1), ObsidianTokens.withAlpha(pal.cyan, 160))
             }
         }
 
@@ -530,9 +543,9 @@ class SplitResizeOverlay(private val context: Context) {
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(context).apply {
                 text = "Escolher App $slot (qualquer app instalado)"
-                setTextColor(Color.parseColor("#E1E2E9"))
+                setTextColor(pal.onSurface)
                 textSize = 14f
-                setTypeface(typeface, Typeface.BOLD)
+                typeface = HmiFonts.SANS_BOLD
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
             addView(makeChip("Fechar") { hidePanel() })
@@ -541,15 +554,15 @@ class SplitResizeOverlay(private val context: Context) {
 
         val etSearch = EditText(context).apply {
             hint = "Buscar por nome ou pacote..."
-            setHintTextColor(Color.parseColor("#75777D"))
-            setTextColor(Color.parseColor("#E1E2E9"))
+            setHintTextColor(pal.onSurfaceVariant)
+            setTextColor(pal.onSurface)
             textSize = 13f
             isSingleLine = true
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setPadding(dp(12), dp(9), dp(12), dp(9))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#191C21"))
+                setColor(pal.surfaceLow)
                 cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#2E3036"))
+                setStroke(dp(1).coerceAtLeast(1), pal.outlineVariant)
             }
         }
         card.addView(etSearch, LinearLayout.LayoutParams(
@@ -558,8 +571,8 @@ class SplitResizeOverlay(private val context: Context) {
 
         val cbAll = CheckBox(context).apply {
             text = "Mostrar todos os pacotes (incl. sistema / BYD)"
-            setTextColor(Color.parseColor("#A9ABB2"))
-            textSize = 11.5f
+            setTextColor(pal.onSurfaceVariant)
+            textSize = 12f
         }
         card.addView(cbAll)
 
@@ -572,7 +585,8 @@ class SplitResizeOverlay(private val context: Context) {
                 val row = (convertView as? LinearLayout) ?: LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(8), dp(7), dp(8), dp(7))
+                    minimumHeight = dp(48)
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
                     addView(ImageView(context).apply {
                         tag = "icon"
                         layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(10) }
@@ -582,14 +596,14 @@ class SplitResizeOverlay(private val context: Context) {
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                         addView(TextView(context).apply {
                             tag = "label"
-                            setTextColor(Color.parseColor("#E1E2E9"))
-                            textSize = 12.5f
-                            setTypeface(typeface, Typeface.BOLD)
+                            setTextColor(pal.onSurface)
+                            textSize = 13f
+                            typeface = HmiFonts.SANS_BOLD
                         })
                         addView(TextView(context).apply {
                             tag = "pkg"
-                            setTextColor(Color.parseColor("#A9ABB2"))
-                            textSize = 10.5f
+                            setTextColor(pal.onSurfaceVariant)
+                            textSize = 11f
                         })
                     })
                 }
@@ -645,19 +659,23 @@ class SplitResizeOverlay(private val context: Context) {
     private fun showExactBoundsOverlay(session: ActiveSplitSession) {
         val wm = windowManager ?: return
         hidePanel()
+        val pal = palette()
         val l = session.layout
 
         fun numInput(value: Int): EditText = EditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             setText(value.toString())
-            setTextColor(Color.parseColor("#E1E2E9"))
-            textSize = 12.5f
+            setTextColor(pal.onSurface)
+            textSize = 13f
+            typeface = HmiFonts.MONO_MEDIUM
+            fontFeatureSettings = "tnum"
             gravity = Gravity.CENTER
+            minimumHeight = dp(40)
             setPadding(dp(8), dp(6), dp(8), dp(6))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#191C21"))
+                setColor(pal.surfaceLow)
                 cornerRadius = dp(8).toFloat()
-                setStroke(dp(1), Color.parseColor("#2E3036"))
+                setStroke(dp(1).coerceAtLeast(1), pal.outlineVariant)
             }
         }
 
@@ -671,9 +689,9 @@ class SplitResizeOverlay(private val context: Context) {
                 setPadding(0, dp(8), 0, 0)
                 addView(TextView(context).apply {
                     text = title
-                    setTextColor(Color.parseColor("#38BDF8"))
-                    textSize = 12f
-                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(pal.cyan)
+                    textSize = 12.5f
+                    typeface = HmiFonts.SANS_BOLD
                 })
                 val inputs = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -686,8 +704,8 @@ class SplitResizeOverlay(private val context: Context) {
                             }
                             addView(TextView(context).apply {
                                 text = lbl
-                                setTextColor(Color.parseColor("#A9ABB2"))
-                                textSize = 10.5f
+                                setTextColor(pal.onSurfaceVariant)
+                                textSize = 11f
                             })
                             addView(et)
                         })
@@ -705,15 +723,15 @@ class SplitResizeOverlay(private val context: Context) {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(14), dp(18), dp(14))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F5111620"))
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#9938BDF8"))
+                setColor(ObsidianTokens.withAlpha(pal.modalBg, 246))
+                cornerRadius = dp(if (pal.isOcean) 20 else 14).toFloat()
+                setStroke(dp(1).coerceAtLeast(1), ObsidianTokens.withAlpha(pal.cyan, 160))
             }
             addView(TextView(context).apply {
                 text = "Dimensões livres (${l.screenW}×${l.screenH} px)"
-                setTextColor(Color.parseColor("#E1E2E9"))
+                setTextColor(pal.onSurface)
                 textSize = 14f
-                setTypeface(typeface, Typeface.BOLD)
+                typeface = HmiFonts.SANS_BOLD
             })
             addView(row1)
             addView(row2)
