@@ -1,7 +1,9 @@
 package br.com.songplus.mobile.ui
 
+import android.view.View
 import br.com.songplus.mobile.data.ConnectionMode
 import br.com.songplus.mobile.data.MobilePrefs
+import br.com.songplus.mobile.data.isSafeHttpUrl
 import br.com.songplus.mobile.databinding.TabMobileOptionsBinding
 
 class ExportOptionsTabController(
@@ -43,11 +45,15 @@ class ExportOptionsTabController(
 
         binding.btnOptTestConn.setOnClickListener {
             persistFields()
-            onTestConnection()
+            if (validateCurrentModeInputs()) {
+                onTestConnection()
+            }
         }
         binding.btnOptSyncNow.setOnClickListener {
             persistFields()
-            onSaveAndSync()
+            if (validateCurrentModeInputs()) {
+                onSaveAndSync()
+            }
         }
         binding.btnOptPastePairing.setOnClickListener { onPastePairing() }
 
@@ -73,6 +79,8 @@ class ExportOptionsTabController(
         binding.switchAlertLowBat.setOnCheckedChangeListener { _, checked ->
             if (!syncingUi) prefs.alertLowBatteryEnabled = checked
         }
+        // Sentry retired in v3.2.5 (commit 625b738): keep switch hidden to avoid dead UX
+        binding.switchAlertSentry.visibility = View.GONE
         binding.switchAlertSentry.setOnCheckedChangeListener { _, checked ->
             if (!syncingUi) prefs.alertSentryEnabled = checked
         }
@@ -84,11 +92,47 @@ class ExportOptionsTabController(
         syncFromPrefs()
     }
 
+    private fun validateCurrentModeInputs(): Boolean {
+        return when (prefs.connectionMode) {
+            ConnectionMode.DEMO -> true
+            ConnectionMode.DIRECT_HTTP -> {
+                if (!isSafeHttpUrl(prefs.directCarUrl)) {
+                    setStatusText("✕ Informe uma URL Direta válida (http:// ou https://).")
+                    binding.etDirectCarUrl.error = "URL inválida"
+                    false
+                } else {
+                    binding.etDirectCarUrl.error = null
+                    true
+                }
+            }
+            ConnectionMode.CLOUD_RELAY -> {
+                if (!isSafeHttpUrl(prefs.cloudRelayUrl)) {
+                    setStatusText("✕ Informe uma URL de Nuvem válida (http:// ou https://).")
+                    binding.etCloudRelayUrl.error = "URL inválida"
+                    false
+                } else {
+                    binding.etCloudRelayUrl.error = null
+                    true
+                }
+            }
+        }
+    }
+
     private fun selectMode(mode: ConnectionMode) {
         persistFields()
         prefs.connectionMode = mode
         updateModePills()
+        updateModeFieldVisibility()
         onModeChanged()
+    }
+
+    private fun updateModeFieldVisibility() {
+        val m = prefs.connectionMode
+        binding.etDirectCarUrl.visibility = if (m == ConnectionMode.DIRECT_HTTP) View.VISIBLE else View.GONE
+        binding.etCloudRelayUrl.visibility = if (m == ConnectionMode.CLOUD_RELAY) View.VISIBLE else View.GONE
+        binding.etApiToken.visibility = if (m == ConnectionMode.DEMO) View.GONE else View.VISIBLE
+        binding.btnOptTestConn.isEnabled = m != ConnectionMode.DEMO
+        binding.btnOptTestConn.alpha = if (m != ConnectionMode.DEMO) 1f else 0.5f
     }
 
     fun persistFields() {
@@ -106,9 +150,12 @@ class ExportOptionsTabController(
             binding.switchUnitKmL.isChecked = prefs.showKmPerLiter
             binding.switchUnitTpmsBar.isChecked = prefs.showTpmsBar
             binding.switchAlertLowBat.isChecked = prefs.alertLowBatteryEnabled
-            binding.switchAlertSentry.isChecked = prefs.alertSentryEnabled
+            binding.switchAlertLowBat.text = "Alerta de bateria baixa (≤ ${prefs.alertLowBatteryThreshold}%)"
+            binding.switchAlertSentry.visibility = View.GONE
+            binding.switchAlertSentry.isChecked = false
             binding.switchAlertChargeDone.isChecked = prefs.alertChargeCompleteEnabled
             updateModePills()
+            updateModeFieldVisibility()
             updateIntervalPills()
         } finally {
             syncingUi = false

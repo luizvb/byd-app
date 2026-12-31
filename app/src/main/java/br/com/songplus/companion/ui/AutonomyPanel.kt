@@ -30,9 +30,11 @@ import br.com.songplus.companion.data.VehicleStateStore
 import br.com.songplus.companion.databinding.ActivityAutonomyBinding
 import br.com.songplus.companion.overlay.SystemNavBarController
 import br.com.songplus.companion.service.CompanionService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -70,6 +72,8 @@ class AutonomyPanel(
 
     private var companionService: CompanionService? = null
     private var stateObserverJob: Job? = null
+    private var chartLoadJob: Job? = null
+    private var activityLoadJob: Job? = null
     private var lastActivitySignature: String? = null
     private var lastChartSignature: String? = null
 
@@ -141,7 +145,11 @@ class AutonomyPanel(
 
     fun release() {
         stateObserverJob?.cancel()
+        chartLoadJob?.cancel()
+        activityLoadJob?.cancel()
         stateObserverJob = null
+        chartLoadJob = null
+        activityLoadJob = null
     }
 
     private fun activeStateStore(): VehicleStateStore = companionService?.stateStore ?: fallbackStore
@@ -154,7 +162,8 @@ class AutonomyPanel(
             evHevMode = prefs.evHevMode,
             socTargetPercent = prefs.socTargetPercent,
             sentryArmed = prefs.sentryEnabled,
-            dashcamRecording = prefs.dashcamEnabled
+            dashcamRecording = prefs.dashcamEnabled,
+            hasRealData = false
         )
         return if (last != null) {
             base.copy(
@@ -174,7 +183,9 @@ class AutonomyPanel(
                 isCharging = last.isCharging,
                 chargingPowerKw = last.chargingPowerKw,
                 evHevMode = last.evHevMode,
-                driveMode = last.driveMode
+                driveMode = last.driveMode,
+                hasRealData = true,
+                lastTelemetrySyncMs = last.timestampMs
             )
         } else {
             base
@@ -694,57 +705,70 @@ class AutonomyPanel(
         }
 
         val sinceMs = activeRange.durationMs?.let { System.currentTimeMillis() - it }
-        val repoSamples = autonomyRepo.loadSamples(limit = 500, sinceMs = sinceMs)
-        val chartSig = "$activeMetric|$activeRange|$showKmL|${p.isOcean}|${repoSamples.size}|${repoSamples.lastOrNull()?.timestampMs}|${s.consumptionHistory.hashCode()}"
-        if (chartSig == lastChartSignature) return
-        lastChartSignature = chartSig
+        val rangeLabel = activeRange.label
+        val metric = activeMetric
+        val oceanFlag = p.isOcean
+        val hasRealData = s.hasRealData
+        val evHevMode = s.evHevMode
+        val driveMode = s.driveMode
+        val fallbackHist = if (hasRealData) s.consumptionHistory else emptyList()
 
-        val (chartPoints, sourceLabel) = if (repoSamples.size >= 2) {
-            val pts = repoSamples.mapNotNull { sample ->
-                val v = metricValueFromSample(sample, activeMetric, showKmL) ?: return@mapNotNull null
-                AutonomyChartPoint(
-                    timestampMs = sample.timestampMs,
-                    value = v,
-                    label = dtFmt.format(Date(sample.timestampMs)),
-                    subLabel = "${dtFmt.format(Date(sample.timestampMs))} · ${sample.evHevMode}/${sample.driveMode}"
-                )
+        chartLoadJob?.cancel()
+        chartLoadJob = host.lifecycleScope.launch {
+            val repoSamples = withContext(Dispatchers.IO) {
+                autonomyRepo.loadSamples(limit = 500, sinceMs = sinceMs)
             }
-            pts to "${pts.size} amostras registradas · ${activeRange.label}"
-        } else if (activeMetric == AutonomyChartMetric.ECONOMY && s.consumptionHistory.size >= 2) {
-            val pts = s.consumptionHistory.mapIndexed { idx, kmL ->
-                val v = if (showKmL) kmL else if (kmL > 0.1f) (100f / kmL).coerceAtMost(40f) else 0f
-                AutonomyChartPoint(
-                    timestampMs = null,
-                    value = v,
-                    label = "#${idx + 1}",
-                    subLabel = "Leitura #${idx + 1} · ${s.evHevMode}/${s.driveMode}"
-                )
+            val chartSig = "$metric|$activeRange|$showKmL|$oceanFlag|${repoSamples.size}|${repoSamples.lastOrNull()?.timestampMs}|${fallbackHist.hashCode()}"
+            if (chartSig == lastChartSignature) return@launch
+            lastChartSignature = chartSig
+
+            val (chartPoints, sourceLabel) = if (repoSamples.size >= 2) {
+                val pts = repoSamples.mapNotNull { sample ->
+                    val v = metricValueFromSample(sample, metric, showKmL) ?: return@mapNotNull null
+                    AutonomyChartPoint(
+                        timestampMs = sample.timestampMs,
+                        value = v,
+                        label = dtFmt.format(Date(sample.timestampMs)),
+                        subLabel = "${dtFmt.format(Date(sample.timestampMs))} · ${sample.evHevMode}/${sample.driveMode}"
+                    )
+                }
+                pts to "${pts.size} amostras registradas · $rangeLabel"
+            } else if (metric == AutonomyChartMetric.ECONOMY && hasRealData && fallbackHist.size >= 2) {
+                val pts = fallbackHist.mapIndexed { idx, kmL ->
+                    val v = if (showKmL) kmL else if (kmL > 0.1f) (100f / kmL).coerceAtMost(40f) else 0f
+                    AutonomyChartPoint(
+                        timestampMs = null,
+                        value = v,
+                        label = "#${idx + 1}",
+                        subLabel = "Leitura #${idx + 1} · $evHevMode/$driveMode"
+                    )
+                }
+                pts to "Amostras recentes da sessão · arraste p/ inspecionar"
+            } else {
+                emptyList<AutonomyChartPoint>() to "Sem histórico suficiente para $rangeLabel ainda"
             }
-            pts to "Amostras recentes da sessão · arraste p/ inspecionar"
-        } else {
-            emptyList<AutonomyChartPoint>() to "Sem histórico suficiente para ${activeRange.label} ainda"
-        }
 
-        binding.tvChartSourceLabel.text = sourceLabel
-        binding.autonomyTrendChart.setData(chartPoints, activeMetric, showKmL)
+            binding.tvChartSourceLabel.text = sourceLabel
+            binding.autonomyTrendChart.setData(chartPoints, metric, showKmL)
 
-        val unit = activeMetric.unitLabel(showKmL)
-        val dec = activeMetric.decimals
-        if (chartPoints.isNotEmpty()) {
-            val vals = chartPoints.map { it.value }
-            val minV = vals.minOrNull() ?: 0f
-            val maxV = vals.maxOrNull() ?: 0f
-            val avgV = vals.average().toFloat()
-            val last = chartPoints.last()
-            binding.tvStatMin.text = "${"%.${dec}f".format(ptBr, minV)} $unit"
-            binding.tvStatAvg.text = "${"%.${dec}f".format(ptBr, avgV)} $unit"
-            binding.tvStatMax.text = "${"%.${dec}f".format(ptBr, maxV)} $unit"
-            binding.tvStatSelected.text = "${"%.${dec}f".format(ptBr, last.value)} $unit · ${last.subLabel}"
-        } else {
-            binding.tvStatMin.text = "--"
-            binding.tvStatAvg.text = "--"
-            binding.tvStatMax.text = "--"
-            binding.tvStatSelected.text = "Aguardando amostras"
+            val unit = metric.unitLabel(showKmL)
+            val dec = metric.decimals
+            if (chartPoints.isNotEmpty()) {
+                val vals = chartPoints.map { it.value }
+                val minV = vals.minOrNull() ?: 0f
+                val maxV = vals.maxOrNull() ?: 0f
+                val avgV = vals.average().toFloat()
+                val last = chartPoints.last()
+                binding.tvStatMin.text = "${"%.${dec}f".format(ptBr, minV)} $unit"
+                binding.tvStatAvg.text = "${"%.${dec}f".format(ptBr, avgV)} $unit"
+                binding.tvStatMax.text = "${"%.${dec}f".format(ptBr, maxV)} $unit"
+                binding.tvStatSelected.text = "${"%.${dec}f".format(ptBr, last.value)} $unit · ${last.subLabel}"
+            } else {
+                binding.tvStatMin.text = "--"
+                binding.tvStatAvg.text = "--"
+                binding.tvStatMax.text = "--"
+                binding.tvStatSelected.text = "Aguardando amostras"
+            }
         }
     }
 
@@ -772,168 +796,176 @@ class AutonomyPanel(
 
     private fun renderActivityList() {
         val p = palette()
-        val container = binding.listActivityContainer
-        container.removeAllViews()
-
-        val trips = tripRepo.loadTrips()
-        val actSig = "${p.isOcean}|${prefs.showKmPerLiter}|${trips.size}|${trips.firstOrNull()?.id}"
-        if (actSig == lastActivitySignature) return
-        lastActivitySignature = actSig
-        val charges = tripRepo.loadCharges()
-        val combined = mutableListOf<Pair<Long, Any>>()
-        trips.forEach { combined.add(it.endedAtMs to it) }
-        charges.forEach { combined.add(it.timestampMs to it) }
-        combined.sortByDescending { it.first }
-
-        if (combined.isEmpty()) {
-            val emptyBox = LinearLayout(host).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                background = miniCardBg(p)
-                setPadding(24, 34, 24, 34)
-                addView(TextView(host).apply {
-                    text = "Sem registros ainda"
-                    textSize = 13.5f
-                    typeface = HmiFonts.SANS_BOLD
-                    setTextColor(p.onSurface)
-                    gravity = Gravity.CENTER
-                })
-                addView(TextView(host).apply {
-                    text = "As viagens são gravadas automaticamente no ciclo D → P.\nOu use os botões acima para lançar um abastecimento ou recarga AC."
-                    textSize = 11f
-                    setTextColor(p.outline)
-                    gravity = Gravity.CENTER
-                    setPadding(0, 8, 0, 0)
-                })
-            }
-            container.addView(emptyBox)
-            return
-        }
-
         val showKmL = prefs.showKmPerLiter
-        combined.take(12).forEach { (_, item) ->
-            val card = LinearLayout(host).apply {
-                orientation = LinearLayout.VERTICAL
-                background = miniCardBg(p)
-                setPadding(16, 11, 16, 11)
+        activityLoadJob?.cancel()
+        activityLoadJob = host.lifecycleScope.launch {
+            val (trips, charges, totals) = withContext(Dispatchers.IO) {
+                Triple(tripRepo.loadTrips(), tripRepo.loadCharges(), tripRepo.getTotals())
             }
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 7 }
+            // P0 fix: evaluate full signature (including charges and totals) BEFORE clearing views!
+            val actSig = "${p.isOcean}|$showKmL|${trips.size}|${trips.firstOrNull()?.id}|${trips.firstOrNull()?.endedAtMs}|${charges.size}|${charges.firstOrNull()?.id}|${charges.firstOrNull()?.timestampMs}|${"%.2f".format(totals.totalDistanceKm)}"
+            if (actSig == lastActivitySignature) return@launch
+            lastActivitySignature = actSig
 
-            if (item is TripRecord) {
-                val top = LinearLayout(host).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                val badge = if (item.isAutoGear) "AUTO D→P" else "VIAGEM"
-                top.addView(TextView(host).apply {
-                    text = "${dtFmt.format(Date(item.endedAtMs))} · $badge"
-                    textSize = 10f
-                    typeface = HmiFonts.SANS_BOLD
-                    fontFeatureSettings = "tnum"
-                    setTextColor(if (item.isAutoGear) p.cyan else p.secondary)
-                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val container = binding.listActivityContainer
+            container.removeAllViews()
 
-                val kmL = item.effectiveAvgKmPerL
-                val consStr = when {
-                    kmL != null && showKmL -> "${"%.1f".format(ptBr, kmL)} km/L"
-                    kmL != null -> "${"%.1f".format(ptBr, 100f / kmL)} L/100"
-                    item.electricKwh >= 0.05f -> "100% EV"
-                    else -> "--"
-                }
-                top.addView(TextView(host).apply {
-                    text = consStr
-                    textSize = 12f
-                    typeface = HmiFonts.SANS_BOLD
-                    fontFeatureSettings = "tnum"
-                    setTextColor(p.onSurface)
-                })
-                card.addView(top)
+            val combined = mutableListOf<Pair<Long, Any>>()
+            trips.forEach { combined.add(it.endedAtMs to it) }
+            charges.forEach { combined.add(it.timestampMs to it) }
+            combined.sortByDescending { it.first }
 
-                val sign = if (item.savingsVsGasBrl >= 0f) "+" else ""
-                val bottom = LinearLayout(host).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, 3, 0, 0)
+            if (combined.isEmpty()) {
+                val emptyBox = LinearLayout(host).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    background = miniCardBg(p)
+                    setPadding(24, 34, 24, 34)
+                    addView(TextView(host).apply {
+                        text = "Sem registros ainda"
+                        textSize = 13.5f
+                        typeface = HmiFonts.SANS_BOLD
+                        setTextColor(p.onSurface)
+                        gravity = Gravity.CENTER
+                    })
+                    addView(TextView(host).apply {
+                        text = "As viagens são gravadas automaticamente no ciclo D → P.\nOu use os botões acima para lançar um abastecimento ou recarga AC."
+                        textSize = 11f
+                        setTextColor(p.outline)
+                        gravity = Gravity.CENTER
+                        setPadding(0, 8, 0, 0)
+                    })
                 }
-                bottom.addView(TextView(host).apply {
-                    text = "${"%.1f".format(ptBr, item.distanceKm)} km · ${"%.2f".format(ptBr, item.fuelLiters)} L · ${"%.1f".format(ptBr, item.electricKwh)} kWh"
-                    textSize = 10.5f
-                    fontFeatureSettings = "tnum"
-                    setTextColor(p.onSurfaceVariant)
-                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                bottom.addView(TextView(host).apply {
-                    text = "${sign}R$ ${"%.2f".format(ptBr, item.savingsVsGasBrl)}"
-                    textSize = 10.5f
-                    typeface = HmiFonts.SANS_BOLD
-                    fontFeatureSettings = "tnum"
-                    setTextColor(if (item.savingsVsGasBrl >= 0f) p.mint else p.warning)
-                })
-                card.addView(bottom)
-
-                card.setOnClickListener {
-                    TripDialogs.showTripSummaryDialog(
-                        activity = host,
-                        record = item,
-                        prefs = prefs,
-                        tripRepo = tripRepo,
-                        titleOverride = "Detalhes da viagem",
-                        onOpenHistory = null,
-                        onDataChanged = { renderAll(activeStateStore().current) }
-                    )
-                }
-            } else if (item is ChargeSession) {
-                val top = LinearLayout(host).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                top.addView(TextView(host).apply {
-                    text = "${dtFmt.format(Date(item.timestampMs))} · RECARGA AC"
-                    textSize = 10f
-                    typeface = HmiFonts.SANS_BOLD
-                    fontFeatureSettings = "tnum"
-                    setTextColor(p.mint)
-                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                top.addView(TextView(host).apply {
-                    text = "+${"%.1f".format(ptBr, item.kwhAdded)} kWh"
-                    textSize = 12f
-                    typeface = HmiFonts.SANS_BOLD
-                    fontFeatureSettings = "tnum"
-                    setTextColor(p.onSurface)
-                })
-                card.addView(top)
-                card.addView(TextView(host).apply {
-                    text = "SoC ${item.startSoc}% → ${item.endSoc}% · Custo R$ ${"%.2f".format(ptBr, item.costBrl)}"
-                    textSize = 10.5f
-                    fontFeatureSettings = "tnum"
-                    setTextColor(p.onSurfaceVariant)
-                    setPadding(0, 3, 0, 0)
-                })
-                card.setOnLongClickListener {
-                    ObsidianDialogs.showConfirm(
-                        context = host,
-                        title = "Excluir recarga AC?",
-                        message = "Remover recarga de +${"%.1f".format(ptBr, item.kwhAdded)} kWh?",
-                        positiveText = "Excluir",
-                        negativeText = "Cancelar",
-                        destructive = true,
-                        onPositive = {
-                            tripRepo.deleteCharge(item.id)
-                            renderAll(activeStateStore().current)
-                        }
-                    )
-                    true
-                }
+                container.addView(emptyBox)
+                return@launch
             }
 
-            container.addView(card, lp)
+            combined.take(12).forEach { (_, item) ->
+                val card = LinearLayout(host).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = miniCardBg(p)
+                    setPadding(16, 11, 16, 11)
+                }
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = 7 }
+
+                if (item is TripRecord) {
+                    val top = LinearLayout(host).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                    val badge = if (item.isAutoGear) "AUTO D→P" else "VIAGEM"
+                    top.addView(TextView(host).apply {
+                        text = "${dtFmt.format(Date(item.endedAtMs))} · $badge"
+                        textSize = 10f
+                        typeface = HmiFonts.SANS_BOLD
+                        fontFeatureSettings = "tnum"
+                        setTextColor(if (item.isAutoGear) p.cyan else p.secondary)
+                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+                    val kmL = item.effectiveAvgKmPerL
+                    val consStr = when {
+                        kmL != null && showKmL -> "${"%.1f".format(ptBr, kmL)} km/L"
+                        kmL != null -> "${"%.1f".format(ptBr, 100f / kmL)} L/100"
+                        item.electricKwh >= 0.05f -> "100% EV"
+                        else -> "--"
+                    }
+                    top.addView(TextView(host).apply {
+                        text = consStr
+                        textSize = 12f
+                        typeface = HmiFonts.SANS_BOLD
+                        fontFeatureSettings = "tnum"
+                        setTextColor(p.onSurface)
+                    })
+                    card.addView(top)
+
+                    val sign = if (item.savingsVsGasBrl >= 0f) "+" else ""
+                    val bottom = LinearLayout(host).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        setPadding(0, 3, 0, 0)
+                    }
+                    bottom.addView(TextView(host).apply {
+                        text = "${"%.1f".format(ptBr, item.distanceKm)} km · ${"%.2f".format(ptBr, item.fuelLiters)} L · ${"%.1f".format(ptBr, item.electricKwhNet)} kWh"
+                        textSize = 10.5f
+                        fontFeatureSettings = "tnum"
+                        setTextColor(p.onSurfaceVariant)
+                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                    bottom.addView(TextView(host).apply {
+                        text = "${sign}R$ ${"%.2f".format(ptBr, item.savingsVsGasBrl)}"
+                        textSize = 10.5f
+                        typeface = HmiFonts.SANS_BOLD
+                        fontFeatureSettings = "tnum"
+                        setTextColor(if (item.savingsVsGasBrl >= 0f) p.mint else p.warning)
+                    })
+                    card.addView(bottom)
+
+                    card.setOnClickListener {
+                        TripDialogs.showTripSummaryDialog(
+                            activity = host,
+                            record = item,
+                            prefs = prefs,
+                            tripRepo = tripRepo,
+                            titleOverride = "Detalhes da viagem",
+                            onOpenHistory = null,
+                            onDataChanged = { renderAll(activeStateStore().current) }
+                        )
+                    }
+                } else if (item is ChargeSession) {
+                    val top = LinearLayout(host).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                    val badge = if (item.autoDetected) "AUTO AC" else "RECARGA AC"
+                    top.addView(TextView(host).apply {
+                        text = "${dtFmt.format(Date(item.timestampMs))} · $badge"
+                        textSize = 10f
+                        typeface = HmiFonts.SANS_BOLD
+                        fontFeatureSettings = "tnum"
+                        setTextColor(p.mint)
+                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                    top.addView(TextView(host).apply {
+                        text = "+${"%.1f".format(ptBr, item.batteryKwh)} kWh"
+                        textSize = 12f
+                        typeface = HmiFonts.SANS_BOLD
+                        fontFeatureSettings = "tnum"
+                        setTextColor(p.onSurface)
+                    })
+                    card.addView(top)
+                    val confTag = item.sohConfidence?.let { " · SOH $it" }.orEmpty()
+                    card.addView(TextView(host).apply {
+                        text = "SoC ${item.startSoc}% → ${item.endSoc}% · R$ ${"%.2f".format(ptBr, item.costBrl)}$confTag"
+                        textSize = 10.5f
+                        fontFeatureSettings = "tnum"
+                        setTextColor(p.onSurfaceVariant)
+                        setPadding(0, 3, 0, 0)
+                    })
+                    card.setOnLongClickListener {
+                        ObsidianDialogs.showConfirm(
+                            context = host,
+                            title = "Excluir recarga AC?",
+                            message = "Remover recarga de +${"%.1f".format(ptBr, item.batteryKwh)} kWh?",
+                            positiveText = "Excluir",
+                            negativeText = "Cancelar",
+                            destructive = true,
+                            onPositive = {
+                                tripRepo.deleteCharge(item.id)
+                                renderAll(activeStateStore().current)
+                            }
+                        )
+                        true
+                    }
+                }
+
+                container.addView(card, lp)
+            }
         }
     }
 
     private fun renderProjectionPanel(s: VehicleSnapshot, lastSoh: Float?) {
         val kwhPer100 = s.consumptionKwhPer100.coerceAtLeast(8f)
-        val evCostPerKm = (kwhPer100 / 100f) * prefs.acTariffBrl
+        val evCostPerKm = (kwhPer100 / 100f) * (prefs.acTariffBrl / TripAndBatteryRepository.DEFAULT_OBC_EFFICIENCY_HIGH_AC)
         val hevCostPerKm = (s.avgFuel50KmLPer100Km.coerceAtLeast(1f) / 100f) * prefs.gasPriceBrl
         val gasCostPerKm = prefs.gasPriceBrl / prefs.gasBaselineKmPerL.coerceAtLeast(1f)
         val maxCost = maxOf(evCostPerKm, hevCostPerKm, gasCostPerKm, 0.01f)
@@ -952,7 +984,8 @@ class AutonomyPanel(
         setWeight(binding.barCostHevRest, (100f - hevW).coerceAtLeast(0.1f))
 
         val fullTankKm = (prefs.fuelTankCapacityLiters * s.avg50KmPerL).toInt()
-        val fullEvKm = ((prefs.batteryNominalKwh / kwhPer100) * 100f).toInt().coerceIn(30, 160)
+        val usableKwh = s.usableBatteryKwh(prefs.batteryNominalKwh, tripRepo.lfpUsableRatio)
+        val fullEvKm = ((usableKwh / kwhPer100) * 100f).toInt().coerceIn(30, 160)
         val combinedMax = fullTankKm + fullEvKm
 
         binding.tvProjFullTank.text = "~${intFmt.format(fullTankKm)} km"
@@ -960,7 +993,8 @@ class AutonomyPanel(
         binding.tvProjCombinedMax.text = "~${intFmt.format(combinedMax)} km"
 
         val p = palette()
-        val sohStr = lastSoh?.let { "${"%.1f".format(ptBr, it)}%" } ?: "N/D"
+        val sohConf = tripRepo.getLastSohConfidence()?.let { " ($it)" }.orEmpty()
+        val sohStr = lastSoh?.let { "${"%.1f".format(ptBr, it)}%$sohConf" } ?: "N/D"
         binding.tvProjSoh12v.text = "$sohStr · ${"%.1f".format(ptBr, s.battery12vVolts)} V"
         binding.tvProjSoh12v.setTextColor(
             when {
@@ -970,9 +1004,10 @@ class AutonomyPanel(
             }
         )
 
+        val blendLabel = if (kotlin.math.abs(tripRepo.fuelEnergyKwhPerL - TripAndBatteryRepository.FUEL_ENERGY_E32_KWH_PER_L) < 0.05f) "E32" else "E30"
         binding.tvSmartTip.text = buildSmartEfficiencyTip(s)
         binding.tvTariffSummary.text =
-            "Gasolina R$ ${"%.2f".format(ptBr, prefs.gasPriceBrl)}/L · AC R$ ${"%.2f".format(ptBr, prefs.acTariffBrl)}/kWh · Base ${"%.1f".format(ptBr, prefs.gasBaselineKmPerL)} km/L"
+            "Gas. $blendLabel R$ ${"%.2f".format(ptBr, prefs.gasPriceBrl)}/L · AC R$ ${"%.2f".format(ptBr, prefs.acTariffBrl)}/kWh · Base ${"%.1f".format(ptBr, prefs.gasBaselineKmPerL)} km/L"
     }
 
     private fun buildSmartEfficiencyTip(s: VehicleSnapshot): String {
@@ -1082,18 +1117,39 @@ class AutonomyPanel(
         val etKwh = ObsidianDialogs.styledInput(host, "Ex: 14.5", inputType = numInput).apply {
             fontFeatureSettings = "tnum"
         }
+
+        val cbWallMeter = android.widget.CheckBox(host).apply {
+            text = "Medidor da tomada AC (desconta ~10% perda OBC)"
+            setTextColor(palette().onSurface)
+            textSize = 12f
+            isChecked = false
+            setPadding(0, 10, 0, 6)
+        }
+        val cbPortable = android.widget.CheckBox(host).apply {
+            text = "Carregador portátil ≤2,2 kW (~15% perda OBC)"
+            setTextColor(palette().onSurfaceVariant)
+            textSize = 11.5f
+            isChecked = false
+            visibility = View.GONE
+        }
+        cbWallMeter.setOnCheckedChangeListener { _, checked ->
+            cbPortable.visibility = if (checked) View.VISIBLE else View.GONE
+        }
+
         layout.addView(ObsidianDialogs.styledLabel(host, "SoC inicial (%)"))
         layout.addView(etStart)
         layout.addView(ObsidianDialogs.styledLabel(host, "SoC final (%)"))
         layout.addView(etEnd)
         layout.addView(ObsidianDialogs.styledLabel(host, "Energia adicionada (kWh)"))
         layout.addView(etKwh)
+        layout.addView(cbWallMeter)
+        layout.addView(cbPortable)
 
         var dialog: android.app.Dialog? = null
         dialog = ObsidianDialogs.showCustom(
             context = host,
             title = "Registrar Recarga AC",
-            subtitle = "Tipo 2 (até 6,6 kW) · ΔSoC ≥ 50% recalcula o SOH da bateria Blade",
+            subtitle = "Tipo 2 (até 6,6 kW AC) · ΔSoC ≥ 60% até 100% = SOH confiança ALTA",
             content = layout,
             positiveText = "Salvar",
             negativeText = "Cancelar",
@@ -1108,13 +1164,32 @@ class AutonomyPanel(
                     AppToast.show(host, "Informe SoC final maior que inicial e kWh > 0.")
                     return@showCustom
                 }
-                val session = tripRepo.logCharge(type = "AC", startSoc = startSoc, endSoc = endSoc, kwhAdded = kwh)
-                val soh = tripRepo.estimateSohPercent(startSoc, endSoc, kwh, prefs.batteryNominalKwh)
+                val source = if (cbWallMeter.isChecked) {
+                    ChargeSession.SOURCE_WALL_METER
+                } else {
+                    ChargeSession.SOURCE_BMS_PACK
+                }
+                val eta = if (cbWallMeter.isChecked && cbPortable.isChecked) {
+                    TripAndBatteryRepository.DEFAULT_OBC_EFFICIENCY_PORTABLE
+                } else {
+                    TripAndBatteryRepository.DEFAULT_OBC_EFFICIENCY_HIGH_AC
+                }
+                val session = tripRepo.logCharge(
+                    type = "AC",
+                    startSoc = startSoc,
+                    endSoc = endSoc,
+                    kwhAdded = kwh,
+                    energySource = source,
+                    obcEfficiency = eta
+                )
                 renderAll(activeStateStore().current)
-                val sohMsg = soh?.let { " · SOH est. ${"%.1f".format(ptBr, it)}%" }.orEmpty()
+                val sohMsg = session.estimatedSohPercent?.let {
+                    val conf = session.sohConfidence?.let { c -> " [$c]" }.orEmpty()
+                    " · SOH est. ${"%.1f".format(ptBr, it)}%$conf"
+                }.orEmpty()
                 AppToast.show(
                     host,
-                    "Recarga AC salva (+${"%.1f".format(ptBr, session.kwhAdded)} kWh · R$ ${"%.2f".format(ptBr, session.costBrl)})$sohMsg"
+                    "Recarga AC salva (+${"%.1f".format(ptBr, session.batteryKwh)} kWh bat. · R$ ${"%.2f".format(ptBr, session.costBrl)})$sohMsg"
                 )
                 dialog?.dismiss()
             }
@@ -1126,21 +1201,34 @@ class AutonomyPanel(
             orientation = LinearLayout.VERTICAL
         }
         val numInput = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-        val etGas = ObsidianDialogs.styledInput(host, "R$/L", prefs.gasPriceBrl.toString(), numInput).apply {
+        val etGas = ObsidianDialogs.styledInput(host, "R$/L", "%.2f".format(ptBr, prefs.gasPriceBrl), numInput).apply {
             fontFeatureSettings = "tnum"
         }
-        val etAc = ObsidianDialogs.styledInput(host, "R$/kWh", prefs.acTariffBrl.toString(), numInput).apply {
+        val etAc = ObsidianDialogs.styledInput(host, "R$/kWh", "%.2f".format(ptBr, prefs.acTariffBrl), numInput).apply {
             fontFeatureSettings = "tnum"
         }
-        val etBase = ObsidianDialogs.styledInput(host, "km/L", prefs.gasBaselineKmPerL.toString(), numInput).apply {
+        val etBase = ObsidianDialogs.styledInput(host, "km/L", "%.1f".format(ptBr, prefs.gasBaselineKmPerL), numInput).apply {
             fontFeatureSettings = "tnum"
         }
-        val etTank = ObsidianDialogs.styledInput(host, "Song Plus = 60", prefs.fuelTankCapacityLiters.toString(), numInput).apply {
+        val etTank = ObsidianDialogs.styledInput(host, "Song Plus = 60", "%.0f".format(ptBr, prefs.fuelTankCapacityLiters), numInput).apply {
             fontFeatureSettings = "tnum"
         }
-        val etBat = ObsidianDialogs.styledInput(host, "Song Plus = 18.3", prefs.batteryNominalKwh.toString(), numInput).apply {
+        val etBat = ObsidianDialogs.styledInput(host, "Song Plus = 18,3", "%.1f".format(ptBr, prefs.batteryNominalKwh), numInput).apply {
             fontFeatureSettings = "tnum"
         }
+        val etFuelEnergy = ObsidianDialogs.styledInput(
+            host,
+            "E30 = 8,08 · E32 = 7,95",
+            "%.2f".format(ptBr, tripRepo.fuelEnergyKwhPerL),
+            numInput
+        ).apply { fontFeatureSettings = "tnum" }
+        val etUsable = ObsidianDialogs.styledInput(
+            host,
+            "0,70 a 1,00 (padrão 0,88)",
+            "%.2f".format(ptBr, tripRepo.lfpUsableRatio),
+            numInput
+        ).apply { fontFeatureSettings = "tnum" }
+
         layout.addView(ObsidianDialogs.styledLabel(host, "Preço gasolina (R$/L)"))
         layout.addView(etGas)
         layout.addView(ObsidianDialogs.styledLabel(host, "Tarifa energia AC (R$/kWh)"))
@@ -1149,13 +1237,17 @@ class AutonomyPanel(
         layout.addView(etBase)
         layout.addView(ObsidianDialogs.styledLabel(host, "Capacidade tanque (L) — Song Plus = 60"))
         layout.addView(etTank)
-        layout.addView(ObsidianDialogs.styledLabel(host, "Bateria nominal (kWh) — Song Plus = 18.3"))
+        layout.addView(ObsidianDialogs.styledLabel(host, "Bateria nominal (kWh) — Song Plus = 18,3"))
         layout.addView(etBat)
+        layout.addView(ObsidianDialogs.styledLabel(host, "Energia gasolina BR (kWh/L) — E30=8,08 · E32=7,95"))
+        layout.addView(etFuelEnergy)
+        layout.addView(ObsidianDialogs.styledLabel(host, "Fração útil Blade LFP (padrão 0,88)"))
+        layout.addView(etUsable)
 
         ObsidianDialogs.showCustom(
             context = host,
             title = "Calibrar Tanque, Bateria & Tarifas",
-            subtitle = "Parâmetros de referência do Song Plus DM-i",
+            subtitle = "Parâmetros de referência do Song Plus DM-i (Brasil)",
             content = layout,
             positiveText = "Salvar",
             negativeText = "Cancelar",
@@ -1167,6 +1259,8 @@ class AutonomyPanel(
                 etBase.text.toString().replace(',', '.').toFloatOrNull()?.let { prefs.gasBaselineKmPerL = it }
                 etTank.text.toString().replace(',', '.').toFloatOrNull()?.let { prefs.fuelTankCapacityLiters = it }
                 etBat.text.toString().replace(',', '.').toFloatOrNull()?.let { prefs.batteryNominalKwh = it }
+                etFuelEnergy.text.toString().replace(',', '.').toFloatOrNull()?.let { tripRepo.fuelEnergyKwhPerL = it }
+                etUsable.text.toString().replace(',', '.').toFloatOrNull()?.let { tripRepo.lfpUsableRatio = it }
                 renderAll(activeStateStore().current)
                 AppToast.show(host, "Parâmetros salvos!")
             }

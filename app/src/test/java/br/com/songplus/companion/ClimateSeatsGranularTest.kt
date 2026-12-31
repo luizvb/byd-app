@@ -35,7 +35,17 @@ class ClimateSeatsGranularTest {
 
     private class FakeAdbClient(
         context: Context,
-        private val responder: (String) -> ShellResult = { ShellResult(0, "Result: Parcel(00000000 00000001   '........')") }
+        private val responder: (String) -> ShellResult = { cmd ->
+            val markers = Regex("""echo\s+@@(W\d+)""").findAll(cmd).map { it.groupValues[1] }.toList()
+            if (markers.isNotEmpty()) {
+                ShellResult(
+                    0,
+                    markers.joinToString("\n") { "@@$it\nResult: Parcel(00000000 00000001   '........')" }
+                )
+            } else {
+                ShellResult(0, "Result: Parcel(00000000 00000001   '........')")
+            }
+        }
     ) : LocalAdbClient(context) {
         val commands = mutableListOf<String>()
         override suspend fun shell(command: String, host: String, port: Int): ShellResult {

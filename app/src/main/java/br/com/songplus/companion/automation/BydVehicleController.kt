@@ -7,6 +7,14 @@ import br.com.songplus.companion.data.DriverProfile
 import br.com.songplus.companion.data.SunroofState
 import br.com.songplus.companion.data.VehicleStateStore
 import br.com.songplus.companion.data.WindowState
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+enum class ParkState {
+    PARK,
+    NOT_PARK,
+    UNKNOWN
+}
 
 data class AutomationReport(
     val success: Boolean,
@@ -30,31 +38,54 @@ class BydVehicleController(
     val writeLogger: BydWriteLogger = autoservice.writeLogger ?: BydWriteLogger(prefs)
 ) {
 
+    private val commandMutex = Mutex()
+
+    @Volatile
+    var lastExtendedTelemetry: LiveTelemetryReading? = null
+        private set
+
     var onActionFeedback: ((VehicleAction, AutomationReport, br.com.songplus.companion.data.VehicleSnapshot) -> Unit)? = null
     var onClimateFeedback: ((ClimateCommand, AutomationReport) -> Unit)? = null
     var onCustomSpeech: ((String) -> Unit)? = null
 
-    suspend fun isLikelyInPark(): Boolean {
+    /**
+     * Reads current park state using fail-closed semantics:
+     * - [ParkState.PARK] only when gear is confirmed `P` AND speed is confirmed `<= 0.5 km/h` (or unavailable offline in custom parkCheck mock).
+     * - [ParkState.NOT_PARK] when gear != `P` or live speed > `0.5 km/h`.
+     * - [ParkState.UNKNOWN] when ADB / `autoservice` cannot confirm gear (blocks `requiresPark` actions).
+     */
+    suspend fun getParkState(): ParkState {
         val customCmd = prefs.getCommand("PARK_CHECK").ifBlank { prefs.parkCheckCmd }
         if (customCmd.isNotBlank()) {
             val res = adb.shellPriority(customCmd, prefs.adbHost, prefs.adbPort)
+            if (!res.isSuccess) return ParkState.UNKNOWN
             val text = "${res.output} ${res.error}".lowercase()
-            return res.isSuccess && (
-                text.contains("park") ||
-                    text.contains("gear=p") ||
-                    text.contains("gear=0") ||
-                    text.trim() == "1" ||
-                    text.trim() == "0"
-                )
+            val parked = text.contains("park") ||
+                text.contains("gear=p") ||
+                text.contains("gear=0") ||
+                text.trim() == "1" ||
+                text.trim() == "0"
+            if (!parked) return ParkState.NOT_PARK
+            val speedOk = !stateStore.current.telemetryLive || stateStore.current.speedKmh <= 0.5f
+            return if (speedOk) ParkState.PARK else ParkState.NOT_PARK
         }
-        val rawGear = autoservice.getInt(BydAutoserviceBridge.DEV_GEARBOX, BydAutoserviceBridge.FID_GEAR_AUTO_MODE)
-        val decoded = BydAutoserviceBridge.decodeGear(rawGear)
-        if (decoded != null) {
-            stateStore.update { it.copy(gear = decoded) }
-            return decoded == "P"
+        val (decodedGear, speedKmh) = autoservice.readGearAndSpeedQuick()
+        if (decodedGear == null) return ParkState.UNKNOWN
+        stateStore.update { s ->
+            s.copy(
+                gear = decodedGear,
+                speedKmh = speedKmh ?: s.speedKmh
+            )
         }
-        return true
+        val effectiveSpeed = speedKmh ?: if (stateStore.current.telemetryLive) stateStore.current.speedKmh else 0f
+        return if (decodedGear == "P" && effectiveSpeed <= 0.5f) {
+            ParkState.PARK
+        } else {
+            ParkState.NOT_PARK
+        }
     }
+
+    suspend fun isLikelyInPark(): Boolean = getParkState() == ParkState.PARK
 
     /**
      * Reads complete real-time DM-i telemetry (EV & Fuel range, SoC %, Fuel %, Gear, Speed,
@@ -70,6 +101,7 @@ class BydVehicleController(
                 }
             }
         )
+        lastExtendedTelemetry = r
         applyTelemetryReading(r, isFinal = true)
         return r
     }
@@ -229,14 +261,14 @@ class BydVehicleController(
         val logs = mutableListOf<String>()
 
         if (prefs.applyOnlyInPark) {
-            val parkCmd = prefs.getCommand("PARK_CHECK").ifBlank { prefs.parkCheckCmd }
-            if (parkCmd.isNotBlank() && !isLikelyInPark()) {
-                val msg = "Abortado: o veículo não parece estar em P (Park)."
-                writeLogger.recordError("STARTUP_AUTOMATIONS", "park_abort", msg, notes = "custom_park_check")
-                return AutomationReport(success = false, summary = msg)
-            } else if (parkCmd.isBlank() && !isLikelyInPark()) {
-                val msg = "Abortado: marcha atual não é P (Park)."
-                writeLogger.recordError("STARTUP_AUTOMATIONS", "park_abort", msg, notes = "gear=${stateStore.current.gear}")
+            val parkState = getParkState()
+            if (parkState != ParkState.PARK) {
+                val msg = if (parkState == ParkState.UNKNOWN) {
+                    "Abortado: estado de marcha desconhecido (fail-closed)."
+                } else {
+                    "Abortado: marcha atual não é P (Park) ou veículo em movimento."
+                }
+                writeLogger.recordError("STARTUP_AUTOMATIONS", "park_abort", msg, notes = "parkState=$parkState gear=${stateStore.current.gear}")
                 return AutomationReport(success = false, summary = msg)
             }
         }
@@ -343,16 +375,30 @@ class BydVehicleController(
     suspend fun executeAction(
         action: VehicleAction,
         emitFeedback: Boolean = true,
-        ignoreParkCheck: Boolean = false
-    ): AutomationReport {
-        if (!ignoreParkCheck && action.requiresPark && prefs.applyOnlyInPark) {
-            if (!isLikelyInPark()) {
-                val msg = "Abortado (${action.label}): veículo não está em P (Park)."
-                writeLogger.recordError(action.key, "park_abort", msg, notes = "gear=${stateStore.current.gear}")
+        ignoreParkCheck: Boolean = false,
+        isRemote: Boolean = false
+    ): AutomationReport = commandMutex.withLock {
+        val mustCheckPark = !ignoreParkCheck &&
+            ((action.requiresPark && prefs.applyOnlyInPark) || (isRemote && action.requiresParkRemotely))
+        if (mustCheckPark) {
+            val parkState = getParkState()
+            if (parkState != ParkState.PARK) {
+                val reason = if (parkState == ParkState.UNKNOWN) {
+                    "estado de marcha desconhecido (fail-closed)"
+                } else {
+                    "veículo não está em P (Park) ou está em movimento"
+                }
+                val msg = "Abortado (${action.label}): $reason."
+                writeLogger.recordError(
+                    action.key,
+                    "park_abort",
+                    msg,
+                    notes = "parkState=$parkState remote=$isRemote gear=${stateStore.current.gear}"
+                )
                 stateStore.update { it.copy(lastActionStatus = msg) }
                 val report = AutomationReport(success = false, summary = msg)
                 if (emitFeedback) onActionFeedback?.invoke(action, report, stateStore.current)
-                return report
+                return@withLock report
             }
         }
 
@@ -376,7 +422,7 @@ class BydVehicleController(
             stateStore.update { it.copy(lastActionStatus = msg) }
             val report = AutomationReport(success = res.isSuccess, summary = msg)
             if (emitFeedback) onActionFeedback?.invoke(action, report, stateStore.current)
-            return report
+            return@withLock report
         }
 
         // Tier 2: verified & reflected BYDAutoFeatureIds writes via `service call autoservice 6`
@@ -416,7 +462,7 @@ class BydVehicleController(
                         stateStore.update { it.copy(lastActionStatus = msg) }
                         val report = AutomationReport(success = true, summary = msg)
                         if (emitFeedback) onActionFeedback?.invoke(action, report, stateStore.current)
-                        return report
+                        return@withLock report
                     } else {
                         writeLogger.recordError(
                             action.key,
@@ -441,7 +487,7 @@ class BydVehicleController(
             stateStore.update { it.copy(lastActionStatus = msg) }
             val report = AutomationReport(success = batch.accepted, summary = msg)
             if (emitFeedback) onActionFeedback?.invoke(action, report, stateStore.current)
-            return report
+            return@withLock report
         }
 
         // Tier 3: verified DiLink 3.0 13.1.32.2608 global settings fallback for drive modes
@@ -460,7 +506,7 @@ class BydVehicleController(
             stateStore.update { it.copy(lastActionStatus = msg) }
             val report = AutomationReport(success = res.isSuccess, summary = msg)
             if (emitFeedback) onActionFeedback?.invoke(action, report, stateStore.current)
-            return report
+            return@withLock report
         }
 
         persistActionPref(action)
@@ -469,16 +515,19 @@ class BydVehicleController(
         stateStore.update { it.copy(lastActionStatus = msg) }
         val report = AutomationReport(success = true, summary = msg)
         if (emitFeedback) onActionFeedback?.invoke(action, report, stateStore.current)
-        return report
+        report
     }
 
     /**
      * Executes any granular climate or seat command ([ClimateCommand]) with optimistic UI state,
      * automatic SYNC/DUAL zone coupling, mutual exclusion between heating/ventilation, custom
      * command override support, read-back-verified `autoservice` binder reply reporting, and
-     * state rollback when the car rejects or fails to confirm the command.
+     * targeted state rollback of ONLY the fields affected by [cmd] when the car rejects/fails.
      */
-    suspend fun executeClimateCommand(cmd: ClimateCommand, emitFeedback: Boolean = true): AutomationReport {
+    suspend fun executeClimateCommand(
+        cmd: ClimateCommand,
+        emitFeedback: Boolean = true
+    ): AutomationReport = commandMutex.withLock {
         val prevSnapshot = stateStore.current
         val wasDualZone = prevSnapshot.acDualZone
         val syncMode = !wasDualZone
@@ -490,7 +539,7 @@ class BydVehicleController(
             val msg = if (res.isSuccess) {
                 "${cmd.label}: aplicado (${res.output.ifBlank { "ok" }})"
             } else {
-                revertClimateState(prevSnapshot)
+                revertClimateState(cmd, prevSnapshot)
                 val errTxt = res.error.ifBlank { res.output }
                 writeLogger.recordError(cmd.prefKey, "custom_cmd_error", errTxt, res.output, res.error, res.exitCode)
                 "${cmd.label}: erro ADB ($errTxt)"
@@ -498,7 +547,7 @@ class BydVehicleController(
             stateStore.update { it.copy(lastActionStatus = msg) }
             val report = AutomationReport(success = res.isSuccess, summary = msg)
             if (emitFeedback) onClimateFeedback?.invoke(cmd, report)
-            return report
+            return@withLock report
         }
 
         val writes = autoservice.resolveClimateCommand(
@@ -509,7 +558,7 @@ class BydVehicleController(
         if (writes.isNotEmpty()) {
             val batch = autoservice.executeWriteBatch(writes, actionLabel = cmd.prefKey)
             if (!batch.accepted) {
-                revertClimateState(prevSnapshot)
+                revertClimateState(cmd, prevSnapshot)
             }
             val msg = if (batch.accepted) {
                 "${cmd.label}: aplicado"
@@ -519,38 +568,100 @@ class BydVehicleController(
             stateStore.update { it.copy(lastActionStatus = msg) }
             val report = AutomationReport(success = batch.accepted, summary = msg)
             if (emitFeedback) onClimateFeedback?.invoke(cmd, report)
-            return report
+            return@withLock report
         }
 
-        revertClimateState(prevSnapshot)
+        revertClimateState(cmd, prevSnapshot)
         val msg = "${cmd.label}: UI atualizada · FID não encontrado nesta ROM (${cmd.prefKey})"
         writeLogger.recordError(cmd.prefKey, "unmapped_fid", msg, notes = "fid_not_found_on_rom")
         stateStore.update { it.copy(lastActionStatus = msg) }
         val report = AutomationReport(success = false, summary = msg)
         if (emitFeedback) onClimateFeedback?.invoke(cmd, report)
-        return report
+        report
     }
 
-    private fun revertClimateState(prev: br.com.songplus.companion.data.VehicleSnapshot) {
+    private fun revertClimateState(
+        cmd: ClimateCommand,
+        prev: br.com.songplus.companion.data.VehicleSnapshot
+    ) {
         stateStore.update { s ->
-            s.copy(
-                acOn = prev.acOn,
-                acAutoMode = prev.acAutoMode,
-                acCompressorOn = prev.acCompressorOn,
-                acMaxCool = prev.acMaxCool,
-                acDualZone = prev.acDualZone,
-                acTargetTempC = prev.acTargetTempC,
-                acPassengerTempC = prev.acPassengerTempC,
-                acFanLevel = prev.acFanLevel,
-                acCycleMode = prev.acCycleMode,
-                acFrontDefrost = prev.acFrontDefrost,
-                acRearDefrost = prev.acRearDefrost,
-                acAirPurifier = prev.acAirPurifier,
-                seatVentLevel = prev.seatVentLevel,
-                seatHeatLevel = prev.seatHeatLevel,
-                seatPassVentLevel = prev.seatPassVentLevel,
-                seatPassHeatLevel = prev.seatPassHeatLevel
-            )
+            when (cmd) {
+                is ClimateCommand.SetAcPower -> s.copy(
+                    acOn = prev.acOn,
+                    acMaxCool = prev.acMaxCool
+                )
+                is ClimateCommand.SetAutoMode -> s.copy(
+                    acAutoMode = prev.acAutoMode,
+                    acOn = prev.acOn
+                )
+                is ClimateCommand.SetCompressor -> s.copy(
+                    acCompressorOn = prev.acCompressorOn,
+                    acOn = prev.acOn
+                )
+                is ClimateCommand.SetMaxCool -> s.copy(
+                    acOn = prev.acOn,
+                    acMaxCool = prev.acMaxCool,
+                    acAutoMode = prev.acAutoMode,
+                    acCompressorOn = prev.acCompressorOn,
+                    acTargetTempC = prev.acTargetTempC,
+                    acPassengerTempC = prev.acPassengerTempC,
+                    acFanLevel = prev.acFanLevel,
+                    acCycleMode = prev.acCycleMode
+                )
+                is ClimateCommand.SetDualZone -> s.copy(
+                    acDualZone = prev.acDualZone,
+                    acPassengerTempC = prev.acPassengerTempC
+                )
+                is ClimateCommand.SetDriverTemp -> s.copy(
+                    acTargetTempC = prev.acTargetTempC,
+                    acPassengerTempC = if (!prev.acDualZone) prev.acPassengerTempC else s.acPassengerTempC,
+                    acMaxCool = prev.acMaxCool
+                )
+                is ClimateCommand.SetPassengerTemp -> s.copy(
+                    acPassengerTempC = prev.acPassengerTempC,
+                    acDualZone = prev.acDualZone,
+                    acMaxCool = prev.acMaxCool
+                )
+                is ClimateCommand.SetFanLevel -> s.copy(
+                    acFanLevel = prev.acFanLevel,
+                    acAutoMode = prev.acAutoMode,
+                    acOn = prev.acOn,
+                    acMaxCool = prev.acMaxCool
+                )
+                is ClimateCommand.SetCycleMode -> s.copy(acCycleMode = prev.acCycleMode)
+                is ClimateCommand.SetFrontDefrost -> s.copy(
+                    acFrontDefrost = prev.acFrontDefrost,
+                    acOn = prev.acOn
+                )
+                is ClimateCommand.SetRearDefrost -> s.copy(acRearDefrost = prev.acRearDefrost)
+                is ClimateCommand.SetAirPurifier -> s.copy(acAirPurifier = prev.acAirPurifier)
+                is ClimateCommand.SetSeatVent -> when (cmd.seat) {
+                    SeatPosition.DRIVER -> s.copy(
+                        seatVentLevel = prev.seatVentLevel,
+                        seatHeatLevel = prev.seatHeatLevel
+                    )
+                    SeatPosition.PASSENGER -> s.copy(
+                        seatPassVentLevel = prev.seatPassVentLevel,
+                        seatPassHeatLevel = prev.seatPassHeatLevel
+                    )
+                }
+                is ClimateCommand.SetSeatHeat -> when (cmd.seat) {
+                    SeatPosition.DRIVER -> s.copy(
+                        seatHeatLevel = prev.seatHeatLevel,
+                        seatVentLevel = prev.seatVentLevel
+                    )
+                    SeatPosition.PASSENGER -> s.copy(
+                        seatPassHeatLevel = prev.seatPassHeatLevel,
+                        seatPassVentLevel = prev.seatPassVentLevel
+                    )
+                }
+                ClimateCommand.TurnOffAllSeats -> s.copy(
+                    seatVentLevel = prev.seatVentLevel,
+                    seatHeatLevel = prev.seatHeatLevel,
+                    seatPassVentLevel = prev.seatPassVentLevel,
+                    seatPassHeatLevel = prev.seatPassHeatLevel
+                )
+            }
         }
     }
 

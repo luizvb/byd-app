@@ -15,8 +15,9 @@
             android:id="@+id/tvControlFeedback"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite"
             android:background="@drawable/bg_seg_container"
-            android:padding="10dp"
+            android:padding="12dp"
             android:text="Toque em qualquer comando para enviar ao carro."
             android:textColor="@color/accent_cyan"
             android:textSize="12sp" />
@@ -53,31 +54,39 @@
                     android:layout_weight="1"
                     android:text="Motorista"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textSize="13sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnDrvTempMinus"
                     style="@style/Widget.SongPlusMobile.Button.Secondary"
-                    android:layout_width="42dp"
-                    android:layout_height="38dp"
-                    android:text="-" />
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="Diminuir temperatura do motorista"
+                    android:minHeight="48dp"
+                    android:text="−"
+                    android:textSize="18sp" />
 
                 <TextView
                     android:id="@+id/tvDrvTempVal"
-                    android:layout_width="56dp"
+                    android:layout_width="64dp"
                     android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:fontFeatureSettings="tnum"
                     android:gravity="center"
                     android:text="22°C"
                     android:textColor="@color/text_primary"
-                    android:textSize="14sp"
+                    android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnDrvTempPlus"
                     style="@style/Widget.SongPlusMobile.Button.Secondary"
-                    android:layout_width="42dp"
-                    android:layout_height="38dp"
-                    android:text="+" />
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="Aumentar temperatura do motorista"
+                    android:minHeight="48dp"
+                    android:text="+"
+                    android:textSize="18sp" />
             </LinearLayout>
 
             <LinearLayout
@@ -93,31 +102,39 @@
                     android:layout_weight="1"
                     android:text="Passageiro"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textSize="13sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnPassTempMinus"
                     style="@style/Widget.SongPlusMobile.Button.Secondary"
-                    android:layout_width="42dp"
-                    android:layout_height="38dp"
-                    android:text="-" />
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="Diminuir temperatura do passageiro"
+                    android:minHeight="48dp"
+                    android:text="−"
+                    android:textSize="18sp" />
 
                 <TextView
                     android:id="@+id/tvPassTempVal"
-                    android:layout_width="56dp"
+                    android:layout_width="64dp"
                     android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:fontFeatureSettings="tnum"
                     android:gravity="center"
                     android:text="22°C"
                     android:textColor="@color/text_primary"
-                    android:textSize="14sp"
+                    android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnPassTempPlus"
                     style="@style/Widget.SongPlusMobile.Button.Secondary"
-                    android:layout_width="42dp"
-                    android:layout_height="38dp"
-                    android:text="+" />
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="Aumentar temperatura do passageiro"
+                    android:minHeight="48dp"
+                    android:text="+"
+                    android:textSize="18sp" />
             </LinearLayout>
 
             <LinearLayout
@@ -133,31 +150,39 @@
                     android:layout_weight="1"
                     android:text="Ventilador"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textSize="13sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnFanMinus"
                     style="@style/Widget.SongPlusMobile.Button.Secondary"
-                    android:layout_width="42dp"
-                    android:layout_height="38dp"
-                    android:text="-" />
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="Diminuir velocidade do ventilador"
+                    android:minHeight="48dp"
+                    android:text="−"
+                    android:textSize="18sp" />
 
                 <TextView
                     android:id="@+id/tvFanVal"
-                    android:layout_width="56dp"
+                    android:layout_width="64dp"
                     android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:fontFeatureSettings="tnum"
                     android:gravity="center"
                     android:text="2"
                     android:textColor="@color/text_primary"
-                    android:textSize="14sp"
+                    android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnFanPlus"
                     style="@style/Widget.SongPlusMobile.Button.Secondary"
-                    android:layout_width="42dp"
-                    android:layout_height="38dp"
-                    android:text="+" />
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="Aumentar velocidade do ventilador"
+                    android:minHeight="48dp"
+                    android:text="+"
+                    android:textSize="18sp" />
             </LinearLayout>
 
             <!-- Climate Buttons Grid -->
@@ -240,7 +265,9 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:text="Desemb. D" />
+                    android:contentDescription="Desembaçador dianteiro"
+                    android:maxLines="1"
+                    android:text="Des. Diant." />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnAcDefrostRear"
@@ -249,7 +276,9 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:text="Desemb. T" />
+                    android:contentDescription="Desembaçador traseiro"
+                    android:maxLines="1"
+                    android:text="Des. Tras." />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnAcPurifier"
@@ -257,6 +286,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:contentDescription="Purificador de ar PM2.5"
                     android:text="PM2.5" />
             </LinearLayout>
         </LinearLayout>
@@ -292,9 +322,10 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
+                    android:contentDescription="Ventilação banco do motorista"
                     android:maxLines="1"
-                    android:textSize="11.5sp"
-                    android:text="Mot. Vent" />
+                    android:text="Mot. Vent"
+                    android:textSize="11.5sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnSeatDrvHeat"
@@ -303,9 +334,10 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
+                    android:contentDescription="Aquecimento banco do motorista"
                     android:maxLines="1"
-                    android:textSize="11.5sp"
-                    android:text="Mot. Aquec" />
+                    android:text="Mot. Aquec"
+                    android:textSize="11.5sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnSeatPassVent"
@@ -314,9 +346,10 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
+                    android:contentDescription="Ventilação banco do passageiro"
                     android:maxLines="1"
-                    android:textSize="11.5sp"
-                    android:text="Pas. Vent" />
+                    android:text="Pas. Vent"
+                    android:textSize="11.5sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnSeatPassHeat"
@@ -324,9 +357,10 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:contentDescription="Aquecimento banco do passageiro"
                     android:maxLines="1"
-                    android:textSize="11.5sp"
-                    android:text="Pas. Aquec" />
+                    android:text="Pas. Aquec"
+                    android:textSize="11.5sp" />
             </LinearLayout>
 
             <com.google.android.material.button.MaterialButton
@@ -428,7 +462,10 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:text="Regen +" />
+                    android:contentDescription="Regeneração alta"
+                    android:maxLines="1"
+                    android:text="Regen Alto"
+                    android:textSize="11sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnRegenStd"
@@ -436,7 +473,10 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Regen -" />
+                    android:contentDescription="Regeneração padrão"
+                    android:maxLines="1"
+                    android:text="Regen Padrão"
+                    android:textSize="11sp" />
             </LinearLayout>
 
             <LinearLayout
@@ -494,7 +534,9 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:text="Freio Normal" />
+                    android:maxLines="1"
+                    android:text="Freio Normal"
+                    android:textSize="11sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnBrakeSport"
@@ -503,7 +545,9 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:text="Freio Sport" />
+                    android:maxLines="1"
+                    android:text="Freio Sport"
+                    android:textSize="11sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnSteerComfort"
@@ -512,7 +556,10 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:text="Dir. Conf." />
+                    android:contentDescription="Direção Conforto"
+                    android:maxLines="1"
+                    android:text="Dir. Conforto"
+                    android:textSize="11sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnSteerSport"
@@ -520,7 +567,10 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Dir. Sport" />
+                    android:contentDescription="Direção Sport"
+                    android:maxLines="1"
+                    android:text="Dir. Sport"
+                    android:textSize="11sp" />
             </LinearLayout>
 
             <LinearLayout
@@ -653,6 +703,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="4dp"
                     android:layout_weight="1"
+                    android:contentDescription="Alternar vidro dianteiro esquerdo"
                     android:text="DE" />
 
                 <com.google.android.material.button.MaterialButton
@@ -662,6 +713,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="4dp"
                     android:layout_weight="1"
+                    android:contentDescription="Alternar vidro dianteiro direito"
                     android:text="DD" />
 
                 <com.google.android.material.button.MaterialButton
@@ -671,6 +723,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="4dp"
                     android:layout_weight="1"
+                    android:contentDescription="Alternar vidro traseiro esquerdo"
                     android:text="TE" />
 
                 <com.google.android.material.button.MaterialButton
@@ -679,6 +732,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:contentDescription="Alternar vidro traseiro direito"
                     android:text="TD" />
             </LinearLayout>
 

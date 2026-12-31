@@ -318,6 +318,11 @@ class TripSessionTracker(
             (instElecKwh100 * consumptionDistKm) / 100f
         } else 0f
 
+        val isHevStep = instFuelL100 != null && instFuelL100 > 0.1f
+        val nextEvDist = prev.evDistanceKm + if (!isHevStep) consumptionDistKm else 0f
+        val nextHevDist = prev.hevDistanceKm + if (isHevStep) consumptionDistKm else 0f
+        val nextActiveMovingSec = prev.activeMovingSec + if (rawDtSec in 0f..MAX_CONTINUOUS_GAP_SEC) rawDtSec else 0f
+
         val nextSoc = r.socPercent ?: prev.lastSocPercent
         val nextSocExact = r.socExactPercent ?: r.socPercent?.toFloat() ?: prev.lastSocExactPercent
         val nextFuelPct = r.fuelPercent ?: prev.lastFuelPercent
@@ -374,7 +379,10 @@ class TripSessionTracker(
             elecRateSumKwh100 = prev.elecRateSumKwh100 + (instElecKwh100 ?: 0f),
             elecRateSamples = prev.elecRateSamples + if (instElecKwh100 != null) 1 else 0,
             driveMode = r.driveMode ?: prev.driveMode,
-            evHevMode = r.evHevMode ?: prev.evHevMode
+            evHevMode = r.evHevMode ?: prev.evHevMode,
+            evDistanceKm = nextEvDist,
+            hevDistanceKm = nextHevDist,
+            activeMovingSec = nextActiveMovingSec
         )
         return provisional.copy(accumulatedDistanceKm = resolveTripDistanceKm(provisional))
     }
@@ -394,13 +402,29 @@ class TripSessionTracker(
 
     private fun finalizeSession(s: ActiveTripSession, endedAtMs: Long): TripRecord {
         val safeEndedAtMs = max(s.startedAtMs, endedAtMs)
-        val durationSec = ((safeEndedAtMs - s.startedAtMs) / 1000L).coerceAtLeast(0L).toInt()
+        val wallDurationSec = ((safeEndedAtMs - s.startedAtMs) / 1000L).coerceAtLeast(0L).toInt()
+        // Discount idle/sleep gaps >30s from average speed calculation when active moving time was tracked
+        val durationSec = wallDurationSec
+        val speedDurationSec = if (s.activeMovingSec >= 10f) s.activeMovingSec.toInt() else wallDurationSec
         val durationMin = if (durationSec >= 30) max(1, (durationSec + 30) / 60) else 0
 
         val totalDistKm = resolveTripDistanceKm(s)
+        val splitSum = s.evDistanceKm + s.hevDistanceKm
+        val (evDistKm, hevDistKm) = if (splitSum > 0.05f && totalDistKm > 0f) {
+            val scale = totalDistKm / splitSum
+            (s.evDistanceKm * scale) to (s.hevDistanceKm * scale)
+        } else if (s.accumulatedFuelLiters >= 0.01f) {
+            0f to totalDistKm
+        } else {
+            totalDistKm to 0f
+        }
 
-        val tankDropLiters = if (s.startFuelPercent != null && s.lastFuelPercent != null && s.startFuelPercent > s.lastFuelPercent) {
-            ((s.startFuelPercent - s.lastFuelPercent) / 100f) * prefs.fuelTankCapacityLiters
+        // Guard against 1% integer tank quantization noise (~0.60 L step on 60 L tank)
+        val fuelPctDrop = if (s.startFuelPercent != null && s.lastFuelPercent != null) {
+            s.startFuelPercent - s.lastFuelPercent
+        } else 0
+        val tankDropLiters = if (fuelPctDrop >= 2 && totalDistKm >= 2.0f) {
+            (fuelPctDrop / 100f) * prefs.fuelTankCapacityLiters
         } else 0f
 
         val fuelLiters = when {
@@ -409,15 +433,17 @@ class TripSessionTracker(
             else -> 0f
         }
 
-        val batteryDropKwh = if (s.startRemainingBatteryKwh != null && s.lastRemainingBatteryKwh != null) {
-            (s.startRemainingBatteryKwh - s.lastRemainingBatteryKwh).coerceAtLeast(0f)
-        } else 0f
+        // Signed net battery energy: positive = discharged, negative = engine recharged Blade in HEV/Save Battery
+        val signedBatteryDeltaKwh = if (s.startRemainingBatteryKwh != null && s.lastRemainingBatteryKwh != null) {
+            s.startRemainingBatteryKwh - s.lastRemainingBatteryKwh
+        } else null
 
-        val electricKwh = when {
-            batteryDropKwh >= 0.05f -> batteryDropKwh
+        val electricKwhNet = when {
+            signedBatteryDeltaKwh != null && kotlin.math.abs(signedBatteryDeltaKwh) >= 0.05f -> signedBatteryDeltaKwh
             s.accumulatedElectricKwh >= 0.02f -> s.accumulatedElectricKwh
             else -> 0f
         }
+        val electricKwh = electricKwhNet.coerceAtLeast(0f)
 
         val avgFuelKmPerL = when {
             totalDistKm >= 0.1f && fuelLiters >= 0.01f -> (totalDistKm / fuelLiters).coerceAtMost(99.9f)
@@ -429,23 +455,25 @@ class TripSessionTracker(
         }
 
         val avgElecKwhPer100 = when {
+            evDistKm >= 0.1f && electricKwh >= 0.02f -> (electricKwh / evDistKm) * 100f
             totalDistKm >= 0.1f && electricKwh >= 0.02f -> (electricKwh / totalDistKm) * 100f
             s.elecRateSamples > 0 -> s.elecRateSumKwh100 / s.elecRateSamples
             else -> null
         }
 
-        val equivLiters = fuelLiters + (electricKwh / 8.9f)
+        val kwhPerL = tripRepo.fuelEnergyKwhPerL
+        val equivLiters = fuelLiters + (electricKwhNet / kwhPerL)
         val combinedKmLEquiv = if (totalDistKm >= 0.1f && equivLiters >= 0.01f) {
             (totalDistKm / equivLiters).coerceAtMost(199.9f)
         } else null
 
-        val avgSpeed = if (durationSec >= 10 && totalDistKm > 0.05f) {
-            totalDistKm / (durationSec / 3600f)
+        val avgSpeed = if (speedDurationSec >= 10 && totalDistKm > 0.05f) {
+            totalDistKm / (speedDurationSec / 3600f)
         } else if (s.speedSamples > 0) {
             s.speedSumKmh / s.speedSamples
         } else null
 
-        val electricCost = electricKwh * prefs.acTariffBrl
+        val electricCost = electricKwhNet * prefs.acTariffBrl
         val fuelCost = fuelLiters * prefs.gasPriceBrl
         val baselineGasCost = (totalDistKm / prefs.gasBaselineKmPerL.coerceAtLeast(1f)) * prefs.gasPriceBrl
         val savings = baselineGasCost - (electricCost + fuelCost)
@@ -479,16 +507,21 @@ class TripSessionTracker(
             combinedKmPerLEquiv = combinedKmLEquiv,
             avgSpeedKmh = avgSpeed,
             driveMode = s.driveMode,
-            evHevMode = s.evHevMode
+            evHevMode = s.evHevMode,
+            electricKwhNet = electricKwhNet,
+            evDistanceKm = evDistKm,
+            hevDistanceKm = hevDistKm,
+            fuelEnergyKwhPerL = kwhPerL,
+            formulaVersion = 2
         )
     }
 
     private fun syncStateStoreFromSession(s: ActiveTripSession) {
         val dist = resolveTripDistanceKm(s)
-
-        val batteryDropKwh = if (s.startRemainingBatteryKwh != null && s.lastRemainingBatteryKwh != null) {
-            (s.startRemainingBatteryKwh - s.lastRemainingBatteryKwh).coerceAtLeast(0f)
-        } else 0f
+        val signedBatteryDeltaKwh = if (s.startRemainingBatteryKwh != null && s.lastRemainingBatteryKwh != null) {
+            s.startRemainingBatteryKwh - s.lastRemainingBatteryKwh
+        } else null
+        val netKwh = signedBatteryDeltaKwh ?: s.accumulatedElectricKwh
 
         stateStore.update {
             it.copy(
@@ -496,7 +529,10 @@ class TripSessionTracker(
                 tripStartedAtMs = s.startedAtMs,
                 tripDistanceKm = dist,
                 tripFuelLiters = s.accumulatedFuelLiters,
-                tripElectricKwh = max(batteryDropKwh, s.accumulatedElectricKwh)
+                tripElectricKwh = max(netKwh.coerceAtLeast(0f), s.accumulatedElectricKwh),
+                tripElectricKwhNet = netKwh,
+                evTripDistanceKm = s.evDistanceKm,
+                hevTripDistanceKm = s.hevDistanceKm
             )
         }
     }

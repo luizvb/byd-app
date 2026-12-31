@@ -64,6 +64,7 @@ internal data class ClimateSeatsRefs(
     val rowPassHeat: LinearLayout,
     val tvDriverSeatBadge: TextView?,
     val tvPassSeatBadge: TextView?,
+    val tvDriverLiveBadge: TextView? = null,
     val btnSeatsAllOff: TextView,
     val btnCycleToggle: TextView,
     val btnDefrostFront: TextView,
@@ -111,31 +112,37 @@ internal class SharedClimateSeatsEngine(
     private fun currentState(): VehicleSnapshot = stateStoreProvider().current
 
     private fun wireListeners() {
-        refs.btnAcPower.setOnClickListener { dispatch(ClimateCommand.SetAcPower(!currentState().acOn)) }
-        refs.btnAcAuto.setOnClickListener { dispatch(ClimateCommand.SetAutoMode(!currentState().acAutoMode)) }
-        refs.btnAcMaxCool.setOnClickListener { dispatch(ClimateCommand.SetMaxCool(!currentState().acMaxCool)) }
-        refs.btnAcHotDay.setOnClickListener { scope.launch { onStatusMessage(onHotDayStart()) } }
+        fun click(v: View, action: () -> Unit) {
+            v.setOnClickListener {
+                HmiShellController.haptic(it)
+                action()
+            }
+        }
+        click(refs.btnAcPower) { dispatch(ClimateCommand.SetAcPower(!currentState().acOn)) }
+        click(refs.btnAcAuto) { dispatch(ClimateCommand.SetAutoMode(!currentState().acAutoMode)) }
+        click(refs.btnAcMaxCool) { dispatch(ClimateCommand.SetMaxCool(!currentState().acMaxCool)) }
+        click(refs.btnAcHotDay) { scope.launch { onStatusMessage(onHotDayStart()) } }
 
-        refs.btnSyncDual.setOnClickListener { dispatch(ClimateCommand.SetDualZone(!currentState().acDualZone)) }
-        refs.btnDriverTempMinus.setOnClickListener { stepDriverTemp(-1) }
-        refs.btnDriverTempPlus.setOnClickListener { stepDriverTemp(+1) }
-        refs.btnPassTempMinus.setOnClickListener { stepPassengerTemp(-1) }
-        refs.btnPassTempPlus.setOnClickListener { stepPassengerTemp(+1) }
+        click(refs.btnSyncDual) { dispatch(ClimateCommand.SetDualZone(!currentState().acDualZone)) }
+        click(refs.btnDriverTempMinus) { stepDriverTemp(-1) }
+        click(refs.btnDriverTempPlus) { stepDriverTemp(+1) }
+        click(refs.btnPassTempMinus) { stepPassengerTemp(-1) }
+        click(refs.btnPassTempPlus) { stepPassengerTemp(+1) }
 
         refs.driverPresets.forEach { (temp, tv) ->
-            tv.setOnClickListener {
+            click(tv) {
                 driverTempDebounceJob?.cancel()
                 dispatch(ClimateCommand.SetDriverTemp(temp))
             }
         }
         refs.passPresets.forEach { (temp, tv) ->
-            tv.setOnClickListener {
+            click(tv) {
                 passengerTempDebounceJob?.cancel()
                 dispatch(ClimateCommand.SetPassengerTemp(temp))
             }
         }
 
-        refs.btnCycleToggle.setOnClickListener {
+        click(refs.btnCycleToggle) {
             val next = if (currentState().acCycleMode == AcCycleMode.INTERNAL) {
                 AcCycleMode.EXTERNAL
             } else {
@@ -143,16 +150,16 @@ internal class SharedClimateSeatsEngine(
             }
             dispatch(ClimateCommand.SetCycleMode(next))
         }
-        refs.btnDefrostFront.setOnClickListener {
+        click(refs.btnDefrostFront) {
             dispatch(ClimateCommand.SetFrontDefrost(!currentState().acFrontDefrost))
         }
-        refs.btnDefrostRear.setOnClickListener {
+        click(refs.btnDefrostRear) {
             dispatch(ClimateCommand.SetRearDefrost(!currentState().acRearDefrost))
         }
-        refs.btnAirPurifier.setOnClickListener {
+        click(refs.btnAirPurifier) {
             dispatch(ClimateCommand.SetAirPurifier(!currentState().acAirPurifier))
         }
-        refs.btnSeatsAllOff.setOnClickListener {
+        click(refs.btnSeatsAllOff) {
             dispatch(ClimateCommand.TurnOffAllSeats)
         }
     }
@@ -172,6 +179,25 @@ internal class SharedClimateSeatsEngine(
         val internal = s.acCycleMode == AcCycleMode.INTERNAL
         refs.btnCycleToggle.text = if (internal) "Recirc. Interna" else "Ar Externo"
         refs.tvAcPower.text = if (s.acOn) "A/C Ligado" else "A/C Desligado"
+
+        refs.tvDriverLiveBadge?.let { badge ->
+            val (freshness, ageMs) = HmiShellController.resolveTelemetryFreshness(s)
+            val p = ObsidianTokens.palette(context)
+            when (freshness) {
+                TelemetryFreshness.LIVE -> {
+                    badge.text = "● Ao vivo"
+                    badge.setTextColor(p.mint)
+                }
+                TelemetryFreshness.STALE -> {
+                    badge.text = "◐ ${HmiShellController.formatAgeLabel(ageMs)}"
+                    badge.setTextColor(p.warning)
+                }
+                TelemetryFreshness.OFFLINE -> {
+                    badge.text = "Offline"
+                    badge.setTextColor(p.onSurfaceVariant)
+                }
+            }
+        }
 
         if (refs.isOcean) {
             renderOceanVisuals(s, fanLevel, synced, internal)
@@ -273,7 +299,7 @@ internal class SharedClimateSeatsEngine(
             if (synced) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_CYAN
         )
         refs.tvPassZoneBadge.setTextColor(
-            if (s.acDualZone) ObsidianTokens.OCEAN_MINT else ObsidianTokens.OCEAN_CYAN
+            if (s.acDualZone) ObsidianTokens.SECONDARY else ObsidianTokens.OCEAN_CYAN
         )
 
         styleOceanTempPresets(s.acTargetTempC, refs.driverPresets)
@@ -316,8 +342,9 @@ internal class SharedClimateSeatsEngine(
         )
         refs.btnCycleToggle.typeface = HmiFonts.sans(internal)
 
-        styleOceanToggleBtn(refs.btnDefrostFront, s.acFrontDefrost)
-        styleOceanToggleBtn(refs.btnDefrostRear, s.acRearDefrost)
+        // Thermal semantic parity: heat & defrosters use warm amber (#FFB95F) in both themes
+        styleOceanWarmToggleBtn(refs.btnDefrostFront, s.acFrontDefrost)
+        styleOceanWarmToggleBtn(refs.btnDefrostRear, s.acRearDefrost)
 
         refs.btnAirPurifier.setBackgroundResource(
             if (s.acAirPurifier) R.drawable.bg_ocean_pill_mint else R.drawable.bg_ocean_pill_ghost
@@ -351,15 +378,17 @@ internal class SharedClimateSeatsEngine(
         presets.forEach { (temp, tv) ->
             val active = currentTemp == temp
             if (active) {
-                tv.setBackgroundResource(R.drawable.bg_ocean_btn_cyan_sm)
-                tv.setTextColor(ObsidianTokens.OCEAN_DEEP)
+                val activeBg = if (temp == 33) R.drawable.bg_ocean_btn_amber_sm else R.drawable.bg_ocean_btn_cyan_sm
+                val activeFg = if (temp == 33) ObsidianTokens.ON_SECONDARY else ObsidianTokens.OCEAN_DEEP
+                tv.setBackgroundResource(activeBg)
+                tv.setTextColor(activeFg)
                 tv.typeface = HmiFonts.SANS_BOLD
             } else {
                 tv.setBackgroundResource(R.drawable.bg_ocean_btn_ghost_sm)
                 tv.setTextColor(
                     when (temp) {
                         17 -> ObsidianTokens.OCEAN_CYAN
-                        33 -> ObsidianTokens.OCEAN_MINT
+                        33 -> ObsidianTokens.SECONDARY
                         else -> ObsidianTokens.OCEAN_INK
                     }
                 )
@@ -368,11 +397,11 @@ internal class SharedClimateSeatsEngine(
         }
     }
 
-    private fun styleOceanToggleBtn(tv: TextView, active: Boolean) {
+    private fun styleOceanWarmToggleBtn(tv: TextView, active: Boolean) {
         tv.setBackgroundResource(
-            if (active) R.drawable.bg_ocean_btn_cyan_sm else R.drawable.bg_ocean_btn_ghost_sm
+            if (active) R.drawable.bg_ocean_btn_amber_sm else R.drawable.bg_ocean_btn_ghost_sm
         )
-        tv.setTextColor(if (active) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.OCEAN_INK)
+        tv.setTextColor(if (active) ObsidianTokens.ON_SECONDARY else ObsidianTokens.OCEAN_INK)
         tv.typeface = HmiFonts.sans(active)
     }
 
@@ -386,7 +415,7 @@ internal class SharedClimateSeatsEngine(
             }
             h > 0 -> {
                 badge.text = "Aquec. A$h"
-                badge.setTextColor(ObsidianTokens.OCEAN_MINT)
+                badge.setTextColor(ObsidianTokens.SECONDARY)
             }
             else -> {
                 badge.text = "Desligado"
@@ -418,7 +447,8 @@ internal class SharedClimateSeatsEngine(
     }
 
     private fun styleOceanSeatRow(buttons: List<TextView>, activeLevel: Int, isCool: Boolean) {
-        val activeBg = if (isCool) R.drawable.bg_ocean_btn_cyan_sm else R.drawable.bg_ocean_btn_mint
+        val activeBg = if (isCool) R.drawable.bg_ocean_btn_cyan_sm else R.drawable.bg_ocean_btn_amber_sm
+        val activeFg = if (isCool) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.ON_SECONDARY
         buttons.forEachIndexed { lvl, tv ->
             val isSelected = activeLevel.coerceIn(0, ClimateCommand.MAX_SEAT_LEVEL) == lvl
             when {
@@ -429,7 +459,7 @@ internal class SharedClimateSeatsEngine(
                 }
                 isSelected -> {
                     tv.setBackgroundResource(activeBg)
-                    tv.setTextColor(ObsidianTokens.OCEAN_DEEP)
+                    tv.setTextColor(activeFg)
                     tv.typeface = HmiFonts.SANS_BOLD
                 }
                 else -> {
@@ -478,11 +508,7 @@ internal class SharedClimateSeatsEngine(
         passengerTempDebounceJob?.cancel()
         passengerTempDebounceJob = scope.launch {
             delay(STEP_DEBOUNCE_MS)
-            val needsDualEnable = passengerTempStartedFromSync
             passengerTempStartedFromSync = false
-            if (needsDualEnable) {
-                store.update { it.copy(acDualZone = false) }
-            }
             onStatusMessage(onClimateCommand(ClimateCommand.SetPassengerTemp(next)))
         }
     }
@@ -626,6 +652,7 @@ class ClimateAndSeatsController(
             rowPassHeat = binding.rowPassHeat,
             tvDriverSeatBadge = null,
             tvPassSeatBadge = null,
+            tvDriverLiveBadge = binding.tvDriverLiveBadge,
             btnSeatsAllOff = binding.btnSeatsAllOff,
             btnCycleToggle = binding.btnCycleToggle,
             btnDefrostFront = binding.btnDefrostFront,
@@ -701,6 +728,7 @@ class OceanClimateAndSeatsController(
             rowPassHeat = binding.rowOcPassHeat,
             tvDriverSeatBadge = binding.tvOcDriverSeatBadge,
             tvPassSeatBadge = binding.tvOcPassSeatBadge,
+            tvDriverLiveBadge = binding.tvOcDriverLiveBadge,
             btnSeatsAllOff = binding.btnOcSeatsAllOff,
             btnCycleToggle = binding.btnOcCycleToggle,
             btnDefrostFront = binding.btnOcDefrostFront,

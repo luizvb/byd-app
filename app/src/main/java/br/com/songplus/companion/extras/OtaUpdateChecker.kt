@@ -58,22 +58,93 @@ object OtaUpdateChecker {
     private const val PART_APK_NAME = "update.apk.part"
     private const val STALE_APK_MAX_AGE_MS = 60 * 60 * 1000L // 1 hour
     private const val MAX_REDIRECTS = 5
+    private const val MAX_METADATA_BYTES = 1024 * 1024 // 1 MB
+    private const val MAX_APK_BYTES = 200L * 1024L * 1024L // 200 MB safety cap
     private const val USER_AGENT = "SongPlusCompanion-OTA"
+    private val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
+
+    val ALLOWED_OTA_HOSTS: Set<String> = setOf(
+        "api.github.com",
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "codeload.github.com"
+    )
+
+    private fun isLoopbackHost(host: String): Boolean {
+        val h = host.trim().lowercase(Locale.ROOT)
+        return h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "[::1]"
+    }
 
     /**
-     * Compares two semantic version strings (e.g. "2.0.0" vs "v2.1.0").
+     * Validates that an OTA URL uses HTTPS on an allowlisted GitHub host
+     * (loopback HTTP is permitted strictly for local unit/mock tests).
+     */
+    fun isAllowedOtaUrl(urlString: String, previousScheme: String? = null): Boolean {
+        val parsed = runCatching { URL(urlString) }.getOrNull() ?: return false
+        val scheme = parsed.protocol.lowercase(Locale.ROOT)
+        val host = parsed.host.orEmpty().lowercase(Locale.ROOT)
+        if (host.isBlank()) return false
+
+        // Block any https -> http downgrade on redirects
+        if (previousScheme.equals("https", ignoreCase = true) && scheme != "https") {
+            return false
+        }
+
+        if (isLoopbackHost(host)) {
+            return scheme == "http" || scheme == "https"
+        }
+        return scheme == "https" && host in ALLOWED_OTA_HOSTS
+    }
+
+    /**
+     * Compares two SemVer 2.0 version strings (e.g. "2.0.0", "v2.1.0", "2.1.0-rc.1", "2.1.0+build5").
      * Returns <0 if current < latest, 0 if equal, >0 if current > latest.
      */
     fun compareSemver(current: String, latest: String): Int {
-        val c = current.trim().removePrefix("v").removePrefix("V").split(".").map { it.toIntOrNull() ?: 0 }
-        val l = latest.trim().removePrefix("v").removePrefix("V").split(".").map { it.toIntOrNull() ?: 0 }
-        val maxLen = maxOf(c.size, l.size)
-        for (i in 0 until maxLen) {
-            val cv = c.getOrElse(i) { 0 }
-            val lv = l.getOrElse(i) { 0 }
+        val c = parseSemver(current)
+        val l = parseSemver(latest)
+        val maxCore = maxOf(c.core.size, l.core.size)
+        for (i in 0 until maxCore) {
+            val cv = c.core.getOrElse(i) { 0 }
+            val lv = l.core.getOrElse(i) { 0 }
             if (cv != lv) return cv.compareTo(lv)
         }
+        // SemVer precedence: release (empty prerelease) > prerelease
+        if (c.preRelease.isEmpty() && l.preRelease.isEmpty()) return 0
+        if (c.preRelease.isEmpty()) return 1
+        if (l.preRelease.isEmpty()) return -1
+
+        val maxPre = maxOf(c.preRelease.size, l.preRelease.size)
+        for (i in 0 until maxPre) {
+            val cp = c.preRelease.getOrNull(i) ?: return -1
+            val lp = l.preRelease.getOrNull(i) ?: return 1
+            val cn = cp.toIntOrNull()
+            val ln = lp.toIntOrNull()
+            val cmp = when {
+                cn != null && ln != null -> cn.compareTo(ln)
+                cn != null -> -1 // numeric identifiers have lower precedence than non-numeric
+                ln != null -> 1
+                else -> cp.compareTo(lp, ignoreCase = true)
+            }
+            if (cmp != 0) return cmp
+        }
         return 0
+    }
+
+    private data class ParsedSemver(val core: List<Int>, val preRelease: List<String>)
+
+    private fun parseSemver(raw: String): ParsedSemver {
+        val cleaned = raw.trim().removePrefix("v").removePrefix("V").substringBefore('+')
+        val corePart = cleaned.substringBefore('-')
+        val prePart = if ('-' in cleaned) cleaned.substringAfter('-') else ""
+        val core = corePart.split('.').map { it.toIntOrNull() ?: 0 }
+        val pre = if (prePart.isBlank()) {
+            emptyList()
+        } else {
+            prePart.split('.', '-').filter { it.isNotBlank() }
+        }
+        return ParsedSemver(core, pre)
     }
 
     fun formatBytes(bytes: Long): String {
@@ -211,7 +282,7 @@ object OtaUpdateChecker {
             try {
                 val code = conn.responseCode
                 if (code !in 200..299) error("HTTP $code ao verificar atualizações")
-                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val body = readCappedUtf8(conn, MAX_METADATA_BYTES)
                 parseReleaseJson(body, currentVersion)
             } finally {
                 conn.disconnect()
@@ -221,17 +292,41 @@ object OtaUpdateChecker {
 
     /**
      * Downloads the APK to a single fixed path (`cacheDir/ota_updates/update.apk`).
-     * Deletes every previously downloaded file first so multiple APKs never pile up.
-     * On failure or cancellation, deletes the partial `.part` file immediately.
+     * Enforces SHA-256 verification fail-closed by default ([requireSha256] = true),
+     * HTTPS + allowlisted GitHub hosts, and removes partial files on any failure.
      */
     suspend fun downloadApk(
         context: Context,
         release: OtaReleaseInfo,
+        requireSha256: Boolean = true,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): Result<File> = withContext(Dispatchers.IO) {
         val url = release.apkDownloadUrl.trim()
         if (url.isBlank()) {
             return@withContext Result.failure(IllegalStateException("Esta release não possui um arquivo APK anexado."))
+        }
+        val expectedSha = release.apkSha256.trim().lowercase(Locale.ROOT)
+        if (requireSha256) {
+            if (expectedSha.isBlank()) {
+                return@withContext Result.failure(
+                    SecurityException("Release sem digest SHA-256 verificável. Atualização bloqueada por segurança.")
+                )
+            }
+            if (!SHA256_HEX_REGEX.matches(expectedSha)) {
+                return@withContext Result.failure(
+                    SecurityException("Digest SHA-256 da release possui formato inválido.")
+                )
+            }
+        } else if (expectedSha.isNotBlank() && !SHA256_HEX_REGEX.matches(expectedSha)) {
+            return@withContext Result.failure(
+                SecurityException("Digest SHA-256 da release possui formato inválido.")
+            )
+        }
+
+        if (!isAllowedOtaUrl(url)) {
+            return@withContext Result.failure(
+                SecurityException("URL de atualização bloqueada (exige HTTPS em host oficial do GitHub).")
+            )
         }
 
         // Always wipe any prior APK or partial file before downloading the new one.
@@ -253,13 +348,16 @@ object OtaUpdateChecker {
             }
 
             val contentLength = conn.contentLengthLong
+            if (contentLength > MAX_APK_BYTES) {
+                error("Tamanho do APK excede o limite de segurança.")
+            }
             val expectedTotal = when {
                 contentLength > 0L -> contentLength
                 release.apkSizeBytes > 0L -> release.apkSizeBytes
                 else -> -1L
             }
 
-            val digest = if (release.apkSha256.isNotBlank()) MessageDigest.getInstance("SHA-256") else null
+            val digest = if (expectedSha.isNotBlank()) MessageDigest.getInstance("SHA-256") else null
             var downloaded = 0L
             var lastReportedBytes = 0L
             val buffer = ByteArray(16 * 1024)
@@ -270,15 +368,19 @@ object OtaUpdateChecker {
                         currentCoroutineContext().ensureActive()
                         val read = input.read(buffer)
                         if (read == -1) break
+                        downloaded += read
+                        if (downloaded > MAX_APK_BYTES) {
+                            error("Download excedeu o tamanho máximo permitido.")
+                        }
                         output.write(buffer, 0, read)
                         digest?.update(buffer, 0, read)
-                        downloaded += read
                         if (downloaded - lastReportedBytes >= 64 * 1024 || downloaded == expectedTotal) {
                             lastReportedBytes = downloaded
                             onProgress(downloaded, expectedTotal)
                         }
                     }
                     output.flush()
+                    runCatching { output.fd.sync() }
                 }
             }
 
@@ -286,9 +388,14 @@ object OtaUpdateChecker {
                 error("Download vazio ou corrompido.")
             }
 
+            if (expectedTotal > 0L && downloaded != expectedTotal) {
+                error("Download incompleto ($downloaded de $expectedTotal bytes).")
+            }
+
             if (digest != null) {
-                val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
-                if (!actualHash.equals(release.apkSha256, ignoreCase = true)) {
+                val actualBytes = digest.digest()
+                val expectedBytes = hexToBytes(expectedSha)
+                if (!MessageDigest.isEqual(actualBytes, expectedBytes)) {
                     error("Falha na verificação de integridade (SHA-256).")
                 }
             }
@@ -316,9 +423,13 @@ object OtaUpdateChecker {
 
     /**
      * Validates parsed APK metadata against the currently installed package before launching
-     * Android's PackageInstaller. Returns null when compatible, or a specific failure result.
+     * Android's PackageInstaller. Signature verification is fail-closed: missing signer sets
+     * are rejected.
      */
-    fun validateApkMetadata(input: ApkInstallCheckInput): OtaInstallResult? {
+    fun validateApkMetadata(
+        input: ApkInstallCheckInput,
+        expectedSignerSha256: Set<String> = emptySet()
+    ): OtaInstallResult? {
         if (input.archivePackageName.isBlank() || input.archivePackageName != input.installedPackageName) {
             return OtaInstallResult.Error(
                 "Pacote do APK incompatível (${input.archivePackageName.ifBlank { "desconhecido" }})."
@@ -329,11 +440,24 @@ object OtaUpdateChecker {
                 "Não é possível instalar uma versão mais antiga (código ${input.archiveVersionCode} < ${input.installedVersionCode})."
             )
         }
-        if (input.installedSignerSha256.isNotEmpty() && input.archiveSignerSha256.isNotEmpty()) {
-            val compatible = input.installedSignerSha256.intersect(input.archiveSignerSha256).isNotEmpty()
-            if (!compatible) {
+        if (input.installedSignerSha256.isEmpty() || input.archiveSignerSha256.isEmpty()) {
+            return OtaInstallResult.SignatureMismatch(
+                "Não foi possível verificar a assinatura digital do APK ou do app instalado. Instalação bloqueada por segurança."
+            )
+        }
+        val normalizedInstalled = input.installedSignerSha256.map { it.lowercase(Locale.ROOT) }.toSet()
+        val normalizedArchive = input.archiveSignerSha256.map { it.lowercase(Locale.ROOT) }.toSet()
+        val compatible = normalizedInstalled.intersect(normalizedArchive).isNotEmpty()
+        if (!compatible) {
+            return OtaInstallResult.SignatureMismatch(
+                "Assinatura diferente da versão instalada. Desinstale o app atual uma única vez e instale o novo APK manualmente; nas próximas atualizações a instalação será direta."
+            )
+        }
+        if (expectedSignerSha256.isNotEmpty()) {
+            val normalizedExpected = expectedSignerSha256.map { it.lowercase(Locale.ROOT) }.toSet()
+            if (normalizedArchive.intersect(normalizedExpected).isEmpty()) {
                 return OtaInstallResult.SignatureMismatch(
-                    "Assinatura diferente da versão instalada. Desinstale o app atual uma única vez e instale o novo APK manualmente; nas próximas atualizações a instalação será direta."
+                    "A assinatura do APK não corresponde ao fingerprint esperado da release oficial."
                 )
             }
         }
@@ -370,14 +494,19 @@ object OtaUpdateChecker {
             PackageManager.GET_SIGNATURES
         }
 
-    fun checkApkCompatibility(context: Context, apkFile: File): OtaInstallResult? {
+    fun checkApkCompatibility(
+        context: Context,
+        apkFile: File,
+        expectedSignerSha256: Set<String> = emptySet()
+    ): OtaInstallResult? {
         val pm = context.packageManager
         val flags = getPackageFlagsForSignatures()
         val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
             ?: return OtaInstallResult.Error("O APK baixado está inválido ou corrompido. Baixe novamente.")
         val installedInfo = runCatching {
             pm.getPackageInfo(context.packageName, flags)
-        }.getOrNull() ?: return null
+        }.getOrNull()
+            ?: return OtaInstallResult.Error("Não foi possível consultar os metadados de assinatura do app instalado.")
 
         val installedVersion = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             installedInfo.longVersionCode
@@ -393,25 +522,30 @@ object OtaUpdateChecker {
         }
 
         return validateApkMetadata(
-            ApkInstallCheckInput(
+            input = ApkInstallCheckInput(
                 installedPackageName = installedInfo.packageName.orEmpty(),
                 installedVersionCode = installedVersion,
                 installedSignerSha256 = extractSignerSha256Set(installedInfo),
                 archivePackageName = archiveInfo.packageName.orEmpty(),
                 archiveVersionCode = archiveVersion,
                 archiveSignerSha256 = extractSignerSha256Set(archiveInfo)
-            )
+            ),
+            expectedSignerSha256 = expectedSignerSha256
         )
     }
 
     /**
      * Launches the Android system package installer for the downloaded single APK.
      */
-    fun launchInstaller(context: Context, apkFile: File): OtaInstallResult {
+    fun launchInstaller(
+        context: Context,
+        apkFile: File,
+        expectedSignerSha256: Set<String> = emptySet()
+    ): OtaInstallResult {
         if (!apkFile.exists() || apkFile.length() <= 0L) {
             return OtaInstallResult.Error("Arquivo de atualização não encontrado. Baixe novamente.")
         }
-        val compatibilityError = checkApkCompatibility(context, apkFile)
+        val compatibilityError = checkApkCompatibility(context, apkFile, expectedSignerSha256)
         if (compatibilityError != null) {
             return compatibilityError
         }
@@ -452,12 +586,18 @@ object OtaUpdateChecker {
 
     private fun openConnectionFollowingRedirects(urlString: String, acceptHeader: String): HttpURLConnection {
         var currentUrl = urlString
+        var previousScheme: String? = null
         repeat(MAX_REDIRECTS) {
-            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+            if (!isAllowedOtaUrl(currentUrl, previousScheme)) {
+                throw SecurityException("URL de atualização não permitida ou downgrade de HTTPS bloqueado.")
+            }
+            val parsed = URL(currentUrl)
+            previousScheme = parsed.protocol
+            val conn = (parsed.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 10_000
                 readTimeout = 30_000
-                instanceFollowRedirects = true
+                instanceFollowRedirects = false
                 setRequestProperty("Accept", acceptHeader)
                 setRequestProperty("User-Agent", USER_AGENT)
             }
@@ -466,11 +606,42 @@ object OtaUpdateChecker {
                 val next = conn.getHeaderField("Location")
                 conn.disconnect()
                 if (next.isNullOrBlank()) error("Redirecionamento inválido (HTTP $code)")
-                currentUrl = URL(URL(currentUrl), next).toString()
+                val resolved = URL(parsed, next).toString()
+                if (!isAllowedOtaUrl(resolved, previousScheme)) {
+                    throw SecurityException("Redirecionamento bloqueado para destino não autorizado ou HTTP inseguro.")
+                }
+                currentUrl = resolved
             } else {
                 return conn
             }
         }
-        error("Excesso de redirecionamentos ao acessar $urlString")
+        error("Excesso de redirecionamentos ao acessar endpoint de atualização")
+    }
+
+    private fun readCappedUtf8(conn: HttpURLConnection, maxBytes: Int): String {
+        conn.inputStream.use { input ->
+            val buf = ByteArray(8 * 1024)
+            val out = java.io.ByteArrayOutputStream()
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) error("Resposta de metadados excede limite permitido.")
+                out.write(buf, 0, n)
+            }
+            return out.toString("UTF-8")
+        }
+    }
+
+    private fun hexToBytes(hex: String): ByteArray {
+        val len = hex.length
+        val out = ByteArray(len / 2)
+        var i = 0
+        while (i < len) {
+            out[i / 2] = ((Character.digit(hex[i], 16) shl 4) + Character.digit(hex[i + 1], 16)).toByte()
+            i += 2
+        }
+        return out
     }
 }

@@ -68,16 +68,17 @@ class FloatingOverlayManager(private val context: Context) {
         val p = ObsidianTokens.palette(context)
         val prefs = AppPrefs(context)
         val dm = context.resources.displayMetrics
-        val defaultX = (dm.widthPixels - HmiUiUtils.dp(context, 180)).coerceAtLeast(24)
+        fun dp(v: Int): Int = HmiUiUtils.dp(context, v)
+        val defaultX = (dm.widthPixels - dp(180)).coerceAtLeast(dp(16))
         val startX = if (prefs.overlayQuickX != Int.MIN_VALUE) {
-            prefs.overlayQuickX.coerceIn(0, (dm.widthPixels - 80).coerceAtLeast(0))
+            prefs.overlayQuickX.coerceIn(0, (dm.widthPixels - dp(80)).coerceAtLeast(0))
         } else {
             defaultX
         }
         val startY = if (prefs.overlayQuickY != Int.MIN_VALUE) {
-            prefs.overlayQuickY.coerceIn(0, (dm.heightPixels - 60).coerceAtLeast(0))
+            prefs.overlayQuickY.coerceIn(0, (dm.heightPixels - dp(60)).coerceAtLeast(0))
         } else {
-            HmiUiUtils.dp(context, 210)
+            dp(210)
         }
         val params = overlayLayoutParams(x = startX, y = startY)
         val pill = TextView(context).apply {
@@ -85,11 +86,13 @@ class FloatingOverlayManager(private val context: Context) {
             setTextColor(p.onCyan)
             textSize = 13f
             typeface = HmiFonts.SANS_BOLD
-            setPadding(28, 16, 28, 16)
+            minimumHeight = dp(44)
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(10), dp(18), dp(10))
             background = GradientDrawable().apply {
                 setColor(p.cyan)
-                cornerRadius = 999f
-                setStroke(2, ObsidianTokens.withAlpha(p.onSurface, 128))
+                cornerRadius = HmiUiUtils.dpF(context, ObsidianTokens.RADIUS_FULL_DP)
+                setStroke(dp(1).coerceAtLeast(1), ObsidianTokens.withAlpha(p.onSurface, 128))
             }
             var initX = 0
             var initY = 0
@@ -109,14 +112,15 @@ class FloatingOverlayManager(private val context: Context) {
                     MotionEvent.ACTION_MOVE -> {
                         val dx = (event.rawX - touchX).toInt()
                         val dy = (event.rawY - touchY).toInt()
-                        if (kotlin.math.abs(dx) > 6 || kotlin.math.abs(dy) > 6) moved = true
-                        params.x = (initX + dx).coerceIn(0, (dm.widthPixels - v.width.coerceAtLeast(80)).coerceAtLeast(0))
-                        params.y = (initY + dy).coerceIn(0, (dm.heightPixels - v.height.coerceAtLeast(48)).coerceAtLeast(0))
+                        if (kotlin.math.abs(dx) > dp(4) || kotlin.math.abs(dy) > dp(4)) moved = true
+                        params.x = (initX + dx).coerceIn(0, (dm.widthPixels - v.width.coerceAtLeast(dp(80))).coerceAtLeast(0))
+                        params.y = (initY + dy).coerceAtLeast(0).coerceAtMost((dm.heightPixels - v.height.coerceAtLeast(dp(44))).coerceAtLeast(0))
                         runCatching { windowManager.updateViewLayout(v, params) }
                         true
                     }
                     MotionEvent.ACTION_UP -> {
                         if (!moved) {
+                            v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                             onAction()
                         } else {
                             prefs.overlayQuickX = params.x
@@ -155,16 +159,17 @@ class FloatingOverlayManager(private val context: Context) {
         val p = ObsidianTokens.palette(context)
         val prefs = AppPrefs(context)
         val dm = context.resources.displayMetrics
-        val defaultX = (dm.widthPixels - HmiUiUtils.dp(context, 230)).coerceAtLeast(24)
+        fun dp(v: Int): Int = HmiUiUtils.dp(context, v)
+        val defaultX = (dm.widthPixels - dp(230)).coerceAtLeast(dp(16))
         val startX = if (prefs.overlayTelemetryX != Int.MIN_VALUE) {
-            prefs.overlayTelemetryX.coerceIn(0, (dm.widthPixels - 120).coerceAtLeast(0))
+            prefs.overlayTelemetryX.coerceIn(0, (dm.widthPixels - dp(120)).coerceAtLeast(0))
         } else {
             defaultX
         }
         val startY = if (prefs.overlayTelemetryY != Int.MIN_VALUE) {
-            prefs.overlayTelemetryY.coerceIn(0, (dm.heightPixels - 70).coerceAtLeast(0))
+            prefs.overlayTelemetryY.coerceIn(0, (dm.heightPixels - dp(70)).coerceAtLeast(0))
         } else {
-            HmiUiUtils.dp(context, 265)
+            dp(265)
         }
         val params = overlayLayoutParams(x = startX, y = startY)
         val primary = TextView(context).apply {
@@ -175,17 +180,17 @@ class FloatingOverlayManager(private val context: Context) {
         }
         val secondary = TextView(context).apply {
             setTextColor(p.onSurfaceVariant)
-            textSize = 11f
+            textSize = 11.5f
             typeface = HmiFonts.MONO_REGULAR
             fontFeatureSettings = "tnum"
         }
         val box = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 14, 24, 14)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
             background = GradientDrawable().apply {
                 setColor(p.modalBg)
                 cornerRadius = HmiUiUtils.dpF(context, if (p.isOcean) 20f else 12f)
-                setStroke(2, p.outlineVariant)
+                setStroke(dp(1).coerceAtLeast(1), p.outlineVariant)
             }
             addView(primary)
             addView(secondary)
@@ -208,9 +213,9 @@ class FloatingOverlayManager(private val context: Context) {
                     MotionEvent.ACTION_MOVE -> {
                         val dx = (event.rawX - touchX).toInt()
                         val dy = (event.rawY - touchY).toInt()
-                        if (kotlin.math.abs(dx) > 6 || kotlin.math.abs(dy) > 6) moved = true
-                        params.x = (initX + dx).coerceIn(0, (dm.widthPixels - v.width.coerceAtLeast(100)).coerceAtLeast(0))
-                        params.y = (initY + dy).coerceIn(0, (dm.heightPixels - v.height.coerceAtLeast(56)).coerceAtLeast(0))
+                        if (kotlin.math.abs(dx) > dp(4) || kotlin.math.abs(dy) > dp(4)) moved = true
+                        params.x = (initX + dx).coerceIn(0, (dm.widthPixels - v.width.coerceAtLeast(dp(100))).coerceAtLeast(0))
+                        params.y = (initY + dy).coerceIn(0, (dm.heightPixels - v.height.coerceAtLeast(dp(56))).coerceAtLeast(0))
                         runCatching { windowManager.updateViewLayout(v, params) }
                         true
                     }
@@ -241,14 +246,22 @@ class FloatingOverlayManager(private val context: Context) {
     fun updateTelemetry(snapshot: VehicleSnapshot) {
         val primary = telemetryPrimaryText ?: return
         val secondary = telemetrySecondaryText ?: return
+        val ptBr = Locale("pt", "BR")
         val pText: String
         val sText: String
-        if (snapshot.isCharging) {
-            pText = "⚡ ${snapshot.socPercent}% · +${"%.1f".format(snapshot.chargingPowerKw)} kW"
+        val (freshness, ageMs) = br.com.songplus.companion.ui.HmiShellController.resolveTelemetryFreshness(snapshot)
+        if (freshness == br.com.songplus.companion.ui.TelemetryFreshness.OFFLINE) {
+            pText = "Telemetria offline"
+            sText = "Aguardando conexão CANFD/ADB"
+        } else if (snapshot.isCharging) {
+            pText = "⚡ ${snapshot.socPercent}% · +${"%.1f".format(ptBr, snapshot.chargingPowerKw)} kW"
             sText = "ETA ${snapshot.chargeEtaMin} min · ${snapshot.evRangeKm} km EV"
         } else {
-            pText = "${snapshot.socPercent}% · ${"%.1f".format(snapshot.powerKw)} kW · ${snapshot.evRangeKm} km"
-            sText = "${"%.1f".format(snapshot.consumptionKwhPer100)} kWh/100 · ${snapshot.driveMode} · ${snapshot.evHevMode}"
+            val staleSuffix = if (freshness == br.com.songplus.companion.ui.TelemetryFreshness.STALE) {
+                " · ${br.com.songplus.companion.ui.HmiShellController.formatAgeLabel(ageMs)}"
+            } else ""
+            pText = "${snapshot.socPercent}% · ${"%.1f".format(ptBr, snapshot.powerKw)} kW · ${snapshot.evRangeKm} km"
+            sText = "${"%.1f".format(ptBr, snapshot.consumptionKwhPer100)} kWh/100 · ${snapshot.driveMode} · ${snapshot.evHevMode}$staleSuffix"
         }
         if (primary.text.toString() != pText) primary.text = pText
         if (secondary.text.toString() != sText) secondary.text = sText
@@ -276,8 +289,9 @@ class FloatingOverlayManager(private val context: Context) {
         if (!canDrawOverlays() || windowManager == null) return false
         hideTripSummaryOverlay()
 
-        val p = ObsidianTokens.palette(prefs.activeCockpitTheme)
+        val p = ObsidianTokens.palette(prefs.activeCockpitTheme, ObsidianTokens.isHighContrastDay(context))
         val ptBr = Locale("pt", "BR")
+        fun dp(v: Int): Int = HmiUiUtils.dp(context, v)
         val kmL = record.effectiveAvgKmPerL
         val consumptionTxt = when {
             kmL != null && prefs.showKmPerLiter -> "${"%.1f".format(ptBr, kmL)} km/L"
@@ -310,12 +324,12 @@ class FloatingOverlayManager(private val context: Context) {
         val btnRadius = HmiUiUtils.dpF(context, if (p.isOcean) 999f else 8f)
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            minimumWidth = 440
-            setPadding(36, 28, 36, 24)
+            minimumWidth = dp(320)
+            setPadding(dp(24), dp(20), dp(24), dp(18))
             background = GradientDrawable().apply {
                 setColor(p.modalBg)
                 cornerRadius = HmiUiUtils.dpF(context, p.cardRadiusDp)
-                setStroke(2, p.cyan)
+                setStroke(dp(1).coerceAtLeast(1), p.cyan)
             }
 
             addView(TextView(context).apply {
@@ -330,7 +344,7 @@ class FloatingOverlayManager(private val context: Context) {
                 typeface = HmiFonts.MONO_REGULAR
                 fontFeatureSettings = "tnum"
                 textSize = 12.5f
-                setPadding(0, 4, 0, 14)
+                setPadding(0, dp(3), 0, dp(10))
             })
             addView(TextView(context).apply {
                 text = "Consumo: $consumptionTxt"
@@ -345,7 +359,7 @@ class FloatingOverlayManager(private val context: Context) {
                 typeface = HmiFonts.SANS_MEDIUM
                 fontFeatureSettings = "tnum"
                 textSize = 13.5f
-                setPadding(0, 6, 0, 2)
+                setPadding(0, dp(4), 0, dp(2))
             })
             addView(TextView(context).apply {
                 text = "Custo: R$ ${"%.2f".format(ptBr, record.totalCostBrl)} · Economia: ${savingsSign}R$ ${"%.2f".format(ptBr, record.savingsVsGasBrl)}"
@@ -353,7 +367,7 @@ class FloatingOverlayManager(private val context: Context) {
                 typeface = HmiFonts.MONO_MEDIUM
                 fontFeatureSettings = "tnum"
                 textSize = 12.5f
-                setPadding(0, 2, 0, 16)
+                setPadding(0, dp(2), 0, dp(14))
             })
 
             val btnRow = LinearLayout(context).apply {
@@ -365,13 +379,16 @@ class FloatingOverlayManager(private val context: Context) {
                 setTextColor(p.onSurface)
                 textSize = 13f
                 typeface = HmiFonts.SANS_MEDIUM
-                setPadding(24, 12, 24, 12)
+                minimumHeight = dp(44)
+                gravity = Gravity.CENTER
+                setPadding(dp(18), dp(8), dp(18), dp(8))
                 background = GradientDrawable().apply {
-                    setColor(if (p.isOcean) ObsidianTokens.OCEAN_PILL_FILL else p.surfaceHigh)
+                    setColor(p.surfaceHigh)
                     cornerRadius = btnRadius
-                    setStroke(1, p.outlineVariant)
+                    setStroke(dp(1).coerceAtLeast(1), p.outlineVariant)
                 }
                 setOnClickListener {
+                    it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                     hideTripSummaryOverlay()
                     onDismiss()
                 }
@@ -381,12 +398,15 @@ class FloatingOverlayManager(private val context: Context) {
                 setTextColor(p.onPrimary)
                 textSize = 13f
                 typeface = HmiFonts.SANS_BOLD
-                setPadding(26, 12, 26, 12)
+                minimumHeight = dp(44)
+                gravity = Gravity.CENTER
+                setPadding(dp(20), dp(8), dp(20), dp(8))
                 background = GradientDrawable().apply {
                     setColor(p.primary)
                     cornerRadius = btnRadius
                 }
                 setOnClickListener {
+                    it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                     hideTripSummaryOverlay()
                     onOpenApp()
                 }
@@ -395,7 +415,7 @@ class FloatingOverlayManager(private val context: Context) {
             btnRow.addView(btnDetails, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = 12 })
+            ).apply { marginStart = dp(10) })
             addView(btnRow)
         }
 

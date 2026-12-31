@@ -1,84 +1,70 @@
-# Song Plus Companion v3.2.x (DiLink 3.0 · `13.1.32.2608`)
+# Song Plus Companion v3.2.x (`3.2.10` · DiLink 3.0 · `13.1.32.2608`)
 
-Aplicativo Android (Kotlin) **100% local, open-source e sem nuvem obrigatória**, desenvolvido para o **BYD Song Plus DM-i 2024 (Brasil · Branco)** rodando **DiLink 3.0 / firmware `13.1.32.2608`** (Android 10 / API 29, `1920×1080`, `240 dpi`, single-OS).
+Aplicativo Android (Kotlin) **local-first, open-source e sem nuvem obrigatória**, desenvolvido para o **BYD Song Plus DM-i 2024 (Brasil · Branco)** rodando **DiLink 3.0 / firmware `13.1.32.2608`** (Android 10 / API 29, `1920×1080`, `240 dpi`, single-OS).
 
-> **Matriz canônica de capacidades:** veja [`CAPABILITIES_SONG_PLUS_2024.md`](CAPABILITIES_SONG_PLUS_2024.md) e [`SongPlus2024Capabilities.kt`](app/src/main/java/br/com/songplus/companion/automation/SongPlus2024Capabilities.kt) para a lista estrita de funcionalidades suportadas e removidas nesta versão do veículo.
-> **Suíte BDD & Auditoria Completa:** veja [`docs/bdd/README.md`](docs/bdd/README.md) e [`docs/bdd/AUDIT_BACKLOG.md`](docs/bdd/AUDIT_BACKLOG.md).
+> **Matriz canônica de capacidades:** veja [`CAPABILITIES_SONG_PLUS_2024.md`](CAPABILITIES_SONG_PLUS_2024.md) e [`SongPlus2024Capabilities.kt`](app/src/main/java/br/com/songplus/companion/automation/SongPlus2024Capabilities.kt).
+> **Padrão visual HMI:** veja [`DESIGN.md`](DESIGN.md) · **Suíte BDD & Auditoria:** veja [`docs/bdd/README.md`](docs/bdd/README.md).
 
 ## Principais Recursos (`v3.2.x`)
 
-### 1. Cockpit Dual-Theme (Oceano Translúcido & Obsidian Detalhado) + Grade Customizável
-- **Oceano Translúcido (Padrão):** palco espacial 3D em tela cheia com **Estacionado (`P`/`R`/`N`)** (alcance expansível, TPMS `bar ⇄ PSI`, Meta SoC, LKA 3-posições, direção, pílula Perfil/Voz e propulsão DM-i) e **Modo Estrada (`D`)** minimalista com console ergonômico inferior.
-- **Obsidian Detalhado (Secundário):** cockpit em 3 colunas com gráfico sparkline de consumo, TPMS (`bar ⇄ PSI`), bateria 12V, 8 atalhos de carroceria e controles completos de condução/ADAS/Meta SoC.
-- **Central de Controle Máximo de Autonomia & Consumo (`km/L`):** alternância direta `km/L ⇄ L/100km`, gráfico sparkline de consumo, registro manual de abastecimentos na bomba para cálculo real de `km/L`, calibração de tanque (**60 L**) / bateria Blade (**18.3 kWh**) / tarifas de energia e gasolina, além de controle rápido de **Modo de Condução (`Eco`/`Normal`/`Sport`/`Neve`)**, **Modo Híbrido (`EV`/`HEV`)** e **Meta de SoC (0–70%)**.
-- **Atalhos Diretos de Carroceria & Conforto:** controle dos **4 vidros** (fresta 15%, abrir/fechar todos com espaçamento de 400 ms e toggle individual `FL`/`FR`/`RL`/`RR`), **Teto Solar Panorâmico**, **Cortina do Teto**, **Porta-Malas**, **Travas**, **Clima (`A/C`, `AUTO`, `Max Cool`, `SYNC/DUAL`, `Ventilador 0–7`, `Recirculação`, `Desembaçador Diant./Tras.`, `PM2.5`, `Hot Day Start`)**, **Bancos Dianteiros (Ventilação/Aquecimento)** e **Farol/Buzina**.
-- **Grade Customizável + Dock Editável:** alternância entre o Cockpit Luxury e o painel editável de widgets (`Estacionado`, `Dirigindo`, `Carregando` — arrastar, redimensionar `1x`/`2x`, renomear, adicionar/remover entre 13 categorias) e barra inferior (Dock) customizável.
+### 1. Cockpit Dual-Theme, Modo Estrada (`D`) Real & Sol Forte
+- **Oceano Translúcido (Padrão) & Obsidian Detalhado (Secundário):** ambos com estados honestos de telemetria (`LIVE` / `STALE` / `OFFLINE` — `--` sem valores falsos quando desconectado), alvos mínimos **`car_min_touch=48dp`** (`car_road_touch=56dp` em estrada, `car_compact_touch=40dp` em trilhos), háptico `VIRTUAL_KEY` e bloqueio de duplo-toque em ações enviadas ao carro.
+- **Modo Estrada (`D`) real reativado:** troca automática por marcha `D` ou `speedKmh >= 5 km/h` (debounce `1,2 s`) para HUD superior e console ergonômico inferior (sem YouTube em `D`), além de preview opcional no seletor de tema.
+- **Preset Sol Forte / Dia Alto-Contraste:** paletas `PALETTE_OCEAN_DAY` e `PALETTE_OBSIDIAN_DAY` (`AppPrefs.highContrastDayMode`, sem `#000000`/`#FFFFFF` puros) e cards anti-reflexo.
+- **Clima com semântica térmica:** **âmbar quente** (`#FFB95F`) para aquecimento de bancos dianteiros, desembaçador diant./tras. e `HI`; ciano para A/C/ventilação; menta para `AUTO`/PM2.5.
+- **Grade Customizável + Dock Editável:** widgets com `DiffUtil` (`Estacionado`, `Dirigindo`, `Carregando`) e dock com Adicionar, Renomear, Mover e Remover.
 
-### 2. Ponte Real BYD DiLink 3.0 (`autoservice` CANFD)
-- Integração nativa via `service call autoservice` (`tx 5/6/7`, usando exclusivamente `tx 6` para escrita segura) combinada com reflexão sobre as **7.193 constantes de `BYDAutoFeatureIds`**.
-- **FIDs e enums validados em hardware DiLink 3.0 `13.1.32.2608`** (Eco/Normal/Sport/Neve, EV/HEV, Meta SoC, Vidros, Teto Solar, Cortina, Bancos, A/C, TPMS, Bateria 12V e kW em tempo real).
-- Validação honesta de resposta (`parseWriteReply` detectando recusas `-10011`/`-10014`) + auditoria completa de mapeamento de botões no diagnóstico.
+### 2. Física DM-i Brasil, Recarga AC Automática, SOH LFP & Rotas
+- **Física energética brasileira:** fatores `E30 = 8,08 kWh/L` e `E32 = 7,95 kWh/L` (`AppPrefs.fuelEnergyKwhPerL`), buffer útil LFP (`DEFAULT_LFP_USABLE_RATIO = 0,88`), eficiência de carregador embarcado (`AppPrefs.etaObc = 0,90`) e split real EV vs. HEV (`TripSessionTracker` com `electricKwhNet` assinalado e `activeMovingSec`).
+- **Recarga AC automática (`ChargeSessionTracker`):** detecta sessões `isCharging false → true → false` (AC-only **≤ 6,6 kW**, diferencia `BMS_PACK` vs. `MEDIDOR_TOMADA`/portátil ≤ 2,2 kW com perda OBC) e salva de forma atômica.
+- **SOH LFP com gate de confiança:** exige ΔSoC ≥ 60% e `endSoc >= 99%` para confiança `ALTA` (≥ 50% `BAIXA`), filtro de outlier ±6% e mediana móvel das últimas 5 sessões.
+- **Histórico em camadas & armazenamento atômico:** `AutonomyHistoryRepository` (7 d bruto + rollups horários 90 d e diários), `TripAndBatteryRepository` em `filesDir/trips/*.json`.
+- **Mapa & Rotas (`osmdroid`):** `LocationListener` em `HandlerThread`, `Polyline` único com `PolychromaticPaintList` + simplificação `simplifyRdp()`, exportação **GPX** e **GeoJSON (RFC 7946)** e correção de altitude via **Open-Meteo DEM 90 m**.
 
-### 3. Tela Dividida em Proporção Livre (Freeform Mode 5)
-- Abre dois aplicativos lado a lado em **qualquer proporção** (ex.: **Waze + YouTube / YouTube ReVanced** `70/30`, **Waze + Spotify** `65/35`, etc.) dentro da área útil segura da tela (`80..990 px`).
-- Executa [`AdbWindowTool`](app/src/main/java/br/com/songplus/companion/split/AdbWindowTool.kt) via `app_process /system/bin` (ADB local autorizado pelo usuário) acionando `IActivityTaskManager` (`setTaskResizeable` → `setTaskWindowingMode(5)` → `resizeStack` → `resizeTask`), contornando a limitação 50/50 do split nativo do Android 10 / BYD.
-- Detecção automática de **YouTube ReVanced** (`app.revanced.android.youtube`) como fallback quando o YouTube oficial não está instalado.
+### 3. Novas Features Brasil (`features/` & Tendências)
+- **Garagem Inteligente (`GarageReminderManager`):** alerta *"Esqueci de Plugar!"* ao estacionar em `homeWifiSsid` com `soc < X%` e `!isCharging`, mais checklist de vidros/teto/travas e TPMS antes de sair (zero dreno 12V).
+- **Onde Parei? (`ParkingSpotManager`):** captura **1 único frame JPEG** da câmera AVM + último GPS válido na transição `D → P` (com fallback subterrâneo e nota manual de pilar/andar).
+- **Clima & Sol (`OpenMeteoClient` + `WeatherSolarAutomation`):** conecta `sunshadeAutoMode` (`SUNSHADE_CLOSE`) e `seatAutoTempEnabled` (**apenas banco motorista**), fecha vidros/teto **somente em `P`** se chuva ≥ 60% (com aviso de segurança) e sugere desembaçador/ar externo em `D`.
+- **Estratégia DM-i de Serra (`HillStrategyAdvisor`):** usa elevação Open-Meteo 90 m (ou fallback `routeSlopePercent`) para recomendar `SOC_TARGET_70 + HEV_MODE` antes de subidas ≥ +300 m e `REGEN_HIGH` nas descidas.
+- **Tarifas BR & Qualidade de Combustível (`BrazilTariffRepository`):** Bandeira Tarifária ANEEL, CSV semanal ANP, *break-even* `R$/kWh vs. R$/L`, detector de queda > 20% em `avg50KmPerL` pós-abastecimento, lembrete de gasolina parada (> 45 d EV-only) e feriados `BrasilAPI` (com nota de isenção do rodízio SP para híbridos / SP156 para placas externas).
+- **Postos AC Tipo 2 (`AcChargerLocator`):** Overpass API (`socket:type2`, **anti-CCS2**, exclui postos só DC), cap em `6,6 kW`, estimativa de tempo até 100% e cache 24 h.
+- **Modo Lava-Rápido & Manobrista/Família (`ValetModeController`):** protegido por PIN (`MessageDigest.isEqual` + lockout 60 s), fecha vidros/teto e bloqueia aberturas (Lava-Rápido), ou força `Eco + Regen Padrão` com alerta de geofence/velocidade enquanto ligado.
+- **Solar Residencial (`EvccSolarAdvisor`):** consome MQTT `evcc/site/pvPower` (e `gridPower`) e sinaliza excedente solar para carga AC.
+- **Tendências & Manutenção (`data/`):** `Battery12vTrendRepository` (14 d separando repouso vs. `READY` 13,7 V), `TpmsTrendRepository` (30 d com compensação térmica 25 °C, furo lento e assimetria) e `MaintenanceRepository` (plano BYD 12k/24k/36k km ou 12 m, rodízio 10k km, PM2.5, óleo ICE, fluido de freio e TCO `R$/km`).
 
-### 4. Bass Booster & Equalizador DSP de 10 Bandas
-- Motor de áudio global mantido ativo em segundo plano pelo `CompanionService`, combinando **`DynamicsProcessing` (PreEQ de 10 bandas + Limiter de alta prioridade)**, **`BassBoost`**, **`Equalizer`** e **`LoudnessEnhancer`**, com varredura e acoplamento automático às sessões ativas do `AudioFlinger` *(validado no veículo real)*.
+### 4. Ponte BYD DiLink 3.0 (`autoservice` CANFD), Split Freeform & Barra Lateral do Motorista
+- **Confiabilidade CAN/ADB:** `parseWriteReply()` e `executeWriteBatch()` *fail-closed* sem confirmação, `commandMutex` serializando comandos, `getParkState()` *fail-closed* (cruza marcha `P` + `speedKmh <= 0,5`) com `requiresParkRemotely` em vidros/teto individuais, `LocalAdbClient` (`dadb:1.2.9`) com watchdog de timeout e classificação de erros, e `rebindAccessibilityIfStuck()` em `OfficialHomeManager`.
+- **Telemetria estendida read-only** (dentro dos mesmos 4 lotes): `odometerKm`, `bodyworkPowerLevel`, `roadSlopePercent`, `pm25Inside/Outside`, `epbState`, `batterySohPercent`, `batteryTemp*`, `chargingRestMinutes`, `chargingAcCoverOpen`, `chargingGunState`, `chargingBatteryVoltV`, `chargingCurrentA` e `chargingPowerKw` (AC Tipo 2).
+- **Split Freeform Mode 5 & Projeção:** configurações `settings put global` agrupadas em cache, mutex em `FreeformSplitManager`, `AdbWindowTool` com drenagem/timeout e suporte a `DiAuto` (`com.andrerinas.headunitrevived`) + YouTube ReVanced/NewPipe/LibreTube.
+- **Botão Home & Barra Inferior (`BYD_DRIVER_8`):** o manifesto **NÃO** declara `android.intent.category.HOME` (rejeitado pelo PackageInstaller da BYD); redirecionamento via `SongPlusAccessibilityService` e barra customizada com preset padrão **`BYD_DRIVER_8`** (8 atalhos ancorados ao lado do motorista).
 
-### 5. Redirecionamento Seguro do Botão Home & Barra Inferior Personalizada
-- **ATENÇÃO (DiLink 3.0 `13.1.32.2608`):** o manifesto do `:app` **NÃO** declara `android.intent.category.HOME` porque o PackageInstaller da BYD rejeita a instalação com *"Fail in installation of desktop apps"*.
-- O redirecionamento do botão Home é feito de forma segura via [`SongPlusAccessibilityService`](app/src/main/java/br/com/songplus/companion/service/SongPlusAccessibilityService.kt), combinado com a **barra inferior personalizada** (via `TYPE_ACCESSIBILITY_OVERLAY` com fallback `TYPE_APPLICATION_OVERLAY`) que substitui os botões inferiores do sistema (`Voltar`, `Home`, `Recentes`, `Waze`, `YouTube`, `Spotify`, `Split`, `Apps`, `Clima`, `Vol -/+`) e oculta a barra nativa via `policy_control immersive.navigation=*` ou `wm overscan`, com restauração em 1 toque em **Configurações**.
+### 5. Áudio Single-Engine `DynamicsProcessing`, MediaSessionHub & SVC
+- **Single-Engine `DynamicsProcessing`:** quando ativo, substitui efeitos legados por pipeline único (`InputGain` com `autoPreampDb` → `PreEQ` 10 bandas → `MBC` 3 bandas → `PostEQ` 10 bandas → `Limiter -1,5 dBFS`), suprime `session 0` quando há sessão específica ativa e bloqueia pacotes de voz/navegação/telefone.
+- **Recursos de cabine:** 8 presets reais (`Flat`, `Bass`, `Vocal`, `Rock`, `Electronic`, `Podcast`, `Cabine`, `Estrada`), **A/B Bypass**, **`AutoEqParser`** (`GraphicEQ` e `ParametricEQ` Equalizer APO), **`SpeedCompensatedAudioController` (SVC/GALA opt-in)** e **`MediaSessionHub`** (metadados/controles reais de mídia).
+- **Busca musical:** `ExternalAppNavigator` com headers InnerTube atualizados, filtro anti-Shorts/lives, cache LRU 5 min e suporte a Spotify/YouTube Music/ReVanced/NewPipe/LibreTube.
 
-### 6. Ecossistema Completo de Automação e Conectividade
-- **Perfis de Motorista (Software):** modos de condução, regeneração, sensação de direção/freio, ADAS, Split e EQ *(sem memória física de banco, inexistente no Song Plus 2024 Brasil)*.
-- **Janelas Flutuantes (Overlays):** botão rápido arrastável e mini-painel de telemetria sobre Waze/YouTube/CarPlay.
-- **Viagens, Recargas & SOH:** histórico de custos de recarga **AC (até 6,6 kW)**, economia vs. gasolina e estimativa de SOH da bateria Blade de 18.3 kWh.
-- **Dashcam & Sentinela:** gravação em ring-buffer local com proteção de clipes, detecção de movimento e corte em bateria baixa (≤ 20%). Nas centrais BYD (DiLink 3/4) as 4 câmeras 360° **não aparecem no Camera2**; o app usa `android.hardware.AVMCamera` (via `/system/framework/bmmcamera.jar`) e concede `BYDAUTO_PANORAMA_*` por ADB local automaticamente. Grava grade 2×2 (ou uma câmera: Frontal/Traseira/Esquerda/Direita, escolhida em *Câmeras*) em MP4 H.264 e oferece visualização **ao vivo** (botão *Ao vivo*, Web Dashboard e app mobile).
-- **Mapa & Autonomia (tela única):** a antiga tela de Autonomia foi unificada ao Mapa (alternância *Mapa & Rota* ⇄ *Autonomia*, resumo ao vivo de autonomia na barra), nos designs Oceano e Obsidian, com transição única (fade 160 ms) entre Cockpit · Widgets · Clima · Mapa · Config.
-- **Carro Conectado 100% Local:** Web Dashboard (`:8787`), MQTT 3.1.1 com Auto-Discovery para Home Assistant, alertas Telegram, trava/destrava por proximidade Bluetooth, backup LAN/NAS, backup/restauração JSON, comandos de voz PT-BR e verificador de atualizações OTA via GitHub Releases.
+### 6. Dashcam `D → P` & Protegidos (Sentinela 24/7 Aposentado)
+- **Sentinela estacionado 24/7 foi aposentado definitivamente** (evita dreno de bateria 12V): a gravação ocorre apenas enquanto o veículo roda (`D → P`) via `AVMCamera`, agora com labels **Protegidos / Clipes Salvos** e migração `sentryClipSeconds` → `protectedClipSeconds`.
+- **Robustez & baixa latência:** `CaptureCadenceGate` (15 fps uniforme por timestamp HAL), `FrozenFeedDetector` + watchdog de reabertura pós-ré, `I_FRAME_INTERVAL=1 s`, streaming parser em `Mp4Validator` (já preparado para `fMP4` em `recoverOrCleanupTempFiles`), `Os.link()` ao proteger clipes, cache de metadados `Mp4Info`, pausa/retomada de mic para sessões de voz e encoding JPEG dedicado (1 Hz) para o stream MJPEG.
 
-### 7. App Mobile Android (`:mobile` — *Song Plus Mobile*)
-Aplicativo Android dedicado para smartphone (Kotlin, `minSdk 26`, tema Obsidian Luxury) que se conecta ao carro pela internet ou rede local para exibir toda a telemetria, câmeras, histórico de autonomia e controles remotos:
-- **Dois modos de conexão pela Internet + Modo Demo:**
-  - **Direto / Túnel HTTP(S):** conecta diretamente ao `WebDashboardServer` do carro (LAN, Tailscale ou Cloudflare Tunnel) com suporte opcional a autenticação por token (`X-SongPlus-Token` / `Authorization: Bearer`). Suporta telemetria, frame ao vivo, controles, download de MP4 e detalhes completos de rotas GPS.
-  - **Nuvem / Relay (`CarCloudSyncManager`):** o carro conectado à internet envia periodicamente o pacote completo (`telemetry` — bateria, histórico de autonomia, viagens, recargas, rotas, status de câmeras, lista de clipes e snapshot JPEG) para um endpoint REST genérico ou Firebase Realtime Database, e executa comandos enfileirados pelo celular com confirmação (`command_ack`).
-  - **Modo Demo:** permite explorar todas as telas, gráficos, rotas e controles antes de parear com o veículo.
-- **Pareamento rápido em 1 toque:** no app do carro (aba *Avançado → Parear*), copie o link `songplus://pair?...` e cole no app celular (ou abra diretamente o link).
-- **5 abas completas:**
-  - **Início:** autonomia Total/EV/Combustível, barras de Bateria Blade e Tanque, chips live, atalhos rápidos remotos (travas, A/C, vidros, teto solar, porta-malas, farol/buzina), carroceria e TPMS 4 rodas (`bar ⇄ PSI`).
-  - **Bateria & Autonomia:** gráfico interativo (`SoC %`, `Total km`, `EV km`, `km/L`, `12V`) com filtros (`24h`, `7d`, `30d`, `Tudo`), KPIs de consumo/economia e listas de Viagens, Recargas e Rotas GPS (com mapa `osmdroid` e gráfico de elevação/inclinação).
-  - **Câmeras:** preview JPEG ao vivo com auto-refresh opcional, controles remotos de Dashcam/Sentinela, disparo de *Salvar Evento Agora* e gerenciamento de clipes (reproduzir, exportar MP4, proteger e excluir).
-  - **Controles:** clima granular (temperaturas motorista/passageiro, ventilador, AUTO, Eco, SYNC, recirculação, desembaçadores, purificador, ionizador), bancos, modos de condução/energia/meta SoC e carroceria.
-  - **Opções & Exportação:** configuração de conexão e alertas, unidades (`km/L ⇄ L/100km`, `bar ⇄ PSI`), cache local e exportação/compartilhamento (`FileProvider` + SAF) em JSON completo, CSV Excel (viagens/recargas e autonomia), Resumo Executivo TXT, GPX/JSON de rota e foto JPG da câmera.
+### 7. IA Proativa, Gemini Live, TTS & 21 Tools MCP
+- **MCP (`2025-11-25`):** **21 tools canônicas** (novas: `#20 vehicle_get_diagnostics` e `#21 profile_apply`), validação de `Origin` (anti-DNS rebinding → HTTP `403`), header `MCP-Protocol-Version` e `requiresParkForArgs` (`toggle_trunk`, `unlock_doors`).
+- **Gemini Live:** chave via header `x-goog-api-key` (fora da URL), `sessionResumption` + `contextWindowCompression`, `realtimeInput.audio`, `toolCallCancellation`, fila assíncrona de áudio com AEC/NS/AGC, `useVoiceCommAudio` opt-in, reconexão exponencial e estado `Reconnecting`.
+- **TTS & Voz PT-BR:** `GeminiTtsClient` sobre `OkHttp` + cache LRU 20 MB + `AudioTrack(MODE_STATIC)` em memória (≤ 512 KB), `VoiceCommandRouter` coloquial com `requiresConfirmation` para `TRUNK_TOGGLE`/`DOORS_UNLOCK` e `ExtendedVoiceIntent`.
+- **Waze:** `onNotificationRemoved` com debounce `4 s`, precedência `ACCESSIBILITY`, filtro de manobras *turn-by-turn* e coerência de ETA.
 
-## Permissões e Funcionamento na `13.1.32.2608`
-- **Instalando apenas o APK:** Cockpit Luxury, controle de autonomia/`km/L`, edição de widgets/dock, perfis, histórico de viagens/SOH, Bass Booster & EQ 10 bandas, Web Dashboard, backup JSON, voz PT-BR e OTA.
-- **Acessibilidade (habilitada no Android):** interceptação do botão Home para abrir o launcher automaticamente.
-- **Sobrepor a outros apps:** botão flutuante e mini-telemetria.
-- **ADB local (`127.0.0.1:5555` + *"Sempre permitir"* uma única vez):** Tela Dividida Livre (Freeform Mode 5), comandos reais via `autoservice`, *Manter Wi-Fi Ligado* e Diagnóstico avançado.
+### 8. Segurança, Conectividade, Backup, OTA & CI/CD
+- **Segredos & Rede:** **sem `GEMINI_API_KEY` embutida em APKs `release` públicos** *(se alguma chave antiga foi exposta em releases anteriores, rotacione-a no Google AI Studio/Cloud)*; `debugWriteLogEnabled = false` e `DEFAULT_DEBUG_SHEET_URL = ""`; `android:allowBackup="false"`; **`network_security_config.xml`** bloqueando HTTP por padrão (recomendando **HTTPS / Tailscale / WireGuard / Cloudflare Tunnel**).
+- **`WebDashboardServer` (`:8787`):** autenticação **fail-closed** (`MessageDigest.isEqual`), rate limit em `401` → `429`, CORS/Origin restritos, limites de body/conexões, **`GET /api/events` (SSE)**, **`GET /api/cameras/mjpeg`**, rejeição de `mode="sentry"` (`400`) e PWA atualizada.
+- **IoT & Sync:** `MqttClientLite` com **TLS (`8883`), LWT, `PINGREQ`, QoS 1 e `SUBSCRIBE`** (+ `HomeAssistantDiscovery` com `availability_topic` e entidades de controle), `CarCloudSyncManager` com deduplicação persistida, expiração `> 60 s`, backoff e payloads separados (`telemetry_light` / `snapshot`), `ProximityManager` conservador (`allowUnlock = false`, média móvel + dwell), `TelegramNotifier` com retry `429` e sanitização de token, e `LanBackupManager` com SSID doméstico + rotação.
+- **OTA, Backup & `:mobile`:** `OtaUpdateChecker` **fail-closed** (SHA-256 obrigatório, verificação de assinatura, sem downgrade HTTPS→HTTP), `BackupManager` atômico (rotação de 7 snapshots + `.sha256` e bloqueio de `custom_commands_json`/segredos), `MobileExportManager` anti-CSV injection, `ClipPlayerActivity` com headers `Authorization`/`X-SongPlus-Token` e CI (`ci.yml` + `release-apk.yml`) rodando testes, lint e assinatura de `:app` e `:mobile`.
 
 ## Como Compilar e Testar
 
 ```bash
-./gradlew :app:assembleDebug :mobile:assembleDebug --no-daemon
 ./gradlew :app:testDebugUnitTest :mobile:testDebugUnitTest --no-daemon
+./gradlew :app:assembleDebug :mobile:assembleDebug --no-daemon
 ```
 
-- **APKs gerados:**
-  - Carro (DiLink 3.0): `app/build/outputs/apk/debug/app-debug.apk`
-  - Celular (Android Mobile): `mobile/build/outputs/apk/debug/mobile-debug.apk`
-- **Screenshots de teste:**
-  - `app/build/test-screenshots/`
-  - `mobile/build/test-screenshots/`
-
-### Instalação via ADB no veículo e no celular
-```bash
-# No veículo
-adb connect <IP_DO_CARRO>:5555
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-
-# No celular Android
-adb install -r mobile/build/outputs/apk/debug/mobile-debug.apk
-```
+- **APKs gerados:** `app/build/outputs/apk/debug/app-debug.apk` (carro) e `mobile/build/outputs/apk/debug/mobile-debug.apk` (celular).
+- **Instalação via ADB:** `adb connect <IP_DO_CARRO>:5555 && adb install -r app/build/outputs/apk/debug/app-debug.apk`.

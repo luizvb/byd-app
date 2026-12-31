@@ -74,6 +74,7 @@ class MainActivity : AppCompatActivity() {
     private enum class SettingsTextRole { INK, MUTED, CYAN, MINT }
 
     private var activeConfigTabIndex = 0
+    private var eqBypassed = false
     private val cachedArticleCards = mutableListOf<LinearLayout>()
     private val cachedInputSurfaces = mutableListOf<View>()
     private val cachedHairlineDividers = mutableListOf<View>()
@@ -84,6 +85,14 @@ class MainActivity : AppCompatActivity() {
     private fun palette(): HmiPalette = ObsidianTokens.palette(prefs.activeCockpitTheme)
     private val localFallbackState = VehicleStateStore()
     private val ptBr = java.util.Locale("pt", "BR")
+
+    private val autoEqDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            importAutoEqFromUri(uri)
+        }
+    }
 
     private val recordAudioPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -182,6 +191,7 @@ class MainActivity : AppCompatActivity() {
         bindService(svcIntent, connection, Context.BIND_AUTO_CREATE)
 
         setupAdbAndHomeControls()
+        setupInitialChecklist()
         setupThemeControls()
         setupProfileAndOverlayControls()
         setupAutomationControls()
@@ -550,6 +560,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         refreshSplitModeStatus()
+        refreshInitialChecklist()
     }
 
     private fun persistTextFields() {
@@ -865,6 +876,103 @@ class MainActivity : AppCompatActivity() {
             "Home: $homeLabel · Acessibilidade: $a11yLabel\n" +
                 "Auto-abrir ao ligar: $autoOpenLabel · Autostart BYD: $autostartBydLabel · Âncora boot: $anchorLabel\n" +
                 "Barra inferior: $barLabel (${prefs.systemNavBarHideMode})"
+        refreshInitialChecklist()
+    }
+
+    private fun setupInitialChecklist() {
+        binding.btnRefreshChecklist.setOnClickListener {
+            companionService?.requestAdbCheck()
+            refreshInitialChecklist()
+            toast("Status do checklist atualizado.")
+        }
+        binding.rowCheckAdb.setOnClickListener {
+            val svc = companionService
+            if (svc == null) {
+                selectConfigTab(3)
+                toast("Serviço inicializando — verifique a aba Diagnóstico.")
+                return@setOnClickListener
+            }
+            if (svc.adbClient.isConnected()) {
+                selectConfigTab(3)
+                toast("ADB Local já conectado ✓")
+            } else {
+                lifecycleScope.launch {
+                    val res = svc.requestAdbConnectNow()
+                    refreshInitialChecklist()
+                    if (res.isFailure) {
+                        toast("Erro ADB: ${res.exceptionOrNull()?.message ?: "verifique a depuração no carro"}")
+                    } else {
+                        toast("ADB Local conectado (${prefs.adbHost}:${prefs.adbPort}) ✓")
+                    }
+                }
+            }
+        }
+        binding.rowCheckA11y.setOnClickListener {
+            binding.btnEnableHomeAdb.performClick()
+        }
+        binding.rowCheckWazeNotif.setOnClickListener {
+            openNotificationListenerSettings()
+        }
+        binding.rowCheckAutoStart.setOnClickListener {
+            openBydAutostartSettings()
+        }
+        binding.rowCheckMobilePair.setOnClickListener {
+            selectConfigTab(2)
+            toast("Configure Web/Túnel/Nuvem e toque em Copiar Link de Pareamento.")
+        }
+        refreshInitialChecklist()
+    }
+
+    private fun refreshInitialChecklist() {
+        val p = palette()
+        val adbOk = companionService?.adbClient?.isConnected() == true
+        val a11yOk = SongPlusAccessibilityService.isEnabledInSettings(this) ||
+            SongPlusAccessibilityService.isServiceRunning()
+        val wazeNotifOk = BydAutoStartManager.isNotificationListenerGranted(this)
+        val autostartAvail = BydAutoStartManager.isAvailable(this)
+        val autostartNeedsReview = autostartAvail && BydAutoStartManager.shouldRemind(this, prefs)
+        val autostartOk = autostartAvail && !autostartNeedsReview
+        val mobilePairOk = (prefs.webServerEnabled && prefs.webTunnelUrl.isNotBlank()) ||
+            (prefs.cloudSyncEnabled && prefs.cloudSyncUrl.isNotBlank()) ||
+            prefs.webServerEnabled
+
+        fun paint(tv: TextView, label: String, color: Int) {
+            tv.text = label
+            tv.setTextColor(color)
+        }
+
+        paint(binding.tvCheckAdbStatus, if (adbOk) "OK ✓" else "CONECTAR", if (adbOk) p.mint else p.warning)
+        paint(binding.tvCheckA11yStatus, if (a11yOk) "OK ✓" else "ATIVAR", if (a11yOk) p.mint else p.warning)
+        paint(binding.tvCheckWazeNotifStatus, if (wazeNotifOk) "OK ✓" else "ATIVAR", if (wazeNotifOk) p.mint else p.cyan)
+        paint(
+            binding.tvCheckAutoStartStatus,
+            when {
+                !autostartAvail -> "N/D"
+                autostartNeedsReview -> "REVISAR"
+                else -> "OK ✓"
+            },
+            when {
+                !autostartAvail -> p.onSurfaceVariant
+                autostartNeedsReview -> p.warning
+                else -> p.mint
+            }
+        )
+        paint(
+            binding.tvCheckMobilePairStatus,
+            if (mobilePairOk) "ATIVO ✓" else "CONFIGURAR",
+            if (mobilePairOk) p.mint else p.cyan
+        )
+
+        val doneCount = listOf(adbOk, a11yOk, wazeNotifOk, autostartOk, mobilePairOk).count { it }
+        binding.tvChecklistProgress.text = "$doneCount/5 passos prontos · Toque em qualquer item para configurar (sem category.HOME)"
+    }
+
+    private fun openNotificationListenerSettings() {
+        runCatching {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }.onFailure {
+            toast("Abra Configurações > Apps > Acesso especial > Acesso às notificações.")
+        }
     }
 
     private fun openAccessibilitySettingsFallback() {
@@ -1752,27 +1860,40 @@ class MainActivity : AppCompatActivity() {
         val err = st.lastError?.let { " · $it" }.orEmpty()
         binding.tvRemoteSyncStatus.text =
             "Web: $localUrl · Nuvem: ${st.state} (${st.syncCount} envio(s))$err"
+        refreshInitialChecklist()
+    }
+
+    private fun isValidOptionalHttpUrl(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return true
+        return runCatching {
+            val uri = java.net.URI(trimmed)
+            val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT).orEmpty()
+            (scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()
+        }.getOrDefault(false)
     }
 
     private fun showConnectedCredentialsDialog() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        val etCloudUrl = ObsidianDialogs.styledInput(this, "https://...firebaseio.com/songplus", prefs.cloudSyncUrl)
-        val etApiToken = ObsidianDialogs.styledInput(this, "Token de API / Secret (opcional, recomendado)", prefs.remoteApiToken)
-        val etTunnelUrl = ObsidianDialogs.styledInput(this, "https://carro.trycloudflare.com", prefs.webTunnelUrl)
+        val pwInputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        val urlInputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        val etCloudUrl = ObsidianDialogs.styledInput(this, "https://...firebaseio.com/songplus", prefs.cloudSyncUrl, urlInputType)
+        val etApiToken = ObsidianDialogs.styledInput(this, "Token de API / Secret (opcional, recomendado)", prefs.remoteApiToken, pwInputType)
+        val etTunnelUrl = ObsidianDialogs.styledInput(this, "https://carro.trycloudflare.com", prefs.webTunnelUrl, urlInputType)
         val etIntervalSec = ObsidianDialogs.styledInput(
             this,
             "Intervalo em segundos (5-300)",
             prefs.cloudSyncIntervalSec.toString(),
             InputType.TYPE_CLASS_NUMBER
         )
-        val etTgToken = ObsidianDialogs.styledInput(this, "Telegram Bot Token", prefs.telegramBotToken)
+        val etTgToken = ObsidianDialogs.styledInput(this, "Telegram Bot Token", prefs.telegramBotToken, pwInputType)
         val etTgChat = ObsidianDialogs.styledInput(this, "Telegram Chat ID", prefs.telegramChatId)
         val etMqttHost = ObsidianDialogs.styledInput(this, "MQTT Broker Host", prefs.mqttHost)
         val etBtMac = ObsidianDialogs.styledInput(this, "MACs BT confiáveis (vírgula)", prefs.proximityTrustedMacs)
         val etHomeSsid = ObsidianDialogs.styledInput(this, "Wi-Fi de casa (backup LAN)", prefs.homeWifiSsid)
-        val etLanUrl = ObsidianDialogs.styledInput(this, "URL Backup NAS/LAN", prefs.lanBackupUrl)
+        val etLanUrl = ObsidianDialogs.styledInput(this, "URL Backup NAS/LAN", prefs.lanBackupUrl, urlInputType)
 
         listOf(
             "URL NUVEM / FIREBASE RTDB" to etCloudUrl,
@@ -1800,16 +1921,22 @@ class MainActivity : AppCompatActivity() {
             widthFraction = 0.62f,
             maxWidthDp = 680
         ) {
-            prefs.cloudSyncUrl = etCloudUrl.text.toString()
-            prefs.remoteApiToken = etApiToken.text.toString()
-            prefs.webTunnelUrl = etTunnelUrl.text.toString()
-            etIntervalSec.text.toString().toIntOrNull()?.let { prefs.cloudSyncIntervalSec = it }
-            prefs.telegramBotToken = etTgToken.text.toString()
-            prefs.telegramChatId = etTgChat.text.toString()
-            prefs.mqttHost = etMqttHost.text.toString()
-            prefs.proximityTrustedMacs = etBtMac.text.toString()
-            prefs.homeWifiSsid = etHomeSsid.text.toString()
-            prefs.lanBackupUrl = etLanUrl.text.toString()
+            val cloud = etCloudUrl.text.toString().trim()
+            val tunnel = etTunnelUrl.text.toString().trim()
+            val lan = etLanUrl.text.toString().trim()
+            if (!isValidOptionalHttpUrl(cloud) || !isValidOptionalHttpUrl(tunnel) || !isValidOptionalHttpUrl(lan)) {
+                toast("URL inválida detectada (use http:// ou https://). Campos de URL inválidos foram ignorados.")
+            }
+            if (isValidOptionalHttpUrl(cloud)) prefs.cloudSyncUrl = cloud
+            if (isValidOptionalHttpUrl(tunnel)) prefs.webTunnelUrl = tunnel
+            if (isValidOptionalHttpUrl(lan)) prefs.lanBackupUrl = lan
+            prefs.remoteApiToken = etApiToken.text.toString().trim()
+            etIntervalSec.text.toString().toIntOrNull()?.let { prefs.cloudSyncIntervalSec = it.coerceIn(5, 300) }
+            prefs.telegramBotToken = etTgToken.text.toString().trim()
+            prefs.telegramChatId = etTgChat.text.toString().trim()
+            prefs.mqttHost = etMqttHost.text.toString().trim()
+            prefs.proximityTrustedMacs = etBtMac.text.toString().trim()
+            prefs.homeWifiSsid = etHomeSsid.text.toString().trim()
             updateRemoteSyncStatusLabel()
             toast("Configurações salvas!")
         }
@@ -1820,14 +1947,17 @@ class MainActivity : AppCompatActivity() {
             if (isSyncingUi) return@setOnCheckedChangeListener
             // Always persist directly first (never depends on service binding)
             prefs.eqEnabled = checked
+            if (!checked) eqBypassed = false
             val svc = companionService
+            svc?.audioManager?.setBypass(eqBypassed)
             svc?.audioManager?.setEnabled(checked)
             refreshDockEqHighlight()
+            refreshPresetPillHighlights()
             binding.tvAudioStatus.text = svc?.audioManager?.lastStatusMessage
                 ?: if (checked) "Bass Booster & EQ: ATIVO (aguardando serviço)" else "Bass Booster & EQ: DESATIVADO"
 
             // Auto-scan active YouTube ReVanced / Spotify AudioFlinger sessions when turning ON
-            if (checked && svc != null) {
+            if (checked && !eqBypassed && svc != null) {
                 lifecycleScope.launch {
                     svc.audioManager.scanAndAttachActiveSessions(svc.adbClient, prefs.adbHost, prefs.adbPort)
                     binding.tvAudioStatus.text = svc.audioManager.lastStatusMessage
@@ -1864,8 +1994,10 @@ class MainActivity : AppCompatActivity() {
         })
 
         val applyPreset: (String) -> Unit = { name ->
+            eqBypassed = false
             val svc = companionService
             if (svc != null) {
+                svc.audioManager.setBypass(false)
                 svc.audioManager.applyPreset(name)
                 binding.tvAudioStatus.text = svc.audioManager.lastStatusMessage
             } else {
@@ -1881,6 +2013,31 @@ class MainActivity : AppCompatActivity() {
         binding.btnEqBass.setOnClickListener { applyPreset("Bass") }
         binding.btnEqVocal.setOnClickListener { applyPreset("Vocal") }
         binding.btnEqRock.setOnClickListener { applyPreset("Rock") }
+        binding.btnEqElectronic.setOnClickListener { applyPreset("Electronic") }
+        binding.btnEqPodcast.setOnClickListener { applyPreset("Podcast") }
+        binding.btnEqCabine.setOnClickListener { applyPreset("Cabine") }
+        binding.btnEqEstrada.setOnClickListener { applyPreset("Estrada") }
+
+        binding.btnEqBypass.setOnClickListener {
+            eqBypassed = !eqBypassed
+            companionService?.audioManager?.setBypass(eqBypassed)
+            binding.tvAudioStatus.text = if (eqBypassed) {
+                "A/B Bypass ATIVO · áudio original sem EQ para comparação"
+            } else {
+                companionService?.audioManager?.lastStatusMessage
+                    ?: if (prefs.eqEnabled) "EQ restaurado (${prefs.eqPreset})" else "EQ desativado"
+            }
+            refreshPresetPillHighlights()
+            toast(if (eqBypassed) "A/B Bypass: SEM EQ" else "A/B Bypass: COM EQ")
+        }
+
+        binding.btnImportAutoEq.setOnClickListener {
+            runCatching {
+                autoEqDocumentLauncher.launch(arrayOf("text/plain", "*/*"))
+            }.onFailure {
+                toast("Seletor de arquivos indisponível nesta central.")
+            }
+        }
 
         binding.btnScanAudioSessions.setOnClickListener {
             val svc = companionService ?: return@setOnClickListener
@@ -1894,6 +2051,39 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }
+    }
+
+    private fun importAutoEqFromUri(uri: android.net.Uri) {
+        val text = runCatching {
+            contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        }.getOrNull().orEmpty()
+        if (text.isBlank()) {
+            toast("Não foi possível ler o arquivo AutoEq selecionado.")
+            return
+        }
+        val profile = br.com.songplus.companion.audio.AutoEqParser.parse(
+            rawText = text,
+            profileName = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "AutoEq"
+        )
+        if (profile == null) {
+            toast("Formato AutoEq não reconhecido (esperado GraphicEQ: ou Filter PK/LS/HS).")
+            return
+        }
+
+        eqBypassed = false
+        val svc = companionService
+        if (svc != null) {
+            svc.audioManager.setBypass(false)
+            svc.audioManager.applyAutoEqProfile(profile)
+            binding.tvAudioStatus.text = svc.audioManager.lastStatusMessage
+        } else {
+            profile.toBandMillibels().forEachIndexed { idx, mb -> prefs.setBandLevel(idx, mb) }
+            prefs.eqPreset = "Custom"
+            binding.tvAudioStatus.text = "AutoEq salvo (${profile.sourceFormat} · preamp ${"%.1f".format(ptBr, profile.preampDb)} dB)"
+        }
+        refreshPresetPillHighlights()
+        rebuildEqBandSliders()
+        toast("Curva AutoEq '${profile.name}' aplicada (${profile.sourceFormat}) ✓")
     }
 
     private fun setupTtsControls() {
@@ -2170,6 +2360,7 @@ class MainActivity : AppCompatActivity() {
             val seek = SeekBar(this).apply {
                 max = range
                 progress = (band.currentMb - band.minMb).coerceIn(0, range)
+                minimumHeight = dp(48)
                 progressTintList = ColorStateList.valueOf(p.cyan)
                 thumbTintList = ColorStateList.valueOf(p.onSurface)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -2476,71 +2667,59 @@ class MainActivity : AppCompatActivity() {
         val actionsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        val btnTest = MaterialButton(this).apply {
-            text = "Testar Ping"
-            isAllCaps = false
-            setOnClickListener {
-                prefs.debugWriteLogEnabled = swEnabled.isChecked
-                prefs.debugSheetUrl = etUrl.text?.toString().orEmpty()
-                prefs.debugSheetToken = etToken.text?.toString().orEmpty()
-                tvStatus.text = "Enviando ping para o Google Sheets..."
-                lifecycleScope.launch {
-                    val res = logger.sendTestPing()
-                    res.fold(
-                        onSuccess = { msg ->
-                            tvStatus.text = "$msg\n${logger.statusSummary()}"
-                            toast(msg)
-                        },
-                        onFailure = { err ->
-                            val msg = "Erro: ${err.message}"
-                            tvStatus.text = "$msg\n${logger.statusSummary()}"
-                            toast(msg)
-                        }
-                    )
-                }
+        val btnTest = ObsidianDialogs.styledButton(this, "Testar Ping", primary = true) {
+            prefs.debugWriteLogEnabled = swEnabled.isChecked
+            prefs.debugSheetUrl = etUrl.text?.toString().orEmpty()
+            prefs.debugSheetToken = etToken.text?.toString().orEmpty()
+            tvStatus.text = "Enviando ping para o Google Sheets..."
+            lifecycleScope.launch {
+                val res = logger.sendTestPing()
+                res.fold(
+                    onSuccess = { msg ->
+                        tvStatus.text = "$msg\n${logger.statusSummary()}"
+                        toast(msg)
+                    },
+                    onFailure = { err ->
+                        val msg = "Erro: ${err.message}"
+                        tvStatus.text = "$msg\n${logger.statusSummary()}"
+                        toast(msg)
+                    }
+                )
             }
         }
-        val btnFlush = MaterialButton(this).apply {
-            text = "Enviar Fila"
-            isAllCaps = false
-            setOnClickListener {
-                prefs.debugWriteLogEnabled = swEnabled.isChecked
-                prefs.debugSheetUrl = etUrl.text?.toString().orEmpty()
-                prefs.debugSheetToken = etToken.text?.toString().orEmpty()
-                tvStatus.text = "Enviando logs pendentes..."
-                lifecycleScope.launch {
-                    val res = logger.flushPending()
-                    res.fold(
-                        onSuccess = { count ->
-                            val msg = if (count > 0) "$count log(s) enviado(s)!" else "Fila vazia."
-                            tvStatus.text = "$msg\n${logger.statusSummary()}"
-                            toast(msg)
-                        },
-                        onFailure = { err ->
-                            val msg = "Erro: ${err.message}"
-                            tvStatus.text = "$msg\n${logger.statusSummary()}"
-                            toast(msg)
-                        }
-                    )
-                }
+        val btnFlush = ObsidianDialogs.styledButton(this, "Enviar Fila", primary = false) {
+            prefs.debugWriteLogEnabled = swEnabled.isChecked
+            prefs.debugSheetUrl = etUrl.text?.toString().orEmpty()
+            prefs.debugSheetToken = etToken.text?.toString().orEmpty()
+            tvStatus.text = "Enviando logs pendentes..."
+            lifecycleScope.launch {
+                val res = logger.flushPending()
+                res.fold(
+                    onSuccess = { count ->
+                        val msg = if (count > 0) "$count log(s) enviado(s)!" else "Fila vazia."
+                        tvStatus.text = "$msg\n${logger.statusSummary()}"
+                        toast(msg)
+                    },
+                    onFailure = { err ->
+                        val msg = "Erro: ${err.message}"
+                        tvStatus.text = "$msg\n${logger.statusSummary()}"
+                        toast(msg)
+                    }
+                )
             }
         }
-        val btnShowLogs = MaterialButton(this).apply {
-            text = "Ver Local"
-            isAllCaps = false
-            setOnClickListener {
-                binding.tvDiagnosticsOutput.text = buildString {
-                    appendLine("=== Log de Escritas (autoservice 6) ===")
-                    appendLine(logger.statusSummary())
-                    appendLine(logger.formatRecentReport(30))
-                }.trim()
-                toast("Logs carregados na saída de Diagnóstico.")
-            }
+        val btnShowLogs = ObsidianDialogs.styledButton(this, "Ver Local", primary = false) {
+            binding.tvDiagnosticsOutput.text = buildString {
+                appendLine("=== Log de Escritas (autoservice 6) ===")
+                appendLine(logger.statusSummary())
+                appendLine(logger.formatRecentReport(30))
+            }.trim()
+            toast("Logs carregados na saída de Diagnóstico.")
         }
         listOf(btnTest, btnFlush, btnShowLogs).forEachIndexed { i, b ->
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                HmiUiUtils.dp(this, 40)
+                HmiUiUtils.dp(this, 44)
             ).apply {
                 if (i > 0) marginStart = HmiUiUtils.dp(this@MainActivity, 8)
             }
@@ -2678,7 +2857,12 @@ class MainActivity : AppCompatActivity() {
                 binding.tvDiagnosticsOutput,
                 binding.tvAdbStatus,
                 binding.tvHomeAndNavStatus,
-                binding.tvActiveProfileInfo
+                binding.tvActiveProfileInfo,
+                binding.rowCheckAdb,
+                binding.rowCheckA11y,
+                binding.rowCheckWazeNotif,
+                binding.rowCheckAutoStart,
+                binding.rowCheckMobilePair
             )
         )
 
@@ -2695,6 +2879,10 @@ class MainActivity : AppCompatActivity() {
             R.id.btnCfgBrakeNormal, R.id.btnCfgBrakeSport,
             R.id.btnCfgModeEco, R.id.btnCfgModeNormal, R.id.btnCfgModeSport, R.id.btnCfgModeSnow,
             R.id.btnEqFlat, R.id.btnEqBass, R.id.btnEqVocal, R.id.btnEqRock,
+            R.id.btnEqElectronic, R.id.btnEqPodcast, R.id.btnEqCabine, R.id.btnEqEstrada,
+            R.id.btnEqBypass,
+            R.id.tvCheckAdbStatus, R.id.tvCheckA11yStatus, R.id.tvCheckWazeNotifStatus,
+            R.id.tvCheckAutoStartStatus, R.id.tvCheckMobilePairStatus, R.id.tvOtaSecurityInfo,
             R.id.tvActiveThemeBadge, R.id.tvThemeOceanBadge, R.id.tvThemeObsidianBadge,
             R.id.tvSplitEngineBadge
         )
@@ -2842,6 +3030,8 @@ class MainActivity : AppCompatActivity() {
         refreshThemeSelectionUi()
         refreshPresetPillHighlights()
         refreshConnectivityTiles()
+        refreshInitialChecklist()
+        binding.tvOtaSecurityInfo.setTextColor(p.mint)
         companionService?.let { svc ->
             renderAdbState(svc.adbClient.connectionState.value)
             rebuildEqBandSliders()
@@ -2935,10 +3125,17 @@ class MainActivity : AppCompatActivity() {
             binding.btnEqFlat to "Flat",
             binding.btnEqBass to "Bass",
             binding.btnEqVocal to "Vocal",
-            binding.btnEqRock to "Rock"
+            binding.btnEqRock to "Rock",
+            binding.btnEqElectronic to "Electronic",
+            binding.btnEqPodcast to "Podcast",
+            binding.btnEqCabine to "Cabine",
+            binding.btnEqEstrada to "Estrada"
         ).forEach { (btn, name) ->
-            styleMintPill(btn, name.equals(eqPreset, ignoreCase = true))
+            styleMintPill(btn, !eqBypassed && name.equals(eqPreset, ignoreCase = true))
         }
+        binding.btnEqBypass.text = if (eqBypassed) "A/B Bypass ON" else "A/B Bypass"
+        binding.btnEqBypass.backgroundTintList = null
+        styleCyanPill(binding.btnEqBypass, eqBypassed)
     }
 
     private fun toast(msg: String) {

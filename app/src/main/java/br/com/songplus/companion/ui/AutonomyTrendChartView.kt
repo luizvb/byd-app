@@ -164,6 +164,27 @@ class AutonomyTrendChartView @JvmOverloads constructor(
 
     private val tooltipRect = RectF()
     private val avgRect = RectF()
+    private val linePath = Path()
+    private val fillPath = Path()
+
+    private var drawPoints: List<AutonomyChartPoint> = emptyList()
+    private var xs: FloatArray = FloatArray(0)
+    private var ys: FloatArray = FloatArray(0)
+    private var minV: Float = 0f
+    private var maxV: Float = 10f
+    private var spanV: Float = 10f
+    private var avgV: Float = 0f
+    private var avgY: Float = 0f
+    private var useTimeAxis: Boolean = false
+    private var tStartMs: Long = 0L
+    private var tSpanMs: Long = 0L
+    private var cachedAccent: Int = Color.parseColor("#FFB95F")
+    private var cachedYLabels = arrayOf("", "", "", "")
+    private var cachedXLabels = arrayOf("", "", "")
+    private var cachedAvgLabel = ""
+    private var lastLayoutW = -1
+    private var lastLayoutH = -1
+    private var geometryDirty = true
 
     fun applyPalette(p: HmiPalette) {
         axisTextPaint.color = p.outline
@@ -188,15 +209,186 @@ class AutonomyTrendChartView @JvmOverloads constructor(
         showKmPerLiter = kmPerLiterUnit
         selectedIndex = if (points.isNotEmpty()) points.lastIndex else -1
         isScrubbing = false
+        cachedAccent = Color.parseColor(metric.accentHex)
+        geometryDirty = true
         invalidate()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        geometryDirty = true
+    }
+
+    /** Largest-Triangle-Three-Buckets downsampling keeping visual peaks and valleys. */
+    private fun downsampleLttb(input: List<AutonomyChartPoint>, threshold: Int): List<AutonomyChartPoint> {
+        if (input.size <= threshold || threshold < 3) return input
+        val out = ArrayList<AutonomyChartPoint>(threshold)
+        val bucketSize = (input.size - 2).toDouble() / (threshold - 2).toDouble()
+        var a = 0
+        out.add(input[a])
+        for (i in 0 until threshold - 2) {
+            val avgRangeStart = (((i + 1) * bucketSize) + 1).toInt().coerceAtMost(input.size - 1)
+            val avgRangeEnd = (((i + 2) * bucketSize) + 1).toInt().coerceAtMost(input.size)
+            var avgX = 0.0
+            var avgY = 0.0
+            val avgCount = (avgRangeEnd - avgRangeStart).coerceAtLeast(1)
+            for (j in avgRangeStart until avgRangeEnd) {
+                avgX += (input[j].timestampMs ?: j.toLong()).toDouble()
+                avgY += input[j].value.toDouble()
+            }
+            avgX /= avgCount
+            avgY /= avgCount
+
+            val rangeOffs = ((i * bucketSize) + 1).toInt()
+            val rangeTo = (((i + 1) * bucketSize) + 1).toInt().coerceAtMost(input.size - 1)
+            val pointAx = (input[a].timestampMs ?: a.toLong()).toDouble()
+            val pointAy = input[a].value.toDouble()
+
+            var maxArea = -1.0
+            var nextA = rangeOffs
+            for (j in rangeOffs until rangeTo) {
+                val px = (input[j].timestampMs ?: j.toLong()).toDouble()
+                val py = input[j].value.toDouble()
+                val area = kotlin.math.abs((pointAx - avgX) * (py - pointAy) - (pointAx - px) * (avgY - pointAy))
+                if (area > maxArea) {
+                    maxArea = area
+                    nextA = j
+                }
+            }
+            out.add(input[nextA])
+            a = nextA
+        }
+        out.add(input.last())
+        return out
+    }
+
+    private fun rebuildGeometry(w: Float, h: Float, density: Float) {
+        val padLeft = 44f * density
+        val padRight = 16f * density
+        val padTop = 26f * density
+        val padBottom = 26f * density
+        val plotW = (w - padLeft - padRight).coerceAtLeast(1f)
+        val plotH = (h - padTop - padBottom).coerceAtLeast(1f)
+
+        val maxPts = (plotW / 2f).toInt().coerceIn(64, 420)
+        drawPoints = downsampleLttb(points, maxPts)
+        if (drawPoints.size < 2) {
+            geometryDirty = false
+            return
+        }
+
+        var rawMin = Float.POSITIVE_INFINITY
+        var rawMax = Float.NEGATIVE_INFINITY
+        var sum = 0.0
+        for (pt in drawPoints) {
+            if (pt.value < rawMin) rawMin = pt.value
+            if (pt.value > rawMax) rawMax = pt.value
+            sum += pt.value
+        }
+        if (!rawMin.isFinite() || !rawMax.isFinite()) {
+            rawMin = 0f; rawMax = 10f
+        }
+        val minPad = when (metric) {
+            AutonomyChartMetric.BATTERY_12V -> 0.35f
+            AutonomyChartMetric.SOC -> 6f
+            AutonomyChartMetric.TOTAL_RANGE -> 25f
+            AutonomyChartMetric.EV_RANGE -> 4f
+            AutonomyChartMetric.ELEC_RATE -> 1.5f
+            AutonomyChartMetric.ECONOMY -> 1.5f
+        }
+        val spanPad = ((rawMax - rawMin) * 0.16f).coerceAtLeast(minPad)
+        minV = if (metric == AutonomyChartMetric.BATTERY_12V) rawMin - spanPad else (rawMin - spanPad).coerceAtLeast(0f)
+        maxV = rawMax + spanPad
+        spanV = (maxV - minV).coerceAtLeast(0.5f)
+        avgV = (sum / drawPoints.size).toFloat()
+        avgY = padTop + plotH * (1f - ((avgV - minV) / spanV).coerceIn(0f, 1f))
+
+        val t0 = drawPoints.first().timestampMs
+        val t1 = drawPoints.last().timestampMs
+        useTimeAxis = t0 != null && t1 != null && t1 > t0 && drawPoints.all { it.timestampMs != null }
+        if (useTimeAxis && t0 != null && t1 != null) {
+            tStartMs = t0
+            tSpanMs = (t1 - t0).coerceAtLeast(1L)
+        } else {
+            tStartMs = 0L
+            tSpanMs = 0L
+        }
+
+        if (xs.size != drawPoints.size) {
+            xs = FloatArray(drawPoints.size)
+            ys = FloatArray(drawPoints.size)
+        }
+        val lastIdxF = drawPoints.lastIndex.coerceAtLeast(1).toFloat()
+        for (i in drawPoints.indices) {
+            val pt = drawPoints[i]
+            xs[i] = if (useTimeAxis && pt.timestampMs != null) {
+                padLeft + plotW * ((pt.timestampMs - tStartMs).toFloat() / tSpanMs.toFloat()).coerceIn(0f, 1f)
+            } else {
+                padLeft + (plotW * i) / lastIdxF
+            }
+            ys[i] = padTop + plotH * (1f - ((pt.value - minV) / spanV).coerceIn(0f, 1f))
+        }
+
+        val dec = metric.decimals
+        for (row in 0..3) {
+            val v = maxV - (spanV * row / 3f)
+            cachedYLabels[row] = "%.${dec}f".format(ptBr, v)
+        }
+        fun fmtX(pt: AutonomyChartPoint, idx: Int): String {
+            val ts = pt.timestampMs ?: return pt.label.ifBlank { "#${idx + 1}" }
+            return if (tSpanMs > 28L * 3600_000L) timeFmt.format(Date(ts)) else shortTimeFmt.format(Date(ts))
+        }
+        val midIdx = drawPoints.size / 2
+        cachedXLabels[0] = fmtX(drawPoints.first(), 0)
+        cachedXLabels[1] = fmtX(drawPoints[midIdx], midIdx)
+        cachedXLabels[2] = fmtX(drawPoints.last(), drawPoints.lastIndex)
+        cachedAvgLabel = "méd ${"%.${dec}f".format(ptBr, avgV)}"
+
+        linePath.reset()
+        fillPath.reset()
+        var lastX = xs[0]
+        var lastY = ys[0]
+        linePath.moveTo(lastX, lastY)
+        fillPath.moveTo(lastX, padTop + plotH)
+        fillPath.lineTo(lastX, lastY)
+        for (idx in 1 until drawPoints.size) {
+            val x = xs[idx]
+            val y = ys[idx]
+            val midX = (lastX + x) * 0.5f
+            linePath.cubicTo(midX, lastY, midX, y, x, y)
+            fillPath.cubicTo(midX, lastY, midX, y, x, y)
+            lastX = x
+            lastY = y
+        }
+        fillPath.lineTo(lastX, padTop + plotH)
+        fillPath.close()
+
+        val fillTop = Color.argb(66, Color.red(cachedAccent), Color.green(cachedAccent), Color.blue(cachedAccent))
+        fillPaint.shader = LinearGradient(
+            0f, padTop, 0f, padTop + plotH,
+            fillTop,
+            Color.TRANSPARENT,
+            Shader.TileMode.CLAMP
+        )
+        linePaint.color = cachedAccent
+        linePaint.strokeWidth = 2.6f * density
+        lineGlowPaint.color = Color.argb(56, Color.red(cachedAccent), Color.green(cachedAccent), Color.blue(cachedAccent))
+        lineGlowPaint.strokeWidth = 6.5f * density
+        dotInnerPaint.color = cachedAccent
+        dotHaloPaint.color = Color.argb(72, Color.red(cachedAccent), Color.green(cachedAccent), Color.blue(cachedAccent))
+        tooltipStrokePaint.color = Color.argb(145, Color.red(cachedAccent), Color.green(cachedAccent), Color.blue(cachedAccent))
+
+        lastLayoutW = width
+        lastLayoutH = height
+        geometryDirty = false
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (points.size < 2) return super.onTouchEvent(event)
         val density = resources.displayMetrics.density
-        val padLeft = 42f * density
-        val padRight = 14f * density
+        val padLeft = 44f * density
+        val padRight = 16f * density
         val plotW = (width - padLeft - padRight).coerceAtLeast(1f)
 
         when (event.actionMasked) {
@@ -204,7 +396,22 @@ class AutonomyTrendChartView @JvmOverloads constructor(
                 parent?.requestDisallowInterceptTouchEvent(true)
                 isScrubbing = true
                 val ratio = ((event.x - padLeft) / plotW).coerceIn(0f, 1f)
-                val idx = (ratio * points.lastIndex).roundToInt().coerceIn(0, points.lastIndex)
+                val idx = if (useTimeAxis && tSpanMs > 0L) {
+                    val targetTs = tStartMs + (tSpanMs * ratio).toLong()
+                    var best = 0
+                    var bestDiff = Long.MAX_VALUE
+                    for (i in points.indices) {
+                        val ts = points[i].timestampMs ?: continue
+                        val diff = kotlin.math.abs(ts - targetTs)
+                        if (diff < bestDiff) {
+                            bestDiff = diff
+                            best = i
+                        }
+                    }
+                    best
+                } else {
+                    (ratio * points.lastIndex).roundToInt().coerceIn(0, points.lastIndex)
+                }
                 if (idx != selectedIndex || event.actionMasked == MotionEvent.ACTION_DOWN) {
                     selectedIndex = idx
                     onPointSelected?.invoke(points[idx], idx)
@@ -238,7 +445,6 @@ class AutonomyTrendChartView @JvmOverloads constructor(
         axisTextPaint.textSize = 9.5f * density
         emptyPaint.textSize = 12f * density
 
-        // Subtle horizontal dashed gridlines
         for (row in 0..3) {
             val y = padTop + plotH * (row / 3f)
             canvas.drawLine(padLeft, y, w - padRight, y, gridPaint)
@@ -254,122 +460,53 @@ class AutonomyTrendChartView @JvmOverloads constructor(
             return
         }
 
-        val values = points.map { it.value }
-        val rawMin = values.minOrNull() ?: 0f
-        val rawMax = values.maxOrNull() ?: 10f
-        val minPad = when (metric) {
-            AutonomyChartMetric.BATTERY_12V -> 0.35f
-            AutonomyChartMetric.SOC -> 6f
-            AutonomyChartMetric.TOTAL_RANGE -> 25f
-            AutonomyChartMetric.EV_RANGE -> 4f
-            AutonomyChartMetric.ELEC_RATE -> 1.5f
-            AutonomyChartMetric.ECONOMY -> 1.5f
+        if (geometryDirty || lastLayoutW != width || lastLayoutH != height) {
+            rebuildGeometry(w, h, density)
         }
-        val spanPad = ((rawMax - rawMin) * 0.16f).coerceAtLeast(minPad)
-        val minV = if (metric == AutonomyChartMetric.BATTERY_12V) rawMin - spanPad else (rawMin - spanPad).coerceAtLeast(0f)
-        val maxV = rawMax + spanPad
-        val span = (maxV - minV).coerceAtLeast(0.5f)
-        val avgV = values.average().toFloat()
+        if (drawPoints.size < 2) return
 
-        fun xFor(idx: Int): Float = padLeft + (plotW * idx) / points.lastIndex.coerceAtLeast(1)
-        fun yFor(v: Float): Float = padTop + plotH * (1f - ((v - minV) / span).coerceIn(0f, 1f))
-
-        // Y-axis tick labels
         axisTextPaint.textAlign = Paint.Align.RIGHT
-        val dec = metric.decimals
         for (row in 0..3) {
-            val v = maxV - (span * row / 3f)
             val y = padTop + plotH * (row / 3f) + 3.2f * density
-            canvas.drawText("%.${dec}f".format(ptBr, v), padLeft - 8f * density, y, axisTextPaint)
+            canvas.drawText(cachedYLabels[row], padLeft - 8f * density, y, axisTextPaint)
         }
 
-        // X-axis first, middle, last labels
-        val spanMs = run {
-            val t0 = points.first().timestampMs
-            val t1 = points.last().timestampMs
-            if (t0 != null && t1 != null) (t1 - t0).coerceAtLeast(0L) else 0L
-        }
-        fun xLabel(pt: AutonomyChartPoint, idx: Int): String {
-            val ts = pt.timestampMs ?: return pt.label.ifBlank { "#${idx + 1}" }
-            return if (spanMs > 28L * 3600_000L) timeFmt.format(Date(ts)) else shortTimeFmt.format(Date(ts))
-        }
         axisTextPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(xLabel(points.first(), 0), padLeft, h - 7f * density, axisTextPaint)
+        canvas.drawText(cachedXLabels[0], padLeft, h - 7f * density, axisTextPaint)
         axisTextPaint.textAlign = Paint.Align.CENTER
-        val midIdx = points.size / 2
-        canvas.drawText(xLabel(points[midIdx], midIdx), xFor(midIdx), h - 7f * density, axisTextPaint)
+        val midIdx = drawPoints.size / 2
+        canvas.drawText(cachedXLabels[1], xs[midIdx], h - 7f * density, axisTextPaint)
         axisTextPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText(xLabel(points.last(), points.lastIndex), w - padRight, h - 7f * density, axisTextPaint)
+        canvas.drawText(cachedXLabels[2], w - padRight, h - 7f * density, axisTextPaint)
 
-        // Average dashed reference line
-        val avgY = yFor(avgV)
         canvas.drawLine(padLeft, avgY, w - padRight, avgY, avgLinePaint)
-
-        val accent = Color.parseColor(metric.accentHex)
-        linePaint.color = accent
-        linePaint.strokeWidth = 2.6f * density
-        lineGlowPaint.color = Color.argb(56, Color.red(accent), Color.green(accent), Color.blue(accent))
-        lineGlowPaint.strokeWidth = 6.5f * density
-        dotInnerPaint.color = accent
-        dotHaloPaint.color = Color.argb(72, Color.red(accent), Color.green(accent), Color.blue(accent))
-        tooltipStrokePaint.color = Color.argb(145, Color.red(accent), Color.green(accent), Color.blue(accent))
-
-        // Smooth cubic-bezier curve & gradient area
-        val linePath = Path()
-        val fillPath = Path()
-        var lastX = padLeft
-        var lastY = yFor(values[0])
-        values.forEachIndexed { idx, v ->
-            val x = xFor(idx)
-            val y = yFor(v)
-            if (idx == 0) {
-                linePath.moveTo(x, y)
-                fillPath.moveTo(x, padTop + plotH)
-                fillPath.lineTo(x, y)
-            } else {
-                val midX = (lastX + x) * 0.5f
-                linePath.cubicTo(midX, lastY, midX, y, x, y)
-                fillPath.cubicTo(midX, lastY, midX, y, x, y)
-            }
-            lastX = x
-            lastY = y
-        }
-        fillPath.lineTo(lastX, padTop + plotH)
-        fillPath.close()
-
-        val fillTop = Color.argb(66, Color.red(accent), Color.green(accent), Color.blue(accent))
-        fillPaint.shader = LinearGradient(
-            0f, padTop, 0f, padTop + plotH,
-            fillTop,
-            Color.TRANSPARENT,
-            Shader.TileMode.CLAMP
-        )
         canvas.drawPath(fillPath, fillPaint)
         canvas.drawPath(linePath, lineGlowPaint)
         canvas.drawPath(linePath, linePaint)
 
-        // Small "Média" pill on left side of average line
         avgBadgeTextPaint.textSize = 9f * density
-        val avgTxt = "méd ${"%.${dec}f".format(ptBr, avgV)}"
-        val avgTw = avgBadgeTextPaint.measureText(avgTxt)
+        val avgTw = avgBadgeTextPaint.measureText(cachedAvgLabel)
         val abL = padLeft + 6f * density
         val abT = (avgY - 14f * density).coerceIn(padTop, maxOf(padTop, padTop + plotH - 16f * density))
         avgRect.set(abL, abT, abL + avgTw + 10f * density, abT + 15f * density)
         canvas.drawRoundRect(avgRect, 8f * density, 8f * density, avgBadgeBgPaint)
-        canvas.drawText(avgTxt, abL + 5f * density, abT + 10.6f * density, avgBadgeTextPaint)
+        canvas.drawText(cachedAvgLabel, abL + 5f * density, abT + 10.6f * density, avgBadgeTextPaint)
 
-        // Active marker & cursor
         if (selectedIndex in points.indices) {
-            val sx = xFor(selectedIndex)
-            val sy = yFor(values[selectedIndex])
+            val pt = points[selectedIndex]
+            val sx = if (useTimeAxis && pt.timestampMs != null) {
+                padLeft + plotW * ((pt.timestampMs - tStartMs).toFloat() / tSpanMs.toFloat()).coerceIn(0f, 1f)
+            } else {
+                padLeft + (plotW * selectedIndex) / points.lastIndex.coerceAtLeast(1)
+            }
+            val sy = padTop + plotH * (1f - ((pt.value - minV) / spanV).coerceIn(0f, 1f))
             canvas.drawLine(sx, padTop, sx, padTop + plotH, cursorPaint)
             canvas.drawCircle(sx, sy, 9.5f * density, dotHaloPaint)
             canvas.drawCircle(sx, sy, 5.2f * density, dotOuterPaint)
             canvas.drawCircle(sx, sy, 3.2f * density, dotInnerPaint)
 
             if (isScrubbing || selectedIndex == points.lastIndex) {
-                val pt = points[selectedIndex]
-                val valTxt = "${"%.${dec}f".format(ptBr, pt.value)} ${metric.unitLabel(showKmPerLiter)}"
+                val valTxt = "${"%.${metric.decimals}f".format(ptBr, pt.value)} ${metric.unitLabel(showKmPerLiter)}"
                 val subTxt = pt.subLabel.ifBlank { pt.label }
                 tooltipValuePaint.textSize = 10.5f * density
                 tooltipSubPaint.textSize = 8.8f * density
@@ -393,3 +530,4 @@ class AutonomyTrendChartView @JvmOverloads constructor(
         }
     }
 }
+

@@ -9,7 +9,12 @@ data class GeminiLiveConfig(
     val languageCode: String = DEFAULT_LANGUAGE_CODE,
     val idleTimeoutSec: Int = 90,
     val autoFallbackOffline: Boolean = true,
-    val googleSearchEnabled: Boolean = true
+    val googleSearchEnabled: Boolean = true,
+    val sessionResumptionEnabled: Boolean = true,
+    val contextCompressionEnabled: Boolean = true,
+    val compressionTriggerTokens: Int = 25_000,
+    val compressionTargetTokens: Int = 12_000,
+    val useVoiceCommunication: Boolean = false
 ) {
     companion object {
         const val DEFAULT_MODEL = "models/gemini-live-1"
@@ -38,6 +43,7 @@ data class GeminiLiveConfig(
 sealed class GeminiLiveState {
     data object Idle : GeminiLiveState()
     data object Connecting : GeminiLiveState()
+    data class Reconnecting(val attempt: Int, val maxAttempts: Int, val reason: String) : GeminiLiveState()
     data object Listening : GeminiLiveState()
     data object Thinking : GeminiLiveState()
     data class ToolExecuting(val toolNames: List<String>) : GeminiLiveState()
@@ -47,6 +53,7 @@ sealed class GeminiLiveState {
 
     val isActive: Boolean
         get() = this is Connecting ||
+            this is Reconnecting ||
             this is Listening ||
             this is Thinking ||
             this is ToolExecuting ||
@@ -55,6 +62,7 @@ sealed class GeminiLiveState {
     fun displayLabelPt(): String = when (this) {
         Idle -> "Pronto"
         Connecting -> "Conectando ao Gemini Live…"
+        is Reconnecting -> "Reconectando ($attempt/$maxAttempts)…"
         Listening -> "Ouvindo… fale naturalmente"
         Thinking -> "Pensando…"
         is ToolExecuting -> "Executando: ${toolNames.joinToString(", ")}"
@@ -67,7 +75,8 @@ sealed class GeminiLiveState {
 data class GeminiTranscriptItem(
     val role: String, // "user", "assistant", "tool"
     val text: String,
-    val timestampMs: Long = System.currentTimeMillis()
+    val timestampMs: Long = System.currentTimeMillis(),
+    val transcriptId: String? = null
 )
 
 data class GeminiWebSearchChip(

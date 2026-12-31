@@ -315,10 +315,15 @@ class OfficialHomeAndNavBarTest {
     fun navBarRepository_defaultsPresetsAndBackupRoundTrip() {
         val navRepo = NavBarRepository(context)
         val defaults = navRepo.loadAll()
-        assertEquals(11, defaults.size)
+        assertEquals(8, defaults.size)
         assertEquals(NavBarButtonType.BACK, defaults[0].type)
         assertEquals(NavBarButtonType.HOME, defaults[1].type)
-        assertEquals(NavBarButtonType.RECENTS, defaults[2].type)
+        assertEquals(NavBarButtonType.LAUNCH_APP, defaults[2].type)
+        assertEquals("com.waze", defaults[2].targetPackage)
+
+        val full = navRepo.applyPreset(NavBarPreset.BYD_FULL)
+        assertEquals(11, full.size)
+        assertEquals(NavBarButtonType.RECENTS, full[2].type)
 
         val classic = navRepo.applyPreset(NavBarPreset.ANDROID_CLASSIC_3)
         assertEquals(3, classic.size)

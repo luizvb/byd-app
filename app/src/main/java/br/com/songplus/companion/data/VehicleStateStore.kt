@@ -97,8 +97,32 @@ data class VehicleSnapshot(
     val routeDistanceKm: Float = 0f,
     val routeSlopePercent: Float? = null,
     val routeAltitudeM: Double? = null,
-    val lastActionStatus: String = "Pronto · Song Plus DM-i 2024"
+    val lastActionStatus: String = "Pronto · Song Plus DM-i 2024",
+    val hasRealData: Boolean = false,
+    val lastTelemetrySyncMs: Long = 0L,
+    val odometerKm: Float? = null,
+    val sohRealPercent: Float? = null,
+    val batteryTempAvgC: Float? = null,
+    val chargingRestMinutes: Int? = null,
+    val pm25In: Int? = null,
+    val pm25Out: Int? = null,
+    val epbState: Int? = null,
+    val powerLevel: Int? = null,
+    val tripElectricKwhNet: Float = 0.0f,
+    val evTripDistanceKm: Float = 0.0f,
+    val hevTripDistanceKm: Float = 0.0f
 ) {
+    companion object {
+        /** Gasoline C E30 (Brazil standard since Aug 2025): ~29.07 MJ/L ≈ 8.08 kWh/L. */
+        const val FUEL_ENERGY_E30_KWH_PER_L = 8.08f
+        /** Gasoline C E32 (Brazil temporary Resolution CNPE 9/2026): ≈ 7.95 kWh/L. */
+        const val FUEL_ENERGY_E32_KWH_PER_L = 7.95f
+        /** Default Song Plus DM-i Blade LFP usable fraction (~16.1 kWh of 18.3 kWh nominal). */
+        const val DEFAULT_LFP_USABLE_RATIO = 0.88f
+        /** Typical AC On-Board Charger efficiency (3.3–6.6 kW wallbox). */
+        const val DEFAULT_AC_OBC_EFFICIENCY = 0.90f
+    }
+
     /** Instant fuel economy in km/L (converted from L/100km). */
     val instantKmPerL: Float
         get() = if (instantFuelLPer100Km > 0.1f) (100f / instantFuelLPer100Km).coerceAtMost(99.9f) else 0f
@@ -115,16 +139,32 @@ data class VehicleSnapshot(
             null
         }
 
-    /** Current trip equivalent combined economy (electric kWh converted at 8.9 kWh/L gas equiv). */
-    val tripCombinedKmPerLEquiv: Float?
-        get() {
-            val equivLiters = tripFuelLiters + (tripElectricKwh / 8.9f)
-            return if (tripDistanceKm >= 0.2f && equivLiters >= 0.01f) {
-                (tripDistanceKm / equivLiters).coerceAtMost(199.9f)
-            } else {
-                null
-            }
+    /** Current trip HEV-only fuel economy when distance split is available. */
+    val tripHevKmPerL: Float?
+        get() = if (hevTripDistanceKm >= 0.2f && tripFuelLiters >= 0.01f) {
+            (hevTripDistanceKm / tripFuelLiters).coerceAtMost(99.9f)
+        } else {
+            null
         }
+
+    /** Current trip equivalent combined economy (BR E30 default: 8.08 kWh/L, signed net electric energy). */
+    val tripCombinedKmPerLEquiv: Float?
+        get() = tripCombinedKmPerLEquiv(FUEL_ENERGY_E30_KWH_PER_L)
+
+    fun tripCombinedKmPerLEquiv(fuelEnergyKwhPerL: Float): Float? {
+        val safeFactor = fuelEnergyKwhPerL.coerceIn(5.0f, 11.0f)
+        val netKwh = if (tripElectricKwhNet != 0f) tripElectricKwhNet else tripElectricKwh
+        val equivLiters = tripFuelLiters + (netKwh / safeFactor)
+        return if (tripDistanceKm >= 0.2f && equivLiters >= 0.01f) {
+            (tripDistanceKm / equivLiters).coerceAtMost(199.9f)
+        } else {
+            null
+        }
+    }
+
+    /** Returns true if telemetry has never been synced or is older than [maxAgeMs]. */
+    fun isStale(nowMs: Long = System.currentTimeMillis(), maxAgeMs: Long = 30_000L): Boolean =
+        !telemetryLive || lastTelemetrySyncMs <= 0L || (nowMs - lastTelemetrySyncMs > maxAgeMs)
 
     /** Remaining fuel in liters for Song Plus DM-i 2024 (60L tank). */
     fun remainingFuelLiters(tankCapacityLiters: Float = 60f): Float =
@@ -134,12 +174,33 @@ data class VehicleSnapshot(
     fun remainingBatteryKwh(nominalKwh: Float = 18.3f): Float =
         (nominalKwh * (socExactPercent.coerceIn(0f, 100f) / 100f))
 
-    /** Estimated running cost per km in BRL based on current mode & consumption. */
-    fun estimatedCostPerKmBrl(gasPriceBrl: Float, kwhTariffBrl: Float): Float {
-        return if (evHevMode.equals("EV", ignoreCase = true) || instantFuelLPer100Km <= 0.1f) {
-            (consumptionKwhPer100 / 100f) * kwhTariffBrl
-        } else {
-            (instantFuelLPer100Km / 100f) * gasPriceBrl
+    /** Estimated usable battery capacity (kWh) after LFP bottom reserve buffer. */
+    fun usableBatteryKwh(nominalKwh: Float = 18.3f, usableRatio: Float = DEFAULT_LFP_USABLE_RATIO): Float =
+        nominalKwh.coerceAtLeast(1f) * usableRatio.coerceIn(0.70f, 1.0f)
+
+    /**
+     * Estimated running cost per km in BRL (blended electric + fuel in HEV mode).
+     * Applies AC OBC efficiency factor (~90% at 3.3–6.6 kW) so grid cost reflects real wall draw.
+     */
+    fun estimatedCostPerKmBrl(
+        gasPriceBrl: Float,
+        kwhTariffBrl: Float,
+        obcEfficiency: Float = DEFAULT_AC_OBC_EFFICIENCY
+    ): Float {
+        val eta = obcEfficiency.coerceIn(0.75f, 1.0f)
+        val effectiveTariff = kwhTariffBrl / eta
+        val fuelCost = if (instantFuelLPer100Km > 0.1f) (instantFuelLPer100Km / 100f) * gasPriceBrl else 0f
+        val elecKwhPer100 = when {
+            speedKmh >= 5f && powerKw != 0f -> ((powerKw / speedKmh) * 100f).coerceIn(-60f, 120f)
+            consumptionKwhPer100 > 0.1f -> consumptionKwhPer100
+            else -> 0f
+        }
+        val elecCost = (elecKwhPer100 / 100f) * effectiveTariff
+        return when {
+            evHevMode.equals("EV", ignoreCase = true) && fuelCost <= 0.001f -> elecCost.coerceAtLeast(0f)
+            fuelCost > 0f && elecKwhPer100 != 0f -> (fuelCost + elecCost).coerceAtLeast(0f)
+            fuelCost > 0f -> fuelCost
+            else -> elecCost.coerceAtLeast(0f)
         }
     }
 
@@ -169,9 +230,13 @@ data class VehicleSnapshot(
         put("tripDistanceKm", tripDistanceKm.toDouble())
         put("tripFuelLiters", tripFuelLiters.toDouble())
         put("tripElectricKwh", tripElectricKwh.toDouble())
+        put("tripElectricKwhNet", tripElectricKwhNet.toDouble())
+        put("evTripDistanceKm", evTripDistanceKm.toDouble())
+        put("hevTripDistanceKm", hevTripDistanceKm.toDouble())
         put("tripActive", tripActive)
         put("chargingPowerKw", chargingPowerKw.toDouble())
         put("chargeEtaMin", chargeEtaMin)
+        chargingRestMinutes?.let { put("chargingRestMinutes", it) }
         put("outsideTempC", outsideTempC)
         put("cabinTempC", cabinTempC)
         put("doorsLocked", doorsLocked)
@@ -207,6 +272,15 @@ data class VehicleSnapshot(
         put("sentryArmed", sentryArmed)
         put("dashcamRecording", dashcamRecording)
         put("telemetryLive", telemetryLive)
+        put("hasRealData", hasRealData)
+        put("lastTelemetrySyncMs", lastTelemetrySyncMs)
+        odometerKm?.let { put("odometerKm", it.toDouble()) }
+        sohRealPercent?.let { put("sohRealPercent", it.toDouble()) }
+        batteryTempAvgC?.let { put("batteryTempAvgC", it.toDouble()) }
+        pm25In?.let { put("pm25In", it) }
+        pm25Out?.let { put("pm25Out", it) }
+        epbState?.let { put("epbState", it) }
+        powerLevel?.let { put("powerLevel", it) }
         put("routeRecording", routeRecording)
         put("routePointsCount", routePointsCount)
         put("routeDistanceKm", routeDistanceKm.toDouble())
@@ -228,7 +302,7 @@ data class VehicleSnapshot(
         seatHeatLevel > 0 -> "Aq. $seatHeatLevel"
         seatPassVentLevel > 0 -> "P:V$seatPassVentLevel"
         seatPassHeatLevel > 0 -> "P:A$seatPassHeatLevel"
-        else -> "Bancos"
+        else -> "Desligados"
     }
 
     fun climateShortLabel(): String = when {

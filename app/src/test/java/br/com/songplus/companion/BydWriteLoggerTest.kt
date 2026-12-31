@@ -163,8 +163,9 @@ class BydWriteLoggerTest {
 
     @Test
     fun appPrefs_backupExcludesAndPreservesDebugSheetToken() {
-        assertTrue(prefs.debugWriteLogEnabled)
+        assertFalse(prefs.debugWriteLogEnabled)
         assertEquals(AppPrefs.DEFAULT_DEBUG_SHEET_URL, prefs.debugSheetUrl)
+        assertEquals("", prefs.debugSheetUrl)
         prefs.debugSheetUrl = "https://script.google.com/macros/s/abc/exec"
         prefs.debugSheetToken = "super-secret"
         val exported = prefs.exportRawMap()
@@ -249,6 +250,7 @@ class BydWriteLoggerTest {
             throttleMs = 60_000L
         )
         assertEquals(1, logger1.recentEntries(10).size)
+        logger1.awaitPendingPersist()
         assertTrue(persistFile.isFile)
 
         // Simulate app restart loading persisted entries and flushing successfully

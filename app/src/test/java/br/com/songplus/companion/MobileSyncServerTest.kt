@@ -72,8 +72,8 @@ class MobileSyncServerTest {
             assertEquals(78, json.getJSONObject("summary").getInt("minSoc"))
             assertEquals(80, json.getJSONObject("summary").getInt("maxSoc"))
 
-            // Cap at 500
-            for (i in 1..520) {
+            // Cap at MAX_SAMPLES (raw tier)
+            for (i in 1..(AutonomyHistoryRepository.MAX_SAMPLES + 20)) {
                 repo.recordIfChanged(base.copy(socPercent = i % 100), nowMs = 100_000L + i * 70_000L)
             }
             assertEquals(AutonomyHistoryRepository.MAX_SAMPLES, repo.loadSamples().size)
@@ -141,16 +141,25 @@ class MobileSyncServerTest {
             assertEquals(200, cCode)
             assertTrue(cBody.contains("autonomia_total_km"))
 
-            // Camera info & control
-            val (camCode, camBody) = httpRequest(
+            // Deprecated Sentry mode is rejected (400) on Song Plus DM-i 2024 DiLink 3.0
+            val (sentryCode, sentryBody) = httpRequest(
                 "POST",
                 "http://127.0.0.1:$port/api/cameras/control?mode=sentry&enabled=true",
                 mapOf("X-SongPlus-Token" to "SECRET123")
             )
+            assertEquals(400, sentryCode)
+            assertFalse(JSONObject(sentryBody).getBoolean("ok"))
+
+            // Dashcam control remains supported
+            val (camCode, camBody) = httpRequest(
+                "POST",
+                "http://127.0.0.1:$port/api/cameras/control?mode=dashcam&enabled=true",
+                mapOf("X-SongPlus-Token" to "SECRET123")
+            )
             assertEquals(200, camCode)
-            assertEquals("sentry", lastCamMode)
+            assertEquals("dashcam", lastCamMode)
             assertTrue(lastCamEnabled)
-            assertTrue(camBody.contains("cam:sentry=true"))
+            assertTrue(camBody.contains("cam:dashcam=true"))
 
             val (evtCode, evtBody) = httpRequest(
                 "POST",

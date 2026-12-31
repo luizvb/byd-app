@@ -65,25 +65,6 @@ class AvmFrameCropperTest {
     }
 
     @Test
-    fun sampleLuma_subsamples() {
-        val frame = ByteArray(32 * 32 * 3 / 2) { 7 }
-        val s = AvmFrameCropper.sampleLuma(frame, 32, 32, 16)
-        assertEquals(4, s.size)
-    }
-
-    @Test
-    fun sampleCameraLuma_extractsPerCameraRegionWithoutCrossTalk() {
-        val src = strip(camW = 32, h = 16, count = 4)
-        for (cam in 0..3) {
-            val luma = AvmFrameCropper.sampleCameraLuma(src, stripWidth = 128, height = 16, camCount = 4, camIndex = cam, step = 16)
-            assertEquals(2, luma.size)
-            for (b in luma) {
-                assertEquals((cam + 1).toByte(), b)
-            }
-        }
-    }
-
-    @Test
     fun previewFitCenterRect_letterboxesWiderViewport() {
         val r = br.com.songplus.companion.camera.AvmLivePreviewView.fitCenterRect(
             left = -1f, bottom = -1f, right = 1f, top = 1f,

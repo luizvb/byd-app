@@ -7,6 +7,7 @@ import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import br.com.songplus.companion.adb.LocalAdbClient
 import br.com.songplus.companion.data.AppPrefs
+import java.util.Locale
 
 data class EqBandInfo(
     val index: Short,
@@ -16,24 +17,42 @@ data class EqBandInfo(
     val currentMb: Short
 )
 
+enum class MbcMode(val labelPt: String) {
+    OFF("Desligado"),
+    GENTLE("Suave"),
+    NIGHT("Noite")
+}
+
 /**
- * Multi-engine, multi-session audio processor designed specifically for Android 10 DiLink 3.0:
- * 1. Uses high-priority [DynamicsProcessing] (API 28+, 10-band PreEQ + Input Gain + Limiter)
- *    which runs inside AudioFlinger even when legacy Qualcomm BassBoost/Equalizer are no-ops.
- * 2. Also attaches high-priority [BassBoost], [Equalizer], and [LoudnessEnhancer] as reinforcement.
- * 3. Attaches to BOTH global output mix (session 0) AND active per-app media sessions
- *    (YouTube ReVanced, Spotify, MediaCenter) discovered via broadcasts or local ADB.
- * 4. Always persists settings in [AppPrefs] regardless of whether legacy HAL Equalizer exists.
+ * Single-engine, thread-safe audio DSP manager designed for Android 10 DiLink 3.0 (API 29):
+ *
+ * 1. Uses [DynamicsProcessing] exclusively whenever available (`InputGain` auto-preamp,
+ *    10-band `PreEQ` 31 Hz..16 kHz, 3-band gentle `MBC`, 10-band `PostEQ` bass shelf with
+ *    vocal-clarity lift, and brickwall `-1.5 dBFS` `Limiter`).
+ * 2. Falls back to legacy [Equalizer] / [BassBoost] / [LoudnessEnhancer] ONLY if
+ *    [DynamicsProcessing] cannot be instantiated on a session.
+ * 3. Eliminates double processing between global output mix (`session 0`) and specific media
+ *    sessions (`session > 0`): whenever at least one active per-app media session is attached,
+ *    `session 0` is bypassed/disabled automatically and re-enabled only as global fallback.
+ * 4. Blocks navigation, voice-assistant, dialer, TTS, and host app packages from DSP attachment.
+ * 5. Caches `AudioEffect.queryEffects()` to avoid Binder IPC spikes while dragging SeekBars.
  */
 class BassBoostEqualizerManager(private val prefs: AppPrefs) {
 
     private class SessionChain(
         val sessionId: Int,
+        val packageName: String? = null,
         var dynamics: DynamicsProcessing? = null,
         var equalizer: Equalizer? = null,
         var bassBoost: BassBoost? = null,
-        var loudness: LoudnessEnhancer? = null
+        var loudness: LoudnessEnhancer? = null,
+        val preEqStaging: DynamicsProcessing.Eq? = null,
+        val postEqStaging: DynamicsProcessing.Eq? = null,
+        val mbcStaging: DynamicsProcessing.Mbc? = null
     ) {
+        val usesDynamicsProcessing: Boolean
+            get() = dynamics != null
+
         fun release() {
             runCatching { dynamics?.release() }
             runCatching { equalizer?.release() }
@@ -46,126 +65,255 @@ class BassBoostEqualizerManager(private val prefs: AppPrefs) {
         }
     }
 
+    private val lock = Any()
     private val chains = linkedMapOf<Int, SessionChain>()
 
+    @Volatile
+    private var hostPackageName: String = DEFAULT_HOST_PACKAGE
+
+    @Volatile
+    private var bypassed: Boolean = false
+
+    @Volatile
+    private var speedCompensationDb: Float = 0f
+
+    @Volatile
+    private var manualPreampDb: Float = 0f
+
+    @Volatile
+    private var mbcMode: MbcMode = MbcMode.GENTLE
+
+    @Volatile
+    private var cachedHalEffectsCount: Int = -1
+
+    @Volatile
+    private var lastAutoPreampDb: Float = 0f
+
+    @Volatile
+    private var lastEffectError: String? = null
+
+    @Volatile
     var lastStatusMessage: String = "Áudio: aguardando inicialização"
         private set
 
+    val isBypassed: Boolean
+        get() = bypassed
+
     companion object {
-        // 10-band cutoff frequencies (Hz) for DynamicsProcessing PreEQ
-        private val DP_CUTOFF_HZ = floatArrayOf(
-            31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f
+        const val DEFAULT_HOST_PACKAGE = "br.com.songplus.companion"
+
+        // 10 canonical octave-spaced bands (Hz) shared by PreEQ, PostEQ, AutoEqParser, and UI
+        val CANONICAL_BAND_FREQS_HZ: List<Int> = listOf(
+            31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000
+        )
+        private val DP_CUTOFF_HZ: FloatArray = CANONICAL_BAND_FREQS_HZ.map { it.toFloat() }.toFloatArray()
+        private val MBC_CUTOFF_HZ: FloatArray = floatArrayOf(180f, 3500f, 20000f)
+
+        // PostEQ bass-boost shelf weights (dB at strength = 1000), plus slight vocal-clarity lift
+        private val BASS_SHELF_DB_AT_MAX: FloatArray = floatArrayOf(
+            8.0f, 6.5f, 3.8f, 1.4f, 0.0f, 0.6f, 1.0f, 0.6f, 0.0f, 0.0f
         )
 
-        // Fallback 5-band metadata when legacy Equalizer HAL is absent (still drives DynamicsProcessing)
-        private val DEFAULT_5_BAND_FREQS_HZ = listOf(60, 230, 910, 3600, 14000)
+        private const val LIMITER_THRESHOLD_DBFS = -1.5f
+        private const val LIMITER_RATIO = 20f
+        private const val LIMITER_ATTACK_MS = 1f
+        private const val LIMITER_RELEASE_MS = 60f
+
         private const val DEFAULT_MIN_MB: Short = -1500
         private const val DEFAULT_MAX_MB: Short = 1500
+        private const val MIN_GAIN_DB = -15f
+        private const val MAX_GAIN_DB = 15f
+        private const val MAX_INPUT_GAIN_DB = 10f
+
+        // Real 10-band curves (dB) aligned to CANONICAL_BAND_FREQS_HZ
+        val PRESET_CURVES_DB: Map<String, FloatArray> = linkedMapOf(
+            "Flat" to floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
+            "Bass" to floatArrayOf(7.5f, 6.5f, 4.0f, 1.5f, 0f, 0.5f, 1.0f, 1.0f, 1.5f, 1.5f),
+            "Vocal" to floatArrayOf(-2.0f, -1.5f, -0.5f, 1.0f, 2.5f, 4.0f, 3.5f, 2.0f, 0.5f, 0f),
+            "Rock" to floatArrayOf(5.0f, 4.0f, 2.0f, -0.5f, -1.5f, -0.5f, 2.0f, 3.5f, 4.5f, 4.5f),
+            "Electronic" to floatArrayOf(7.0f, 6.0f, 3.5f, 0f, -1.5f, 0f, 1.5f, 3.5f, 5.0f, 4.5f),
+            "Podcast" to floatArrayOf(-4.0f, -3.5f, -1.5f, 1.5f, 3.5f, 4.5f, 4.0f, 1.5f, -1.0f, -2.0f),
+            "Cabine" to floatArrayOf(4.5f, 3.5f, 1.0f, -1.0f, 0f, 1.0f, 2.0f, 1.5f, 2.0f, 2.5f),
+            "Estrada" to floatArrayOf(5.5f, 4.5f, 2.5f, 0.5f, 0.5f, 1.5f, 2.5f, 2.5f, 2.0f, 2.0f)
+        )
+
+        private val PRESET_BASS_STRENGTH: Map<String, Int> = mapOf(
+            "Flat" to 0,
+            "Bass" to 750,
+            "Vocal" to 150,
+            "Rock" to 500,
+            "Electronic" to 650,
+            "Podcast" to 0,
+            "Cabine" to 350,
+            "Estrada" to 400
+        )
+
+        private val BLOCKED_PACKAGES: Set<String> = setOf(
+            DEFAULT_HOST_PACKAGE,
+            "com.waze",
+            "com.google.android.apps.maps",
+            "com.google.android.tts",
+            "com.google.android.googlequicksearchbox",
+            "com.android.dialer",
+            "com.google.android.dialer",
+            "com.android.server.telecom",
+            "com.android.incallui",
+            "com.byd.btphone",
+            "com.byd.voiceassistant",
+            "com.byd.speech",
+            "com.iflytek.cutefly.speechclient.hmi"
+        )
+
+        private val SESSION_KV_REGEX = Regex("""session(?:Id)?\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
+        private val WHITESPACE_REGEX = Regex("""\s+""")
+
+        fun getAvailablePresets(): List<String> = PRESET_CURVES_DB.keys.toList()
+
+        fun resolveCanonicalPresetName(presetName: String): String? {
+            val trimmed = presetName.trim()
+            return PRESET_CURVES_DB.keys.firstOrNull { it.equals(trimmed, ignoreCase = true) }
+        }
+
+        fun hasPreset(presetName: String): Boolean = resolveCanonicalPresetName(presetName) != null
 
         /**
-         * Parses active AudioTrack playback session IDs (> 0) from `dumpsys media.audio_flinger`.
+         * Strictly parses active AudioTrack playback session IDs (`> 0`) from
+         * `dumpsys media.audio_flinger`, using the real `Session` header column offset
+         * so session IDs `>= 1000` are preserved without picking up Linux UIDs (`Client`).
          */
         fun parseActiveSessionIds(audioFlingerDump: String): List<Int> {
             val found = linkedSetOf<Int>()
-            // Pattern 1: "sessionId=49" or "sessionId: 49" or "session=49"
-            Regex("""session(?:Id)?\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
-                .findAll(audioFlingerDump)
-                .forEach { m ->
-                    val id = m.groupValues[1].toIntOrNull() ?: 0
-                    if (id > 0) found.add(id)
-                }
 
-            // Pattern 2: Android 10 AudioFlinger Tracks table rows:
-            //   "  yes  00051  10069   49 ..." (Active=yes, Track, Client/Uid, Session)
-            //   or "  F  yes  ..."
+            // Pattern 1: explicit key/value occurrences ("sessionId=49", "sessionId: 1234", "session=49")
+            SESSION_KV_REGEX.findAll(audioFlingerDump).forEach { m ->
+                val id = m.groupValues[1].toIntOrNull() ?: 0
+                if (id > 0) found.add(id)
+            }
+
+            // Pattern 2: Android 10 AudioFlinger Tracks table rows parsed strictly by header offset
             var inTracksTable = false
+            var sessionOffsetFromActive: Int? = null
             for (line in audioFlingerDump.lineSequence()) {
                 val trimmed = line.trim()
-                if (trimmed.contains("Session") && (trimmed.contains("Active") || trimmed.contains("Client"))) {
-                    inTracksTable = true
+                if (trimmed.contains("Session", ignoreCase = true) &&
+                    (trimmed.contains("Active", ignoreCase = true) || trimmed.contains("Client", ignoreCase = true))
+                ) {
+                    val headerTokens = trimmed.split(WHITESPACE_REGEX)
+                    val activeCol = headerTokens.indexOfFirst { it.equals("Active", ignoreCase = true) }
+                    val sessionCol = headerTokens.indexOfFirst { it.equals("Session", ignoreCase = true) }
+                    sessionOffsetFromActive = if (activeCol >= 0 && sessionCol > activeCol) {
+                        sessionCol - activeCol
+                    } else {
+                        null
+                    }
+                    inTracksTable = sessionOffsetFromActive != null
                     continue
                 }
-                if (inTracksTable) {
-                    if (trimmed.isEmpty() || trimmed.startsWith("Output") || trimmed.startsWith("Standby")) {
-                        inTracksTable = false
-                        continue
-                    }
-                    if (trimmed.contains(" yes ", ignoreCase = true) || trimmed.startsWith("yes ", ignoreCase = true)) {
-                        val tokens = trimmed.split(Regex("\\s+"))
-                        val yesIdx = tokens.indexOfFirst { it.equals("yes", ignoreCase = true) }
-                        // Typical Android 10 track row: [Name] [Active=yes] [Client] [Session] ...
-                        if (yesIdx >= 0) {
-                            val candidateIdxs = listOf(yesIdx + 2, yesIdx + 3, yesIdx + 1)
-                            for (idx in candidateIdxs) {
-                                val v = tokens.getOrNull(idx)?.toIntOrNull()
-                                if (v != null && v in 1..99999 && v !in 1000..19999) {
-                                    // Filter out typical Linux UIDs (1000..19999) when session is small int
-                                    found.add(v)
-                                    break
-                                }
-                            }
-                        }
-                    }
+                if (!inTracksTable) continue
+                if (trimmed.isEmpty() ||
+                    trimmed.startsWith("Output", ignoreCase = true) ||
+                    trimmed.startsWith("Standby", ignoreCase = true) ||
+                    trimmed.startsWith("Effect", ignoreCase = true) ||
+                    trimmed.startsWith("Notification", ignoreCase = true)
+                ) {
+                    inTracksTable = false
+                    sessionOffsetFromActive = null
+                    continue
+                }
+                val offset = sessionOffsetFromActive ?: continue
+                val tokens = trimmed.split(WHITESPACE_REGEX)
+                val activeIdx = tokens.indexOfFirst { it.equals("yes", ignoreCase = true) }
+                if (activeIdx < 0) continue
+                val sessionToken = tokens.getOrNull(activeIdx + offset) ?: continue
+                val sessionId = sessionToken.toIntOrNull() ?: continue
+                if (sessionId > 0) {
+                    found.add(sessionId)
                 }
             }
-            return found.take(6)
+            return found.toList()
         }
+    }
+
+    fun setHostPackageName(pkg: String) {
+        if (pkg.isNotBlank()) {
+            hostPackageName = pkg.trim().lowercase(Locale.ROOT)
+        }
+    }
+
+    fun isBlockedPackage(pkg: String?): Boolean {
+        val lower = pkg?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (lower.isEmpty()) return false
+        return lower == hostPackageName || lower in BLOCKED_PACKAGES
     }
 
     fun initAndApply() {
-        attachSession(0)
-        applyAllFromPrefs()
+        synchronized(lock) {
+            refreshHalEffectsCountLocked()
+            attachSessionLocked(0, null)
+            applyAllLocked()
+        }
     }
 
     fun attachSession(sessionId: Int) {
+        attachSession(sessionId, null)
+    }
+
+    fun attachSession(sessionId: Int, packageName: String?) {
         if (sessionId < 0) return
-        if (chains.containsKey(sessionId)) {
-            applyChain(chains[sessionId]!!)
-            updateStatusMessage()
-            return
+        if (sessionId > 0 && isBlockedPackage(packageName)) return
+        synchronized(lock) {
+            refreshHalEffectsCountLocked()
+            attachSessionLocked(sessionId, packageName)
+            applyAllLocked()
         }
-        val chain = SessionChain(sessionId)
-        chain.dynamics = createDynamicsProcessing(sessionId)
-        chain.equalizer = createHighPriorityEqualizer(sessionId)
-        chain.bassBoost = createHighPriorityBassBoost(sessionId)
-        chain.loudness = runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
-        chains[sessionId] = chain
-        applyChain(chain)
-        updateStatusMessage()
     }
 
     fun detachSession(sessionId: Int) {
-        if (sessionId == 0) return // Keep global session 0 alive
-        chains.remove(sessionId)?.release()
-        updateStatusMessage()
+        if (sessionId == 0) return // Keep global session 0 slot alive as fallback
+        synchronized(lock) {
+            chains.remove(sessionId)?.release()
+            refreshHalEffectsCountLocked()
+            applyAllLocked()
+        }
     }
 
     /**
-     * Scans AudioFlinger via local ADB for active media playback sessions (YouTube ReVanced,
-     * Spotify, MediaCenter) and attaches the DSP + BassBoost + EQ chain directly to each session.
+     * Scans AudioFlinger via local ADB for active media playback sessions and attaches the DSP
+     * chain directly to each session. Runs the suspending ADB shell call outside the lock.
      */
     suspend fun scanAndAttachActiveSessions(adb: LocalAdbClient, host: String, port: Int): List<Int> {
         val dump = adb.shell("dumpsys media.audio_flinger", host, port).output
         val activeIds = parseActiveSessionIds(dump)
-        // Release stale non-zero sessions that are no longer active
-        val stale = chains.keys.filter { it != 0 && it !in activeIds }
-        stale.forEach { detachSession(it) }
-        activeIds.forEach { attachSession(it) }
-        applyAllFromPrefs()
+        synchronized(lock) {
+            val stale = chains.keys.filter { it != 0 && it !in activeIds }
+            stale.forEach { chains.remove(it)?.release() }
+            activeIds.forEach { attachSessionLocked(it, null) }
+            refreshHalEffectsCountLocked()
+            applyAllLocked()
+        }
         return activeIds
     }
 
     fun applyAllFromPrefs() {
-        if (chains.isEmpty()) {
-            attachSession(0)
-        } else {
-            chains.values.forEach { applyChain(it) }
-            updateStatusMessage()
+        synchronized(lock) {
+            if (chains.isEmpty()) {
+                refreshHalEffectsCountLocked()
+                attachSessionLocked(0, null)
+            }
+            applyAllLocked()
         }
     }
 
     fun setEnabled(enabled: Boolean) {
         prefs.eqEnabled = enabled
+        applyAllFromPrefs()
+    }
+
+    /**
+     * Instant A/B comparison bypass: disables DSP output without releasing AudioEffect sessions.
+     */
+    fun setBypass(bypassed: Boolean) {
+        this.bypassed = bypassed
         applyAllFromPrefs()
     }
 
@@ -181,79 +329,112 @@ class BassBoostEqualizerManager(private val prefs: AppPrefs) {
         applyAllFromPrefs()
     }
 
+    fun setSpeedCompensationDb(db: Float) {
+        val clamped = if (db.isFinite()) db.coerceIn(0f, 3.0f) else 0f
+        if (kotlin.math.abs(clamped - speedCompensationDb) < 0.01f) return
+        speedCompensationDb = clamped
+        applyAllFromPrefs()
+    }
+
+    fun setManualPreampDb(db: Float) {
+        val clamped = if (db.isFinite()) db.coerceIn(-12f, 6f) else 0f
+        manualPreampDb = clamped
+        applyAllFromPrefs()
+    }
+
+    fun setMbcMode(mode: MbcMode) {
+        mbcMode = mode
+        applyAllFromPrefs()
+    }
+
+    fun getMbcMode(): MbcMode = mbcMode
+
+    fun getCurrentAutoPreampDb(): Float = lastAutoPreampDb
+
+    fun isSingleEngineDpActive(): Boolean = synchronized(lock) {
+        chains.values.any { it.usesDynamicsProcessing }
+    }
+
+    fun refreshDiagnostics() {
+        synchronized(lock) {
+            refreshHalEffectsCountLocked()
+            updateStatusMessageLocked()
+        }
+    }
+
     fun setBandLevel(bandIndex: Short, levelMb: Short) {
-        prefs.setBandLevel(bandIndex.toInt(), levelMb)
+        val clamped = levelMb.coerceIn(DEFAULT_MIN_MB, DEFAULT_MAX_MB)
+        prefs.setBandLevel(bandIndex.toInt(), clamped)
         prefs.eqPreset = "Custom"
         applyAllFromPrefs()
     }
 
     fun applyPreset(presetName: String) {
-        val range = getPrimaryBandRange()
-        val minMb = range.first.toInt()
-        val maxMb = range.second.toInt()
-        val count = getBands().size.coerceAtLeast(5)
+        applyPresetChecked(presetName)
+    }
 
-        // Relative curve (-1.0..1.0) scaled to device band range
-        val curve = when (presetName) {
-            "Flat" -> listOf(0.0, 0.0, 0.0, 0.0, 0.0)
-            "Bass" -> listOf(0.85, 0.55, 0.0, 0.15, 0.25)
-            "Vocal" -> listOf(-0.15, 0.1, 0.55, 0.45, 0.1)
-            "Rock" -> listOf(0.60, 0.25, -0.1, 0.35, 0.55)
-            else -> return
+    fun applyPresetChecked(presetName: String): Boolean {
+        val canonicalName = resolveCanonicalPresetName(presetName) ?: return false
+        val curveDb = PRESET_CURVES_DB[canonicalName] ?: return false
+        val bassPreset = PRESET_BASS_STRENGTH[canonicalName] ?: prefs.bassBoostStrength
+
+        for (i in CANONICAL_BAND_FREQS_HZ.indices) {
+            val mb = (curveDb[i] * 100f).toInt().coerceIn(DEFAULT_MIN_MB.toInt(), DEFAULT_MAX_MB.toInt()).toShort()
+            prefs.setBandLevel(i, mb)
         }
+        prefs.eqPreset = canonicalName
+        prefs.bassBoostStrength = bassPreset.coerceIn(0, 1000)
+        applyAllFromPrefs()
+        return true
+    }
 
-        val bassPreset = when (presetName) {
-            "Flat" -> 0
-            "Bass" -> 750
-            "Vocal" -> 150
-            "Rock" -> 500
-            else -> prefs.bassBoostStrength
+    fun applyAutoEqProfile(profile: AutoEqParser.AutoEqProfile) {
+        val bandsMb = profile.toBandMillibels()
+        for (i in CANONICAL_BAND_FREQS_HZ.indices) {
+            val mb = bandsMb.getOrElse(i) { 0 }.coerceIn(DEFAULT_MIN_MB, DEFAULT_MAX_MB)
+            prefs.setBandLevel(i, mb)
         }
-
-        for (i in 0 until count) {
-            val weight = curve.getOrElse(i) { curve.last() }
-            val value = if (weight >= 0) {
-                (weight * maxMb).toInt()
-            } else {
-                (-weight * minMb).toInt()
-            }.coerceIn(minMb, maxMb).toShort()
-            prefs.setBandLevel(i, value)
-        }
-
-        prefs.eqPreset = presetName
-        prefs.bassBoostStrength = bassPreset
+        manualPreampDb = profile.preampDb.coerceIn(-12f, 0f)
+        prefs.eqPreset = "AutoEq:${profile.name.take(24)}"
         applyAllFromPrefs()
     }
 
-    fun getBands(): List<EqBandInfo> {
-        val eq = chains.values.firstNotNullOfOrNull { it.equalizer }
-        if (eq != null) {
-            val res = runCatching {
-                val range = eq.bandLevelRange
+    /**
+     * Exposes the 10 canonical octave bands (`31 Hz .. 16 kHz`) backed by `DynamicsProcessing`,
+     * or falls back to the legacy hardware `Equalizer` band layout when `DP` is unavailable.
+     */
+    fun getBands(): List<EqBandInfo> = synchronized(lock) {
+        val hasDp = chains.values.any { it.usesDynamicsProcessing }
+        val legacyEqOnly = if (!hasDp) {
+            chains.values.firstNotNullOfOrNull { it.equalizer }
+        } else {
+            null
+        }
+        if (legacyEqOnly != null) {
+            val hwBands = runCatching {
+                val range = legacyEqOnly.bandLevelRange
                 val minMb = range[0]
                 val maxMb = range[1]
-                (0 until eq.numberOfBands.toInt()).map { idx ->
+                (0 until legacyEqOnly.numberOfBands.toInt()).map { idx ->
                     val i = idx.toShort()
-                    val freqHz = eq.getCenterFreq(i) / 1000
-                    val level = prefs.getBandLevel(idx, runCatching { eq.getBandLevel(i) }.getOrDefault(0))
-                        .coerceIn(minMb, maxMb)
+                    val freqHz = legacyEqOnly.getCenterFreq(i) / 1000
+                    val fallbackLevel = runCatching { legacyEqOnly.getBandLevel(i) }.getOrDefault(0)
                     EqBandInfo(
                         index = i,
                         centerFreqHz = freqHz,
                         minMb = minMb,
                         maxMb = maxMb,
-                        currentMb = level
+                        currentMb = prefs.getBandLevel(idx, fallbackLevel).coerceIn(minMb, maxMb)
                     )
                 }
             }.getOrNull()
-            if (!res.isNullOrEmpty()) return res
+            if (!hwBands.isNullOrEmpty()) return@synchronized hwBands
         }
 
-        // Always expose 5 virtual bands backed by DynamicsProcessing when legacy Equalizer is absent
-        return DEFAULT_5_BAND_FREQS_HZ.mapIndexed { idx, freq ->
+        CANONICAL_BAND_FREQS_HZ.mapIndexed { idx, freqHz ->
             EqBandInfo(
                 index = idx.toShort(),
-                centerFreqHz = freq,
+                centerFreqHz = freqHz,
                 minMb = DEFAULT_MIN_MB,
                 maxMb = DEFAULT_MAX_MB,
                 currentMb = prefs.getBandLevel(idx, 0).coerceIn(DEFAULT_MIN_MB, DEFAULT_MAX_MB)
@@ -261,92 +442,194 @@ class BassBoostEqualizerManager(private val prefs: AppPrefs) {
         }
     }
 
-    fun getAttachedSessionIds(): List<Int> = chains.keys.toList()
+    fun getAttachedSessionIds(): List<Int> = synchronized(lock) { chains.keys.toList() }
 
     fun release() {
-        chains.values.forEach { it.release() }
-        chains.clear()
-    }
-
-    private fun getPrimaryBandRange(): Pair<Short, Short> {
-        val eq = chains.values.firstNotNullOfOrNull { it.equalizer }
-        if (eq != null) {
-            val r = runCatching { eq.bandLevelRange }.getOrNull()
-            if (r != null && r.size >= 2) return Pair(r[0], r[1])
+        synchronized(lock) {
+            chains.values.forEach { it.release() }
+            chains.clear()
+            lastEffectError = null
         }
-        return Pair(DEFAULT_MIN_MB, DEFAULT_MAX_MB)
     }
 
-    private fun applyChain(chain: SessionChain) {
-        val enabled = prefs.eqEnabled
+    private fun attachSessionLocked(sessionId: Int, packageName: String?) {
+        if (chains.containsKey(sessionId)) return
+        val dp = createDynamicsProcessing(sessionId)
+        val chain = if (dp != null) {
+            // Single-Engine mode: do NOT stack legacy Equalizer / BassBoost / LoudnessEnhancer over DP
+            SessionChain(
+                sessionId = sessionId,
+                packageName = packageName,
+                dynamics = dp,
+                preEqStaging = runCatching { DynamicsProcessing.Eq(true, true, DP_CUTOFF_HZ.size) }.getOrNull(),
+                postEqStaging = runCatching { DynamicsProcessing.Eq(true, true, DP_CUTOFF_HZ.size) }.getOrNull(),
+                mbcStaging = runCatching { DynamicsProcessing.Mbc(true, true, MBC_CUTOFF_HZ.size) }.getOrNull()
+            )
+        } else {
+            // Fallback only when DynamicsProcessing is unsupported on this session
+            SessionChain(
+                sessionId = sessionId,
+                packageName = packageName,
+                equalizer = createHighPriorityEqualizer(sessionId),
+                bassBoost = createHighPriorityBassBoost(sessionId),
+                loudness = runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
+            )
+        }
+        chains[sessionId] = chain
+    }
+
+    private fun applyAllLocked() {
+        val hasPerAppSession = chains.keys.any { it > 0 }
+        lastEffectError = null
+        chains.values.forEach { chain ->
+            // Prevent double processing: suspend session 0 whenever specific app session(s) exist
+            val suppressForPerApp = chain.sessionId == 0 && hasPerAppSession
+            applyChainLocked(chain, suppress = suppressForPerApp)
+        }
+        updateStatusMessageLocked()
+    }
+
+    private fun applyChainLocked(chain: SessionChain, suppress: Boolean) {
+        val active = prefs.eqEnabled && !bypassed && !suppress
         val bassFrac = prefs.bassBoostStrength.coerceIn(0, 1000) / 1000f
         val loudnessDb = prefs.loudnessGainMb.coerceIn(0, 1000) / 100f
 
-        // 1. DynamicsProcessing (primary modern engine on Android 10 DiLink 3.0)
-        runCatching {
-            chain.dynamics?.let { dp ->
-                dp.setInputGainAllChannelsTo(if (enabled) loudnessDb else 0f)
-                val preEq = DynamicsProcessing.Eq(true, true, DP_CUTOFF_HZ.size)
-                val b0 = prefs.getBandLevel(0, 0) / 100f // ~60 Hz
-                val b1 = prefs.getBandLevel(1, 0) / 100f // ~230 Hz
-                val b2 = prefs.getBandLevel(2, 0) / 100f // ~910 Hz
-                val b3 = prefs.getBandLevel(3, 0) / 100f // ~3.6 kHz
-                val b4 = prefs.getBandLevel(4, 0) / 100f // ~14 kHz
-
-                // Combine user 5-band EQ with punchy sub-bass/bass shelf from Bass Boost slider
-                val dpGains = floatArrayOf(
-                    (b0 + bassFrac * 14.0f).coerceIn(-15f, 15f), // 31 Hz
-                    (b0 + bassFrac * 12.0f).coerceIn(-15f, 15f), // 62 Hz
-                    (b0 * 0.6f + b1 * 0.4f + bassFrac * 7.0f).coerceIn(-15f, 15f), // 125 Hz
-                    (b1 + bassFrac * 2.5f).coerceIn(-15f, 15f), // 250 Hz
-                    (b1 * 0.4f + b2 * 0.6f).coerceIn(-15f, 15f), // 500 Hz
-                    b2.coerceIn(-15f, 15f), // 1 kHz
-                    (b2 * 0.4f + b3 * 0.6f).coerceIn(-15f, 15f), // 2 kHz
-                    b3.coerceIn(-15f, 15f), // 4 kHz
-                    (b3 * 0.4f + b4 * 0.6f).coerceIn(-15f, 15f), // 8 kHz
-                    b4.coerceIn(-15f, 15f)  // 16 kHz
-                )
-                for (i in DP_CUTOFF_HZ.indices) {
-                    val band = DynamicsProcessing.EqBand(true, DP_CUTOFF_HZ[i], if (enabled) dpGains[i] else 0f)
-                    preEq.setBand(i, band)
-                }
-                dp.setPreEqAllChannelsTo(preEq)
-                dp.enabled = enabled
-            }
+        val preEqGains = FloatArray(DP_CUTOFF_HZ.size) { idx ->
+            (prefs.getBandLevel(idx, 0) / 100f).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
+        }
+        val postEqGains = FloatArray(DP_CUTOFF_HZ.size) { idx ->
+            (BASS_SHELF_DB_AT_MAX[idx] * bassFrac).coerceIn(0f, MAX_GAIN_DB)
         }
 
-        // 2. Legacy Equalizer (reinforcement)
+        // Auto-Preamp protects internal DP stages from clipping across combined PreEQ + PostEQ peaks
+        var peakCombinedDb = 0f
+        for (i in DP_CUTOFF_HZ.indices) {
+            val sum = preEqGains[i] + postEqGains[i]
+            if (sum > peakCombinedDb) peakCombinedDb = sum
+        }
+        val autoPreampDb = if (peakCombinedDb > 0f) -peakCombinedDb else 0f
+        lastAutoPreampDb = autoPreampDb
+
+        val targetInputGainDb = if (active) {
+            (autoPreampDb + loudnessDb + speedCompensationDb + manualPreampDb)
+                .coerceIn(MIN_GAIN_DB, MAX_INPUT_GAIN_DB)
+        } else {
+            0f
+        }
+
+        val dp = chain.dynamics
+        if (dp != null) {
+            runCatching {
+                dp.setInputGainAllChannelsTo(targetInputGainDb)
+
+                val preEq = chain.preEqStaging ?: DynamicsProcessing.Eq(true, active, DP_CUTOFF_HZ.size)
+                preEq.isEnabled = active
+                for (i in DP_CUTOFF_HZ.indices) {
+                    preEq.setBand(
+                        i,
+                        DynamicsProcessing.EqBand(true, DP_CUTOFF_HZ[i], if (active) preEqGains[i] else 0f)
+                    )
+                }
+                dp.setPreEqAllChannelsTo(preEq)
+
+                val postEq = chain.postEqStaging ?: DynamicsProcessing.Eq(true, active, DP_CUTOFF_HZ.size)
+                val postActive = active && bassFrac > 0.001f
+                postEq.isEnabled = postActive
+                for (i in DP_CUTOFF_HZ.indices) {
+                    postEq.setBand(
+                        i,
+                        DynamicsProcessing.EqBand(true, DP_CUTOFF_HZ[i], if (postActive) postEqGains[i] else 0f)
+                    )
+                }
+                dp.setPostEqAllChannelsTo(postEq)
+
+                val mbc = chain.mbcStaging ?: DynamicsProcessing.Mbc(true, true, MBC_CUTOFF_HZ.size)
+                configureMbc(mbc, mode = if (active) mbcMode else MbcMode.OFF)
+                dp.setMbcAllChannelsTo(mbc)
+
+                dp.setLimiterAllChannelsTo(
+                    DynamicsProcessing.Limiter(
+                        true,
+                        active,
+                        0,
+                        LIMITER_ATTACK_MS,
+                        LIMITER_RELEASE_MS,
+                        LIMITER_RATIO,
+                        LIMITER_THRESHOLD_DBFS,
+                        0f
+                    )
+                )
+                applyEnabledState(dp, active, "DP#${chain.sessionId}")
+            }.onFailure { err ->
+                lastEffectError = "DP#${chain.sessionId}: ${err.message ?: err.javaClass.simpleName}"
+            }
+            return
+        }
+
+        // Legacy fallback chain (executed ONLY when DynamicsProcessing == null)
         runCatching {
             chain.equalizer?.let { eq ->
-                eq.enabled = enabled
                 val count = eq.numberOfBands.toInt()
                 val range = eq.bandLevelRange
                 val minMb = range[0]
                 val maxMb = range[1]
                 for (i in 0 until count) {
                     val saved = prefs.getBandLevel(i, 0).coerceIn(minMb, maxMb)
-                    eq.setBandLevel(i.toShort(), saved)
+                    eq.setBandLevel(i.toShort(), if (active) saved else 0)
                 }
+                applyEnabledState(eq, active, "EQ#${chain.sessionId}")
             }
         }
 
-        // 3. Legacy BassBoost (reinforcement)
         runCatching {
             chain.bassBoost?.let { bb ->
                 if (bb.strengthSupported) {
                     bb.setStrength(prefs.bassBoostStrength.coerceIn(0, 1000).toShort())
                 }
-                bb.enabled = enabled && prefs.bassBoostStrength > 0
+                applyEnabledState(bb, active && prefs.bassBoostStrength > 0, "BB#${chain.sessionId}")
             }
         }
 
-        // 4. LoudnessEnhancer (reinforcement)
         runCatching {
             chain.loudness?.let { le ->
                 le.setTargetGain(prefs.loudnessGainMb.coerceIn(0, 1000))
-                le.enabled = enabled && prefs.loudnessGainMb > 0
+                applyEnabledState(le, active && prefs.loudnessGainMb > 0, "LE#${chain.sessionId}")
             }
         }
+    }
+
+    private fun configureMbc(mbc: DynamicsProcessing.Mbc, mode: MbcMode) {
+        val enabled = mode != MbcMode.OFF
+        mbc.isEnabled = enabled
+        val (lowRatio, midRatio, highRatio, threshOffset) = when (mode) {
+            MbcMode.OFF -> floatArrayOf(1f, 1f, 1f, 0f)
+            MbcMode.GENTLE -> floatArrayOf(1.8f, 1.4f, 1.4f, 0f)
+            MbcMode.NIGHT -> floatArrayOf(3.2f, 2.5f, 2.2f, -6f)
+        }
+        val bands = listOf(
+            // Sub/bass speaker-excursion guard
+            DynamicsProcessing.MbcBand(
+                enabled, MBC_CUTOFF_HZ[0], 20f, 180f, lowRatio, -10f + threshOffset, 6f, -90f, 1f, 0f, 0f
+            ),
+            // Mids / vocals smoothing
+            DynamicsProcessing.MbcBand(
+                enabled, MBC_CUTOFF_HZ[1], 15f, 140f, midRatio, -12f + threshOffset, 6f, -90f, 1f, 0f, 0f
+            ),
+            // Highs / sibilance control
+            DynamicsProcessing.MbcBand(
+                enabled, MBC_CUTOFF_HZ[2], 10f, 110f, highRatio, -12f + threshOffset, 6f, -90f, 1f, 0f, 0f
+            )
+        )
+        bands.forEachIndexed { idx, band -> mbc.setBand(idx, band) }
+    }
+
+    private fun applyEnabledState(effect: AudioEffect, targetEnabled: Boolean, tag: String): Boolean {
+        val rc = effect.setEnabled(targetEnabled)
+        val ok = rc == AudioEffect.SUCCESS || rc == AudioEffect.ALREADY_EXISTS
+        if (!ok) {
+            lastEffectError = "$tag setEnabled($targetEnabled) rc=$rc"
+        }
+        return ok
     }
 
     private fun createDynamicsProcessing(sessionId: Int): DynamicsProcessing? {
@@ -355,20 +638,20 @@ class BassBoostEqualizerManager(private val prefs: AppPrefs) {
                 DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
                 2,
                 true, DP_CUTOFF_HZ.size,
-                false, 0,
-                false, 0,
-                true // built-in limiter prevents clipping on BYD door speakers
+                true, MBC_CUTOFF_HZ.size,
+                true, DP_CUTOFF_HZ.size,
+                true // brickwall -1.5 dBFS limiter at end of single DP pipeline
             ).build().apply {
                 setLimiterAllChannelsTo(
                     DynamicsProcessing.Limiter(
                         true,
                         true,
                         0,
-                        1f,    // attack 1ms
-                        60f,   // release 60ms
-                        10f,   // ratio 10:1
-                        -1.0f, // threshold -1 dB
-                        0f     // post-gain 0 dB
+                        LIMITER_ATTACK_MS,
+                        LIMITER_RELEASE_MS,
+                        LIMITER_RATIO,
+                        LIMITER_THRESHOLD_DBFS,
+                        0f
                     )
                 )
             }
@@ -397,23 +680,50 @@ class BassBoostEqualizerManager(private val prefs: AppPrefs) {
         return null
     }
 
-    private fun updateStatusMessage() {
-        val totalHalEffects = runCatching { AudioEffect.queryEffects()?.size ?: 0 }.getOrDefault(0)
-        val hasDp = chains.values.any { it.dynamics != null }
-        val hasEq = chains.values.any { it.equalizer != null }
-        val hasBb = chains.values.any { it.bassBoost != null }
-        val hasLe = chains.values.any { it.loudness != null }
-        val dpCtrl = chains.values.any { runCatching { it.dynamics?.hasControl() == true }.getOrDefault(false) }
-        val sessions = chains.keys.joinToString(", ")
+    private fun refreshHalEffectsCountLocked() {
+        cachedHalEffectsCount = runCatching { AudioEffect.queryEffects()?.size ?: 0 }.getOrDefault(0)
+    }
 
-        val stateLabel = if (prefs.eqEnabled) "ATIVO" else "DESATIVADO"
+    private fun updateStatusMessageLocked() {
+        val totalHalEffects = if (cachedHalEffectsCount >= 0) cachedHalEffectsCount else 0
+        val hasDp = chains.values.any { it.usesDynamicsProcessing }
+        val hasPerApp = chains.keys.any { it > 0 }
+        val dpCtrl = chains.values.any { runCatching { it.dynamics?.hasControl() == true }.getOrDefault(false) }
+        val activeSessions = if (hasPerApp) {
+            chains.keys.filter { it > 0 }.joinToString(", ")
+        } else {
+            chains.keys.joinToString(", ")
+        }
+        val modeTag = if (hasPerApp) "por-app" else "global"
+
+        val stateLabel = when {
+            !prefs.eqEnabled -> "DESATIVADO"
+            bypassed -> "BYPASS A/B"
+            else -> "ATIVO"
+        }
         val engines = buildList {
-            if (hasDp) add("DSP10(${if (dpCtrl) "ctrl" else "ok"})")
-            if (hasBb) add("Bass")
-            if (hasEq) add("EQ")
-            if (hasLe) add("Loud")
+            if (hasDp) {
+                add("DP10+MBC+Lim(${if (dpCtrl) "ctrl" else "ok"})")
+            } else {
+                if (chains.values.any { it.bassBoost != null }) add("Bass")
+                if (chains.values.any { it.equalizer != null }) add("EQ")
+                if (chains.values.any { it.loudness != null }) add("Loud")
+            }
         }.ifEmpty { listOf("nenhum efeito HAL suportado") }
 
-        lastStatusMessage = "Áudio $stateLabel · Motores: ${engines.joinToString("+")} · Sessões: [$sessions] · HAL: $totalHalEffects"
+        val preampTxt = if (prefs.eqEnabled && !bypassed) {
+            " · Preamp: ${String.format(Locale.US, "%.1f", lastAutoPreampDb)} dB"
+        } else {
+            ""
+        }
+        val svcTxt = if (speedCompensationDb > 0.05f && prefs.eqEnabled && !bypassed) {
+            " · SVC: +${String.format(Locale.US, "%.1f", speedCompensationDb)} dB"
+        } else {
+            ""
+        }
+        val errTxt = lastEffectError?.let { " · Aviso: $it" }.orEmpty()
+
+        lastStatusMessage =
+            "Áudio $stateLabel ($modeTag) · Motores: ${engines.joinToString("+")} · Sessões: [$activeSessions]$preampTxt$svcTxt · HAL: $totalHalEffects$errTxt"
     }
 }

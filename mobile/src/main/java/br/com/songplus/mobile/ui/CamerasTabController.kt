@@ -1,5 +1,6 @@
 package br.com.songplus.mobile.ui
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.view.View
 import android.widget.ImageView
@@ -15,6 +16,8 @@ import br.com.songplus.mobile.net.CarRemoteClient
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 class CamerasTabController(
     private val binding: TabMobileCamerasBinding,
@@ -30,11 +33,17 @@ class CamerasTabController(
     private val onDeleteClip: (ClipItem) -> Unit
 ) {
     private var currentBundle: CarSyncBundle? = null
-    private var clipFilter: Int = 0 // 0=All, 1=Sentry, 2=Loop
+    private var clipFilter: Int = 0 // 0=All, 1=Protected, 2=Loop
     private var drawerTab: Int = 0 // 0=Clips, 1=Controls
     private var drawerExpanded: Boolean = true
     private var isFillCrop: Boolean = false
     private var syncingSwitches = false
+
+    private val decodeExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "MobileCamDecode").apply { isDaemon = true }
+    }
+    private val snapshotGen = AtomicInteger(0)
+    @Volatile private var reusableBitmap: Bitmap? = null
 
     init {
         binding.btnCamRefreshFrame.setOnClickListener { onRefreshFrame() }
@@ -75,10 +84,10 @@ class CamerasTabController(
         binding.switchRemoteDashcam.setOnCheckedChangeListener { _, checked ->
             if (!syncingSwitches) onControlCamera("dashcam", checked)
         }
-        binding.switchRemoteSentry.setOnCheckedChangeListener { _, checked ->
-            if (!syncingSwitches) onControlCamera("sentry", checked)
-        }
+        // Parked Sentry mode was retired in commit 625b738: hide legacy switch safely even if layout still defines it.
+        hideLegacySentrySwitchIfPresent()
 
+        binding.pillClipsSentry.text = "Protegidos"
         listOf(binding.pillClipsAll to 0, binding.pillClipsSentry to 1, binding.pillClipsLoop to 2).forEach { (pill, idx) ->
             pill.setOnClickListener {
                 clipFilter = idx
@@ -89,6 +98,17 @@ class CamerasTabController(
 
         updateScaleUi()
         updateDrawerUi()
+    }
+
+    private fun hideLegacySentrySwitchIfPresent() {
+        val ctx = binding.root.context
+        val legacyId = ctx.resources.getIdentifier("switchRemoteSentry", "id", ctx.packageName)
+        if (legacyId != 0) {
+            binding.root.findViewById<View>(legacyId)?.apply {
+                isEnabled = false
+                visibility = View.GONE
+            }
+        }
     }
 
     fun render(bundle: CarSyncBundle) {
@@ -117,39 +137,78 @@ class CamerasTabController(
         try {
             binding.switchCamAutoRefresh.isChecked = prefs.cameraAutoRefreshEnabled
             binding.switchRemoteDashcam.isChecked = cam.dashcamRecording
-            binding.switchRemoteSentry.isChecked = cam.sentryArmed
+            hideLegacySentrySwitchIfPresent()
         } finally {
             syncingSwitches = false
         }
 
         val visibleClips = bundle.clips.filterNot { CarRemoteClient.isTempOrIncompleteClipName(it.name) }
-        binding.tvClipsTitle.text = "Clipes Salvos (${visibleClips.size})"
+        binding.tvClipsTitle.text = "Protegidos / Clipes Salvos (${visibleClips.size})"
         updateFilterPills()
         renderClips(visibleClips)
     }
 
     fun renderSnapshot(jpegBytes: ByteArray?, timestampMs: Long, statusText: String) {
         binding.tvCameraOverlayStatus.text = statusText
-        if (jpegBytes != null && jpegBytes.isNotEmpty()) {
-            val bmp = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
-            if (bmp != null) {
-                binding.ivCameraPreview.setImageBitmap(bmp)
-                binding.ivCameraPreview.visibility = View.VISIBLE
-                binding.tvCameraPreviewEmpty.visibility = View.GONE
-            } else {
-                binding.ivCameraPreview.visibility = View.GONE
-                binding.tvCameraPreviewEmpty.visibility = View.VISIBLE
-            }
-        } else {
-            binding.ivCameraPreview.visibility = View.GONE
-            binding.tvCameraPreviewEmpty.visibility = View.VISIBLE
-        }
         if (timestampMs > 0L) {
             val dt = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale("pt", "BR")).format(Date(timestampMs))
             binding.tvCameraTimestamp.text = "Frame: $dt"
         } else {
             binding.tvCameraTimestamp.text = "Frame: aguardando câmera do carro"
         }
+
+        val gen = snapshotGen.incrementAndGet()
+        if (jpegBytes == null || jpegBytes.isEmpty()) {
+            binding.ivCameraPreview.visibility = View.GONE
+            binding.tvCameraPreviewEmpty.visibility = View.VISIBLE
+            return
+        }
+
+        decodeExecutor.execute {
+            if (gen != snapshotGen.get()) return@execute
+            val bmp = decodeWithInBitmap(jpegBytes)
+            binding.ivCameraPreview.post {
+                if (gen != snapshotGen.get()) return@post
+                if (bmp != null) {
+                    binding.ivCameraPreview.setImageBitmap(bmp)
+                    binding.ivCameraPreview.visibility = View.VISIBLE
+                    binding.tvCameraPreviewEmpty.visibility = View.GONE
+                } else {
+                    binding.ivCameraPreview.visibility = View.GONE
+                    binding.tvCameraPreviewEmpty.visibility = View.VISIBLE
+                }
+            }
+        }
+    }
+
+    private fun decodeWithInBitmap(jpegBytes: ByteArray): Bitmap? {
+        val candidate = reusableBitmap?.takeIf { !it.isRecycled && it.isMutable }
+        if (candidate != null) {
+            val opts = BitmapFactory.Options().apply {
+                inMutable = true
+                inSampleSize = 1
+                inBitmap = candidate
+            }
+            val reused = runCatching {
+                BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, opts)
+            }.getOrNull()
+            if (reused != null) {
+                reusableBitmap = reused
+                return reused
+            }
+        }
+        val fallbackOpts = BitmapFactory.Options().apply { inMutable = true }
+        val fresh = runCatching {
+            BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, fallbackOpts)
+        }.getOrNull()
+        if (fresh != null) reusableBitmap = fresh
+        return fresh
+    }
+
+    fun release() {
+        snapshotGen.incrementAndGet()
+        decodeExecutor.shutdownNow()
+        reusableBitmap = null
     }
 
     private fun updateScaleUi() {
@@ -225,7 +284,7 @@ class CamerasTabController(
             }
             val badge = when {
                 isInvalid -> "INCOMPLETO"
-                clip.isSentry -> "SENTINELA"
+                clip.isSentry -> "PROTEGIDO"
                 else -> "LOOP"
             }
             val badgeColor = when {

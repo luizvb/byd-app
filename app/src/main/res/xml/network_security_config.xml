@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Política de segurança de rede do módulo :app (DiLink 3.0 · API 29).
+  NOTA: O Android network_security_config não suporta curingas CIDR (ex.: 192.168.*.*).
+  Por isso, o tráfego de saída geral permanece em HTTPS; conexões HTTP diretas em LAN
+  exigem IP explícito ou, preferencialmente, túnel HTTPS/VPN privada (Tailscale, WireGuard
+  ou Cloudflare Tunnel). Localhost (127.0.0.1 / localhost) é permitido para ADB/testes locais.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

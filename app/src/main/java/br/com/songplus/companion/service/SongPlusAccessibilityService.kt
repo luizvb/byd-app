@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
@@ -14,6 +15,7 @@ import androidx.core.content.ContextCompat
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.launcher.LauncherActivity
 import br.com.songplus.companion.launcher.OfficialHomeManager
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * BYD DiLink 3.0 Home-button safety net AND host for the replacement Android bottom navigation bar
@@ -24,8 +26,11 @@ class SongPlusAccessibilityService : AccessibilityService() {
 
     private lateinit var prefs: AppPrefs
     private var lastRedirectMs: Long = 0L
-    private var lastWazeScrapeMs: Long = 0L
+    private val lastWazeScrapeMs = AtomicLong(0L)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var autoOpenRunnable: Runnable? = null
+    private var wazeScrapeThread: HandlerThread? = null
+    private var wazeScrapeHandler: Handler? = null
 
     companion object {
         private const val TAG = "SongPlusBoot"
@@ -36,6 +41,8 @@ class SongPlusAccessibilityService : AccessibilityService() {
 
         const val SERVICE_COMPONENT =
             "br.com.songplus.companion/br.com.songplus.companion.service.SongPlusAccessibilityService"
+        private const val SERVICE_COMPONENT_SHORT =
+            "br.com.songplus.companion/.service.SongPlusAccessibilityService"
 
         val STOCK_HOME_PACKAGES = setOf(
             "com.byd.wallpaperhome",
@@ -123,7 +130,7 @@ class SongPlusAccessibilityService : AccessibilityService() {
                 )
             }.getOrNull().orEmpty()
             return enabled.contains(SERVICE_COMPONENT) ||
-                enabled.contains("br.com.songplus.companion/.service.SongPlusAccessibilityService")
+                enabled.contains(SERVICE_COMPONENT_SHORT)
         }
 
         /**
@@ -137,20 +144,49 @@ class SongPlusAccessibilityService : AccessibilityService() {
                 .filter { it.isNotEmpty() }
                 .toMutableList()
             val alreadyPresent = parts.any {
-                it == SERVICE_COMPONENT ||
-                    it == "br.com.songplus.companion/.service.SongPlusAccessibilityService"
+                it == SERVICE_COMPONENT || it == SERVICE_COMPONENT_SHORT
             }
             if (!alreadyPresent) {
                 parts.add(SERVICE_COMPONENT)
             }
             return parts.joinToString(":")
         }
+
+        /**
+         * Pure helper that removes ONLY our accessibility component from the colon-separated list,
+         * preserving every other enabled accessibility service.
+         */
+        fun removeServiceFromEnabledList(existing: String): String {
+            val cleaned = existing.trim().takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+            return cleaned.split(':')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && it != SERVICE_COMPONENT && it != SERVICE_COMPONENT_SHORT }
+                .joinToString(":")
+        }
+    }
+
+    private fun ensureScrapeHandler(): Handler {
+        val existing = wazeScrapeHandler
+        if (existing != null && wazeScrapeThread?.isAlive == true) return existing
+        val thread = HandlerThread("waze-a11y-scraper").apply { start() }
+        wazeScrapeThread = thread
+        return Handler(thread.looper).also { wazeScrapeHandler = it }
+    }
+
+    private fun cancelPendingCallbacksAndScraper() {
+        autoOpenRunnable?.let { mainHandler.removeCallbacks(it) }
+        autoOpenRunnable = null
+        wazeScrapeHandler?.removeCallbacksAndMessages(null)
+        wazeScrapeHandler = null
+        wazeScrapeThread?.quitSafely()
+        wazeScrapeThread = null
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         prefs = AppPrefs(this)
         activeInstance = this
+        ensureScrapeHandler()
         Log.i(
             TAG,
             "AccessibilityService connected fg='$currentForegroundPackage' autoOpen=${prefs.autoOpenCockpitOnBoot} " +
@@ -164,18 +200,23 @@ class SongPlusAccessibilityService : AccessibilityService() {
         runCatching { ContextCompat.startForegroundService(this, svcIntent) }
             .onFailure { Log.w(TAG, "Failed to start CompanionService from A11y: ${it.message}") }
         mainHandler.post { onConnectionChanged?.invoke(true) }
-        mainHandler.postDelayed({
-            if (activeInstance !== this) return@postDelayed
+        autoOpenRunnable?.let { mainHandler.removeCallbacks(it) }
+        val runnable = Runnable {
+            autoOpenRunnable = null
+            if (activeInstance !== this) return@Runnable
             if (shouldLaunchOnServiceConnect(prefs, currentForegroundPackage)) {
                 val ok = launchCockpitIfAllowed(prefs)
                 Log.i(TAG, "A11y connect auto-open attempted=$ok fg='$currentForegroundPackage'")
             } else {
                 Log.i(TAG, "A11y connect auto-open skipped fg='$currentForegroundPackage'")
             }
-        }, 800L)
+        }
+        autoOpenRunnable = runnable
+        mainHandler.postDelayed(runnable, 800L)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        cancelPendingCallbacksAndScraper()
         if (activeInstance === this) {
             activeInstance = null
             mainHandler.post { onConnectionChanged?.invoke(false) }
@@ -184,6 +225,7 @@ class SongPlusAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        cancelPendingCallbacksAndScraper()
         if (activeInstance === this) {
             activeInstance = null
             mainHandler.post { onConnectionChanged?.invoke(false) }
@@ -238,26 +280,31 @@ class SongPlusAccessibilityService : AccessibilityService() {
 
     private fun scrapeWazeRouteThrottled() {
         val now = System.currentTimeMillis()
-        if (now - lastWazeScrapeMs < WAZE_SCRAPE_INTERVAL_MS) return
-        lastWazeScrapeMs = now
-        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return
-        try {
-            // Privacy guard: strictly ignore any non-Waze window content.
-            if (root.packageName?.toString() != WAZE_PACKAGE) return
-            val texts = mutableListOf<String>()
-            val visited = intArrayOf(0)
-            collectNodeTexts(root, texts, visited, depth = 0)
-            if (texts.isNotEmpty()) {
-                WazeRouteMonitor.updateFromTexts(
-                    texts = texts,
-                    source = WazeRouteInfo.SOURCE_ACCESSIBILITY,
-                    nowMs = now
-                )
+        val prev = lastWazeScrapeMs.get()
+        if (now - prev < WAZE_SCRAPE_INTERVAL_MS) return
+        if (!lastWazeScrapeMs.compareAndSet(prev, now)) return
+        val handler = runCatching { ensureScrapeHandler() }.getOrNull() ?: return
+        handler.post {
+            if (activeInstance !== this) return@post
+            val root = runCatching { rootInActiveWindow }.getOrNull() ?: return@post
+            try {
+                // Privacy guard: strictly ignore any non-Waze window content.
+                if (root.packageName?.toString() != WAZE_PACKAGE) return@post
+                val texts = mutableListOf<String>()
+                val visited = intArrayOf(0)
+                collectNodeTexts(root, texts, visited, depth = 0)
+                if (texts.isNotEmpty()) {
+                    WazeRouteMonitor.updateFromTexts(
+                        texts = texts,
+                        source = WazeRouteInfo.SOURCE_ACCESSIBILITY,
+                        nowMs = now
+                    )
+                }
+            } catch (t: Throwable) {
+                Log.d(TAG, "Waze scrape skipped: ${t.message}")
+            } finally {
+                runCatching { root.recycle() }
             }
-        } catch (t: Throwable) {
-            Log.d(TAG, "Waze scrape skipped: ${t.message}")
-        } finally {
-            runCatching { root.recycle() }
         }
     }
 

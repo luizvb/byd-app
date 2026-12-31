@@ -90,9 +90,49 @@ object OtaUpdateDialog {
             setTextColor(p.onSurfaceVariant)
             typeface = HmiFonts.SANS_REGULAR
             textSize = 12.5f
+            maxLines = 12
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
         notesBox.addView(notesView)
         root.addView(notesBox)
+
+        // Security verification summary (SHA-256 digest + APK signature check)
+        val hasSha = release.apkSha256.isNotBlank()
+        val securityCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ObsidianTokens.surfaceDrawable(
+                fillColor = if (hasSha) p.tonalActiveBg else ObsidianTokens.withAlpha(p.warning, 32),
+                strokeColor = if (hasSha) ObsidianTokens.withAlpha(p.mint, 120) else ObsidianTokens.withAlpha(p.warning, 140),
+                radiusPx = HmiUiUtils.dpF(activity, p.rowRadiusDp),
+                strokeWidthPx = dp(1).coerceAtLeast(1)
+            )
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+            }
+        }
+        securityCard.addView(TextView(activity).apply {
+            text = if (hasSha) {
+                "✓ SHA-256 publicado: ${release.apkSha256.take(12)}…${release.apkSha256.takeLast(8)}"
+            } else {
+                "⚠ SHA-256 ausente neste release (validação de digest pendente)"
+            }
+            setTextColor(if (hasSha) p.mint else p.warning)
+            typeface = HmiFonts.MONO_MEDIUM
+            fontFeatureSettings = "tnum"
+            textSize = 11f
+        })
+        securityCard.addView(TextView(activity).apply {
+            text = "Assinatura APK verificada automaticamente contra o app instalado antes da instalação."
+            setTextColor(p.onSurfaceVariant)
+            typeface = HmiFonts.SANS_REGULAR
+            textSize = 11f
+            setPadding(0, dp(2), 0, 0)
+        })
+        root.addView(securityCard)
 
         val storageNote = TextView(activity).apply {
             text = "Espaço otimizado: o download anterior é apagado antes de baixar e após a instalação."
@@ -202,7 +242,7 @@ object OtaUpdateDialog {
                 OtaInstallResult.NeedsPermission -> {
                     waitingPermission = true
                     statusView.visibility = View.VISIBLE
-                    statusView.text = "Permita \"Instalar apps desconhecidos\" nas configurações e volte para tocar em \"Instalar agora\"."
+                    statusView.text = "Permita \"Instalar apps desconhecidos\" nas configurações e volte para tocar em \"Permitir e instalar\"."
                     btnPrimary.isEnabled = true
                     btnPrimary.alpha = 1f
                     btnPrimary.text = "Permitir e instalar"
@@ -211,7 +251,8 @@ object OtaUpdateDialog {
                 is OtaInstallResult.SignatureMismatch -> {
                     signatureMismatch = true
                     statusView.visibility = View.VISIBLE
-                    statusView.text = res.message
+                    statusView.setTextColor(p.error)
+                    statusView.text = "✕ Assinatura divergente: ${res.message}"
                     onStatusChanged(res.message)
                     btnPrimary.isEnabled = release.downloadUrl.isNotBlank()
                     btnPrimary.alpha = if (btnPrimary.isEnabled) 1f else 0.5f
@@ -220,6 +261,7 @@ object OtaUpdateDialog {
                 }
                 is OtaInstallResult.Error -> {
                     statusView.visibility = View.VISIBLE
+                    statusView.setTextColor(p.error)
                     statusView.text = res.message
                     onStatusChanged(res.message)
                     btnPrimary.isEnabled = true
@@ -293,6 +335,7 @@ object OtaUpdateDialog {
                     release = release
                 ) { downloaded, total ->
                     activity.runOnUiThread {
+                        if (!dialog.isShowing) return@runOnUiThread
                         if (total > 0L) {
                             val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
                             progressBar.isIndeterminate = false

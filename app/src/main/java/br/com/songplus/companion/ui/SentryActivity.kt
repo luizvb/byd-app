@@ -56,9 +56,11 @@ import br.com.songplus.companion.data.VehicleStateStore
 import br.com.songplus.companion.databinding.ActivitySentryBinding
 import br.com.songplus.companion.overlay.SystemNavBarController
 import br.com.songplus.companion.service.CompanionService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.text.SimpleDateFormat
@@ -98,6 +100,8 @@ class SentryActivity : AppCompatActivity() {
     private var selectedClip: ClipItem? = null
     private var syncingSwitches = false
     private var cachedClipsCount = 0
+    private var cachedClips: List<ClipItem> = emptyList()
+    private var refreshClipsJob: Job? = null
 
     // Audio / mic live state
     private var engineAudioActive = false
@@ -988,9 +992,15 @@ class SentryActivity : AppCompatActivity() {
                 AppToast.show(this, "Serviço de câmeras ainda inicializando…")
                 return@setOnClickListener
             }
-            val (_, msg) = engine.recordManualSentryClip()
-            AppToast.show(this, msg)
-            refreshStorageAndClips()
+            binding.btnSentrySaveEvent.isEnabled = false
+            engine.recordManualSentryClipAsync { _, msg ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    binding.btnSentrySaveEvent.isEnabled = true
+                    AppToast.show(this, msg)
+                    refreshStorageAndClips()
+                }
+            }
         }
     }
 
@@ -1295,12 +1305,12 @@ class SentryActivity : AppCompatActivity() {
 
     private fun confirmDeleteAllClips() {
         val mgr = activeManager()
-        val clips = mgr.listClips()
+        val clips = cachedClips.ifEmpty { mgr.listClips() }
         if (clips.isEmpty()) {
             AppToast.show(this, "Não há vídeos salvos para apagar.")
             return
         }
-        val usedMb = mgr.totalStorageBytes() / (1024.0 * 1024.0)
+        val usedMb = clips.sumOf { it.sizeBytes } / (1024.0 * 1024.0)
         ObsidianDialogs.showConfirm(
             context = this,
             title = "Apagar todos os vídeos?",
@@ -1310,11 +1320,15 @@ class SentryActivity : AppCompatActivity() {
             destructive = true
         ) {
             clearPlayer()
-            val (deleted, freedBytes) = companionService?.dashcamEngine?.deleteAllClipsSafely()
-                ?: mgr.deleteAllClips()
-            val freedMb = freedBytes / (1024.0 * 1024.0)
-            refreshStorageAndClips()
-            AppToast.show(this, "$deleted vídeo(s) apagado(s) (${"%.1f".format(ptBr, freedMb)} MB liberados).")
+            lifecycleScope.launch {
+                val (deleted, freedBytes) = withContext(Dispatchers.IO) {
+                    companionService?.dashcamEngine?.deleteAllClipsSafely()
+                        ?: mgr.deleteAllClips()
+                }
+                val freedMb = freedBytes / (1024.0 * 1024.0)
+                refreshStorageAndClips()
+                AppToast.show(this@SentryActivity, "$deleted vídeo(s) apagado(s) (${"%.1f".format(ptBr, freedMb)} MB liberados).")
+            }
         }
     }
 
@@ -1327,18 +1341,22 @@ class SentryActivity : AppCompatActivity() {
             pill.setOnClickListener {
                 clipFilter = idx
                 updateFilterPills()
-                renderClipsList(activeManager().listClips())
+                renderClipsList(cachedClips)
             }
         }
         binding.btnRefreshClips.setOnClickListener { refreshStorageAndClips() }
         binding.btnPruneLoops.setOnClickListener {
-            val pruned = activeManager().pruneOldClips()
-            refreshStorageAndClips()
-            AppToast.show(
-                this,
-                if (pruned > 0) "$pruned clipe(s) de loop removido(s) (protegidos mantidos)."
-                else "Dentro da quota (${formatQuotaLabel(prefs.dashcamMaxStorageMb)})."
-            )
+            lifecycleScope.launch {
+                val pruned = withContext(Dispatchers.IO) {
+                    activeManager().pruneOldClips()
+                }
+                refreshStorageAndClips()
+                AppToast.show(
+                    this@SentryActivity,
+                    if (pruned > 0) "$pruned clipe(s) de loop removido(s) (protegidos mantidos)."
+                    else "Dentro da quota (${formatQuotaLabel(prefs.dashcamMaxStorageMb)})."
+                )
+            }
         }
 
         binding.btnPlayerPlayPause.setOnClickListener {
@@ -1398,12 +1416,18 @@ class SentryActivity : AppCompatActivity() {
                 AppToast.show(this, "Este clipe já está protegido.")
                 return@setOnClickListener
             }
-            val promoted = activeManager().promoteClipToSentry(File(clip.path), label = "protected")
-            if (promoted != null) {
-                AppToast.show(this, "Protegido: ${promoted.name}")
-                refreshStorageAndClips()
-            } else {
-                AppToast.show(this, "Erro ao proteger clipe.")
+            binding.btnClipProtect.isEnabled = false
+            lifecycleScope.launch {
+                val promoted = withContext(Dispatchers.IO) {
+                    activeManager().promoteClipToSentry(File(clip.path), label = "protected")
+                }
+                binding.btnClipProtect.isEnabled = true
+                if (promoted != null) {
+                    AppToast.show(this@SentryActivity, "Protegido: ${promoted.name}")
+                    refreshStorageAndClips()
+                } else {
+                    AppToast.show(this@SentryActivity, "Erro ao proteger clipe.")
+                }
             }
         }
         binding.btnClipShare.setOnClickListener { shareSelectedClip() }
@@ -1466,38 +1490,48 @@ class SentryActivity : AppCompatActivity() {
             negativeText = "Cancelar",
             destructive = true
         ) {
-            if (activeManager().deleteClip(clip.path)) {
-                clearPlayer()
-                AppToast.show(this, "Gravação excluída.")
-                refreshStorageAndClips()
-            } else {
-                AppToast.show(this, "Erro ao excluir gravação.")
+            lifecycleScope.launch {
+                val deleted = withContext(Dispatchers.IO) {
+                    activeManager().deleteClip(clip.path)
+                }
+                if (deleted) {
+                    clearPlayer()
+                    AppToast.show(this@SentryActivity, "Gravação excluída.")
+                    refreshStorageAndClips()
+                } else {
+                    AppToast.show(this@SentryActivity, "Erro ao excluir gravação.")
+                }
             }
         }
     }
 
     private fun refreshStorageAndClips() {
-        val mgr = activeManager()
-        val clips = mgr.listClips()
-        cachedClipsCount = clips.size
-        val invalidCount = clips.count { !it.isValidMp4 }
-        val usedMb = mgr.totalStorageBytes() / (1024.0 * 1024.0)
-        val quota = prefs.dashcamMaxStorageMb
-        val pct = ((usedMb / quota.coerceAtLeast(1)) * 100.0).roundToInt().coerceIn(0, 100)
-        val overFlag = if (usedMb > quota) " ⚠" else ""
-        val invalidNote = if (invalidCount > 0) " · $invalidCount inválido(s)" else ""
+        refreshClipsJob?.cancel()
+        refreshClipsJob = lifecycleScope.launch {
+            val mgr = activeManager()
+            val clips = withContext(Dispatchers.IO) { mgr.listClips() }
+            if (isFinishing || isDestroyed) return@launch
+            cachedClips = clips
+            cachedClipsCount = clips.size
+            val invalidCount = clips.count { !it.isValidMp4 }
+            val usedMb = clips.sumOf { it.sizeBytes } / (1024.0 * 1024.0)
+            val quota = prefs.dashcamMaxStorageMb
+            val pct = ((usedMb / quota.coerceAtLeast(1)) * 100.0).roundToInt().coerceIn(0, 100)
+            val overFlag = if (usedMb > quota) " ⚠" else ""
+            val invalidNote = if (invalidCount > 0) " · $invalidCount inválido(s)" else ""
 
-        binding.pbStorageUsage.progress = pct
-        binding.tvStorageSummary.text =
-            "${"%.1f".format(ptBr, usedMb)} / $quota MB$overFlag · Seg. ${prefs.dashcamSegmentMinutes} min"
-        binding.btnSentryQuickClips.text = "Abrir gravações (${clips.size})"
-        binding.btnViewRecordings.text = if (clips.isNotEmpty()) "Gravações (${clips.size})" else getString(R.string.sentry_tab_recordings)
-        binding.tvLibraryHeader.text = "Gravações (${clips.size})"
-        binding.tvLibraryStorage.text = "Uso: ${"%.1f".format(ptBr, usedMb)} / $quota MB$overFlag$invalidNote"
-        updateDrawerToggleButton()
+            binding.pbStorageUsage.progress = pct
+            binding.tvStorageSummary.text =
+                "${"%.1f".format(ptBr, usedMb)} / $quota MB$overFlag · Seg. ${prefs.dashcamSegmentMinutes} min"
+            binding.btnSentryQuickClips.text = "Abrir gravações (${clips.size})"
+            binding.btnViewRecordings.text = if (clips.isNotEmpty()) "Gravações (${clips.size})" else getString(R.string.sentry_tab_recordings)
+            binding.tvLibraryHeader.text = "Gravações (${clips.size})"
+            binding.tvLibraryStorage.text = "Uso: ${"%.1f".format(ptBr, usedMb)} / $quota MB$overFlag$invalidNote"
+            updateDrawerToggleButton()
 
-        updateFilterPills()
-        renderClipsList(clips)
+            updateFilterPills()
+            renderClipsList(clips)
+        }
     }
 
     private fun updateFilterPills() {
@@ -1684,35 +1718,50 @@ class SentryActivity : AppCompatActivity() {
                 showActions = true,
                 retryLabel = getString(R.string.sentry_player_retry)
             )
-            renderClipsList(activeManager().listClips())
+            renderClipsList(cachedClips)
             return
         }
 
         if (autoPlay) {
             startMediaPlayer(clip, forcePlay = forcePlay)
         }
-        renderClipsList(activeManager().listClips())
+        renderClipsList(cachedClips)
     }
 
     private fun startMediaPlayer(clip: ClipItem, forcePlay: Boolean) {
         val file = File(clip.path)
         if (!forcePlay) {
-            val info = Mp4Validator.inspect(file)
-            if (!info.isValid) {
-                lastClipHadValidationFailure = true
-                showPlayerState(
-                    message = "Gravação inválida ou legado não suportado.",
-                    detail = "${info.reason.ifBlank { "cabeçalho MP4 ausente/corrompido" }} · ${clip.formattedSize()}",
-                    loading = false,
-                    showActions = true,
-                    retryLabel = getString(R.string.sentry_player_force_try)
-                )
-                return
+            showPlayerState(
+                message = "Validando gravação…",
+                detail = clip.name,
+                loading = true,
+                showActions = false
+            )
+            val requestedPath = clip.path
+            lifecycleScope.launch {
+                val info = withContext(Dispatchers.IO) { Mp4Validator.inspect(file) }
+                if (isFinishing || isDestroyed || selectedClip?.path != requestedPath) return@launch
+                if (!info.isValid) {
+                    lastClipHadValidationFailure = true
+                    showPlayerState(
+                        message = "Gravação inválida ou legado não suportado.",
+                        detail = "${info.reason.ifBlank { "cabeçalho MP4 ausente/corrompido" }} · ${clip.formattedSize()}",
+                        loading = false,
+                        showActions = true,
+                        retryLabel = getString(R.string.sentry_player_force_try)
+                    )
+                    return@launch
+                }
+                clipHasAudioTrack = info.hasAudio
+                updateMuteButtonUi()
+                startMediaPlayerValidated(clip, file, forcePlay = false)
             }
-            clipHasAudioTrack = info.hasAudio
-            updateMuteButtonUi()
+            return
         }
+        startMediaPlayerValidated(clip, file, forcePlay = true)
+    }
 
+    private fun startMediaPlayerValidated(clip: ClipItem, file: File, forcePlay: Boolean) {
         val surface = playerSurface
         if (surface == null) {
             if (!binding.tvClipPlayer.isAvailable) {
@@ -1920,9 +1969,15 @@ class SentryActivity : AppCompatActivity() {
             runCatching { mp.setOnErrorListener(null) }
             runCatching { mp.setOnInfoListener(null) }
             runCatching { mp.setOnVideoSizeChangedListener(null) }
-            runCatching { if (mp.isPlaying) mp.stop() }
-            runCatching { mp.reset() }
-            runCatching { mp.release() }
+            // Offload potentially blocking stop/reset/release from the UI thread.
+            Thread({
+                runCatching { if (mp.isPlaying) mp.stop() }
+                runCatching { mp.reset() }
+                runCatching { mp.release() }
+            }, "SentryPlayerRelease").apply {
+                isDaemon = true
+                start()
+            }
         }
         abandonPlaybackAudioFocus()
         updatePlayPauseButton()
@@ -1955,7 +2010,7 @@ class SentryActivity : AppCompatActivity() {
     private fun togglePlayPause() {
         val clip = selectedClip
         if (clip == null) {
-            val first = activeManager().listClips().firstOrNull()
+            val first = cachedClips.firstOrNull()
             if (first != null) {
                 setDrawer(DrawerKind.NONE)
                 selectAndLoadClip(first, autoPlay = true)
@@ -2045,7 +2100,8 @@ class SentryActivity : AppCompatActivity() {
         if (!clipHasAudioTrack || playerMuted) return
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                // Unified AUDIOFOCUS_GAIN policy matching mobile ClipPlayerActivity.
+                val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                     .setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -2061,7 +2117,7 @@ class SentryActivity : AppCompatActivity() {
                 audioManager.requestAudioFocus(
                     audioFocusListener,
                     AudioManager.STREAM_MUSIC,
-                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                    AudioManager.AUDIOFOCUS_GAIN
                 )
             }
         }

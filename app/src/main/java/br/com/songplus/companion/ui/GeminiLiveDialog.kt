@@ -32,6 +32,8 @@ import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.VehicleSnapshot
 import br.com.songplus.companion.databinding.DialogGeminiLiveBinding
 import br.com.songplus.companion.mcp.McpAuditEntry
+import br.com.songplus.companion.mcp.McpToolDefinition
+import br.com.songplus.companion.mcp.SongPlusMcpTools
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -143,7 +145,8 @@ object GeminiLiveDialog {
             entries = emptyList(),
             totalToolCount = manager.mcpToolCount,
             searchChips = emptyList(),
-            googleSearchEnabled = manager.isGoogleSearchEnabled
+            googleSearchEnabled = manager.isGoogleSearchEnabled,
+            registeredTools = manager.mcpTools
         )
 
         jobs += activity.lifecycleScope.launch {
@@ -205,7 +208,8 @@ object GeminiLiveDialog {
 
         jobs += activity.lifecycleScope.launch {
             manager.transcript.collectLatest { items ->
-                val latestAssistant = items.lastOrNull { it.role == "assistant" }?.text?.trim().orEmpty()
+                val recentAssistant = items.filter { it.role == "assistant" }.takeLast(2)
+                val latestAssistant = recentAssistant.lastOrNull()?.text?.trim().orEmpty()
                 val latestUser = items.lastOrNull { it.role == "user" }?.text?.trim().orEmpty()
 
                 if (latestAssistant.isNotEmpty()) {
@@ -228,10 +232,11 @@ object GeminiLiveDialog {
                     binding.tvLiveHeroCaption.text = buildHighlightedCaption("“Como posso ajudar você e o Song Plus agora?”")
                 }
 
-                if (latestUser.isNotEmpty()) {
-                    binding.tvLiveUserCaption.text = "Você: “$latestUser”"
-                } else {
-                    binding.tvLiveUserCaption.text = "Fale naturalmente — pergunte qualquer coisa ou peça ações no carro sem tocar na tela."
+                val prevAssistant = if (recentAssistant.size >= 2) recentAssistant.first().text.trim() else ""
+                binding.tvLiveUserCaption.text = when {
+                    latestUser.isNotEmpty() -> "Você: “$latestUser”"
+                    prevAssistant.isNotEmpty() -> "Anterior: “${prevAssistant.take(90)}”"
+                    else -> "Fale naturalmente — pergunte qualquer coisa ou peça ações no carro sem tocar na tela."
                 }
             }
         }
@@ -248,7 +253,8 @@ object GeminiLiveDialog {
                     entries = sessionEntries.take(4),
                     totalToolCount = manager.mcpToolCount,
                     searchChips = searchChips.take(2),
-                    googleSearchEnabled = manager.isGoogleSearchEnabled
+                    googleSearchEnabled = manager.isGoogleSearchEnabled,
+                    registeredTools = manager.mcpTools
                 )
             }
         }
@@ -333,7 +339,7 @@ object GeminiLiveDialog {
         driverName: String,
         clockTemp: String,
         chips: List<McpAuditEntry>,
-        totalToolsCount: Int = 16
+        totalToolsCount: Int = SongPlusMcpTools.CANONICAL_TOOL_COUNT
     ) {
         binding.tvLiveGreeting.text = "Olá, $driverName"
         binding.tvLiveClockTemp.text = clockTemp
@@ -375,7 +381,10 @@ object GeminiLiveDialog {
         val accentColor = when (st) {
             GeminiLiveState.Listening -> COLOR_MINT
             GeminiLiveState.Speaking -> COLOR_AURORA
-            GeminiLiveState.Thinking, is GeminiLiveState.ToolExecuting, GeminiLiveState.Connecting -> COLOR_AMBER
+            GeminiLiveState.Thinking,
+            is GeminiLiveState.ToolExecuting,
+            GeminiLiveState.Connecting,
+            is GeminiLiveState.Reconnecting -> COLOR_AMBER
             is GeminiLiveState.Error, is GeminiLiveState.FallbackOffline -> COLOR_CORAL
             GeminiLiveState.Idle -> COLOR_MUTED
         }
@@ -418,8 +427,10 @@ object GeminiLiveDialog {
         val waveMode = when (st) {
             GeminiLiveState.Listening -> HorizonWaveView.WaveMode.LISTENING
             GeminiLiveState.Speaking -> HorizonWaveView.WaveMode.SPEAKING
-            GeminiLiveState.Connecting, GeminiLiveState.Thinking, is GeminiLiveState.ToolExecuting ->
-                HorizonWaveView.WaveMode.THINKING
+            GeminiLiveState.Connecting,
+            is GeminiLiveState.Reconnecting,
+            GeminiLiveState.Thinking,
+            is GeminiLiveState.ToolExecuting -> HorizonWaveView.WaveMode.THINKING
             is GeminiLiveState.Error, is GeminiLiveState.FallbackOffline -> HorizonWaveView.WaveMode.ERROR
             GeminiLiveState.Idle -> HorizonWaveView.WaveMode.CALM
         }
@@ -442,7 +453,8 @@ object GeminiLiveDialog {
         entries: List<McpAuditEntry>,
         totalToolCount: Int,
         searchChips: List<GeminiWebSearchChip> = emptyList(),
-        googleSearchEnabled: Boolean = true
+        googleSearchEnabled: Boolean = true,
+        registeredTools: List<McpToolDefinition> = emptyList()
     ) {
         val ctx = container.context
         val density = ctx.resources.displayMetrics.density
@@ -472,7 +484,7 @@ object GeminiLiveDialog {
         }
 
         entries.forEachIndexed { idx, entry ->
-            val label = formatChipLabel(entry)
+            val label = formatChipLabel(entry, registeredTools)
             val (borderColor, textColor) = when {
                 !entry.success -> COLOR_BORDER_CORAL to COLOR_CORAL
                 idx % 2 == 0 -> COLOR_BORDER_AURORA to COLOR_AURORA
@@ -536,27 +548,15 @@ object GeminiLiveDialog {
             }
         }
 
-    private fun formatChipLabel(entry: McpAuditEntry): String {
+    private fun formatChipLabel(
+        entry: McpAuditEntry,
+        registeredTools: List<McpToolDefinition> = emptyList()
+    ): String {
         val rawSummary = entry.resultSummary.trim()
         if (rawSummary.isNotEmpty() && rawSummary.length <= 26) {
             return rawSummary
         }
-        val friendlyTool = when (entry.toolName) {
-            "vehicle_get_status" -> "Status"
-            "vehicle_get_autonomy" -> "Autonomia"
-            "climate_control" -> "Clima"
-            "seats_control" -> "Bancos"
-            "windows_control" -> "Vidros"
-            "doors_control" -> "Portas"
-            "trunk_control" -> "Porta-malas"
-            "sunroof_control" -> "Teto solar"
-            "drive_mode_control" -> "Modo condução"
-            "waze_navigate" -> "Waze"
-            "waze_get_trip_briefing" -> "Rota + Autonomia"
-            "proactive_trip_mode" -> "Modo proativo"
-            "youtube_search_music" -> "YouTube"
-            else -> entry.toolName.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
-        }
+        val friendlyTool = SongPlusMcpTools.displayLabelFor(entry.toolName, registeredTools)
         return if (rawSummary.isNotEmpty()) {
             "$friendlyTool · ${rawSummary.take(18).trim()}…"
         } else {

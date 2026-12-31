@@ -168,7 +168,9 @@ class AvmLivePreviewView @JvmOverloads constructor(
 
     private class FrameSlot {
         var buffer: ByteBuffer? = null
+        var yReadSlice: ByteBuffer? = null
         var uvSlice: ByteBuffer? = null
+        var uvReadSlice: ByteBuffer? = null
         var ySize: Int = 0
         var stripW: Int = 0
         var height: Int = 0
@@ -179,17 +181,27 @@ class AvmLivePreviewView @JvmOverloads constructor(
             val buf: ByteBuffer = if (existing == null || existing.capacity() < neededBytes) {
                 ByteBuffer.allocateDirect(neededBytes).order(ByteOrder.nativeOrder()).also {
                     buffer = it
+                    yReadSlice = null
                     uvSlice = null
+                    uvReadSlice = null
                 }
             } else {
                 existing
             }
-            if (uvSlice == null || ySize != yBytes) {
+            if (yReadSlice == null) {
+                val dup = buf.duplicate()
+                dup.position(0)
+                dup.limit(neededBytes)
+                yReadSlice = dup.slice()
+            }
+            if (uvSlice == null || uvReadSlice == null || ySize != yBytes) {
                 ySize = yBytes
                 val dup = buf.duplicate()
                 dup.position(yBytes)
                 dup.limit(neededBytes)
-                uvSlice = dup.slice()
+                val uv = dup.slice()
+                uvSlice = uv
+                uvReadSlice = uv.duplicate()
             }
             return buf
         }
@@ -199,7 +211,9 @@ class AvmLivePreviewView @JvmOverloads constructor(
             height = 0
             camCount = 0
             ySize = 0
+            yReadSlice = null
             uvSlice = null
+            uvReadSlice = null
             buffer = null
         }
     }
@@ -385,8 +399,10 @@ class AvmLivePreviewView @JvmOverloads constructor(
             val height = slot.height
             val camCount = slot.camCount
             val fullBuf = slot.buffer
+            val yReadBuf = slot.yReadSlice ?: fullBuf
             val uvBuf = slot.uvSlice
-            if (stripW <= 0 || height <= 0 || camCount <= 0 || fullBuf == null || uvBuf == null) {
+            val uvReadBuf = slot.uvReadSlice ?: uvBuf
+            if (stripW <= 0 || height <= 0 || camCount <= 0 || fullBuf == null || yReadBuf == null || uvBuf == null || uvReadBuf == null) {
                 return
             }
 
@@ -398,7 +414,7 @@ class AvmLivePreviewView @JvmOverloads constructor(
                 if (!useTileMode) {
                     uploadStrip(fullBuf, uvBuf, stripW, height)
                 } else {
-                    uploadTiles(fullBuf, uvBuf, stripW, height, camCount)
+                    uploadTiles(yReadBuf, uvReadBuf, stripW, height, camCount)
                 }
                 hasUploadedFrame = true
                 trackRenderFps()
@@ -493,8 +509,8 @@ class AvmLivePreviewView @JvmOverloads constructor(
         }
 
         private fun uploadTiles(
-            fullBuf: ByteBuffer,
-            uvBuf: ByteBuffer,
+            yRead: ByteBuffer,
+            uvRead: ByteBuffer,
             stripW: Int,
             height: Int,
             camCount: Int
@@ -510,8 +526,6 @@ class AvmLivePreviewView @JvmOverloads constructor(
                 ?: ByteBuffer.allocateDirect(uvTileBytes).order(ByteOrder.nativeOrder()).also { tileUvBuf = it }
             val scratch = rowScratch?.takeIf { it.size >= camW } ?: ByteArray(camW).also { rowScratch = it }
 
-            val yRead = fullBuf.duplicate()
-            val uvRead = uvBuf.duplicate()
             val count = minOf(4, camCount)
 
             for (camIdx in 0 until count) {

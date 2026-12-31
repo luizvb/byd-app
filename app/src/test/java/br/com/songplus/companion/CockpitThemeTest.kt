@@ -126,7 +126,7 @@ class CockpitThemeTest {
     }
 
     @Test
-    fun oceanThemeKeepsSamePageAndWidgetsForPAndD() {
+    fun oceanThemeShowsOfflineStatusAndDoesNotMutateGearOnWidgetContextSwitch() {
         val oceanActivity = Robolectric.buildActivity(LauncherActivity::class.java).setup().get()
         val parkedOverlay = oceanActivity.findViewById<View>(R.id.oceanParkedOverlay)
         val roadOverlay = oceanActivity.findViewById<View>(R.id.oceanRoadOverlay)
@@ -134,14 +134,14 @@ class CockpitThemeTest {
         val ytCard = oceanActivity.findViewById<View>(R.id.cardOceanYouTubeWidget)
         val gearBadge = oceanActivity.findViewById<TextView>(R.id.btnOceanParkedGearStatus)
 
-        // Starts in P -> Unified Cockpit visible, old Road overlay hidden, both home widgets visible
+        // Starts in P without live telemetry -> parked cockpit visible, road overlay hidden, honest Offline badge
         assertEquals(View.VISIBLE, parkedOverlay.visibility)
         assertEquals(View.GONE, roadOverlay.visibility)
         assertEquals(View.VISIBLE, wazeCard.visibility)
         assertEquals(View.VISIBLE, ytCard.visibility)
-        assertEquals("P · Widgets", gearBadge.text.toString())
+        assertEquals("P · Offline", gearBadge.text.toString())
 
-        // Shift to D via DRIVING context -> SAME page & widgets remain visible, gear badge reflects D
+        // Switching to DRIVING widget context must NOT fabricate D gear in activeStateStore
         oceanActivity.findViewById<View>(R.id.btnOceanNavWidgets).performClick()
         oceanActivity.findViewById<View>(R.id.tabDriving).performClick()
         oceanActivity.findViewById<View>(R.id.btnOceanNavCockpit).performClick()
@@ -150,7 +150,7 @@ class CockpitThemeTest {
         assertEquals(View.GONE, roadOverlay.visibility)
         assertEquals(View.VISIBLE, wazeCard.visibility)
         assertEquals(View.VISIBLE, ytCard.visibility)
-        assertEquals("D · Widgets", gearBadge.text.toString())
+        assertEquals("P · Offline", gearBadge.text.toString())
 
         // Hiding widgets persists and updates visibility immediately on resume
         prefs.oceanShowWazeWidget = false

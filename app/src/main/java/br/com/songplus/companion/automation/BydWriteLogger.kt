@@ -5,7 +5,9 @@ import br.com.songplus.companion.BuildConfig
 import br.com.songplus.companion.data.AppPrefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -13,12 +15,15 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicInteger
 
 data class BydWriteLogEntry(
     val timestampMs: Long,
@@ -137,7 +142,8 @@ data class BydWriteLogEntry(
  * in a bounded in-memory ring buffer for Diagnostics, and optionally POSTs batches asynchronously
  * to a Google Apps Script Web App (`doPost`) that appends rows to a Google Sheet.
  *
- * All network I/O runs on [Dispatchers.IO] so vehicle buttons are never blocked or delayed.
+ * All network I/O and normal disk persistence run on [Dispatchers.IO] with atomic writes
+ * (`tmp` + `fsync` + `renameTo`) and debounced batching so vehicle buttons are never blocked.
  */
 class BydWriteLogger(
     private val prefs: AppPrefs,
@@ -148,6 +154,11 @@ class BydWriteLogger(
         const val MAX_PENDING_ENTRIES = 150
         private const val CONNECT_TIMEOUT_MS = 6_000
         private const val READ_TIMEOUT_MS = 15_000
+        private const val FLUSH_DEBOUNCE_MS = 3_000L
+
+        @Volatile
+        var lastRedirectWarning: String? = null
+            internal set
 
         /**
          * Builds the JSON payload sent to Google Apps Script.
@@ -165,11 +176,40 @@ class BydWriteLogger(
             }.toString()
         }
 
+        private fun writeFileAtomically(file: File, content: String) {
+            val parent = file.parentFile ?: File(".")
+            parent.mkdirs()
+            val tmp = File(parent, "${file.name}.tmp")
+            try {
+                FileOutputStream(tmp).use { fos ->
+                    fos.write(content.toByteArray(Charsets.UTF_8))
+                    fos.flush()
+                    runCatching { fos.fd.sync() }
+                }
+                if (!tmp.renameTo(file)) {
+                    file.writeText(content, Charsets.UTF_8)
+                    tmp.delete()
+                }
+            } catch (t: Throwable) {
+                runCatching { tmp.delete() }
+                throw t
+            }
+        }
+
         /**
          * Posts JSON to a Google Apps Script Web App URL, handling the standard `302 Found`
          * redirect from `script.google.com` to `script.googleusercontent.com` via `GET`.
+         *
+         * When [treatEcho5xxAsAccepted] is `true` (default, required for Apps Script because
+         * `doPost()` already executed before the 302), HTTP 5xx or read timeout on the echo GET
+         * returns `200 to "redirect_ok"` to prevent duplicate rows while recording [lastRedirectWarning].
+         * Non-timeout network/TLS exceptions are surfaced to the caller.
          */
-        fun postJsonFollowRedirect(urlStr: String, jsonBody: String): Pair<Int, String> {
+        fun postJsonFollowRedirect(
+            urlStr: String,
+            jsonBody: String,
+            treatEcho5xxAsAccepted: Boolean = true
+        ): Pair<Int, String> {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 instanceFollowRedirects = false
@@ -191,7 +231,7 @@ class BydWriteLogger(
             }
 
             if (code in setOf(301, 302, 303, 307, 308) && location.isNotBlank()) {
-                return runCatching {
+                return try {
                     val echoConn = (URL(location).openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
                         instanceFollowRedirects = true
@@ -203,17 +243,26 @@ class BydWriteLogger(
                         val ec = echoConn.responseCode
                         val es = if (ec in 200..299) echoConn.inputStream else echoConn.errorStream
                         val eb = es?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                        // Apps Script executes doPost() BEFORE issuing the 302 redirect;
-                        // a transient 5xx on the echo GET must not trigger a duplicate POST.
-                        if (ec >= 500) 200 to "redirect_ok" else ec to eb
+                        if (ec >= 500 && treatEcho5xxAsAccepted) {
+                            lastRedirectWarning = "Echo GET após redirect retornou HTTP $ec (POST não repetido para evitar duplicata)"
+                            200 to "redirect_ok"
+                        } else {
+                            if (ec in 200..299) lastRedirectWarning = null
+                            ec to eb
+                        }
                     } finally {
                         echoConn.disconnect()
                     }
-                }.getOrElse {
-                    // Apps Script executes doPost() BEFORE issuing the 302 redirect.
-                    200 to "redirect_ok"
+                } catch (timeout: SocketTimeoutException) {
+                    if (treatEcho5xxAsAccepted) {
+                        lastRedirectWarning = "Timeout no echo GET após redirect (POST não repetido para evitar duplicata)"
+                        200 to "redirect_ok"
+                    } else {
+                        throw timeout
+                    }
                 }
             }
+            if (code in 200..299) lastRedirectWarning = null
             return code to body
         }
     }
@@ -223,7 +272,13 @@ class BydWriteLogger(
     private val pendingQueue = ArrayDeque<BydWriteLogEntry>(MAX_PENDING_ENTRIES)
     private val throttleTimestamps = mutableMapOf<String, Long>()
     private val flushMutex = Mutex()
+    private val persistMutex = Mutex()
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var debouncedFlushJob: Job? = null
+
+    @Volatile
+    private var persistJob: Job? = null
+    private val sentCounter = AtomicInteger(0)
 
     @Volatile
     private var persistenceFile: File? = null
@@ -231,9 +286,8 @@ class BydWriteLogger(
     @Volatile
     private var crashHandlerInstalled: Boolean = false
 
-    @Volatile
-    var sentCount: Int = 0
-        private set
+    val sentCount: Int
+        get() = sentCounter.get()
 
     @Volatile
     var lastError: String? = null
@@ -308,27 +362,64 @@ class BydWriteLogger(
                     finalAccepted = false,
                     notes = "thread=${thread.name}"
                 )
+                val file: File?
+                val json: String?
                 synchronized(lock) {
                     if (pendingQueue.size >= MAX_PENDING_ENTRIES) pendingQueue.removeFirst()
                     pendingQueue.addLast(entry)
-                    persistQueueLocked()
+                    file = persistenceFile
+                    json = if (file != null) serializePendingLocked() else null
+                }
+                if (file != null && json != null) {
+                    runCatching { writeFileAtomically(file, json) }
                 }
             }
             prev?.uncaughtException(thread, throwable)
         }
     }
 
-    private fun persistQueueLocked() {
+    private fun serializePendingLocked(): String {
+        if (pendingQueue.isEmpty()) return ""
+        val arr = JSONArray()
+        pendingQueue.forEach { arr.put(it.toJson()) }
+        return arr.toString()
+    }
+
+    private suspend fun persistCurrentQueueAtomic() {
         val file = persistenceFile ?: return
-        runCatching {
-            if (pendingQueue.isEmpty()) {
-                if (file.exists()) file.delete()
-                return
+        persistMutex.withLock {
+            val serialized = synchronized(lock) { serializePendingLocked() }
+            runCatching {
+                if (serialized.isEmpty()) {
+                    if (file.exists()) file.delete()
+                    val tmp = File(file.parentFile ?: File("."), "${file.name}.tmp")
+                    if (tmp.exists()) tmp.delete()
+                } else {
+                    writeFileAtomically(file, serialized)
+                }
             }
-            val arr = JSONArray()
-            pendingQueue.forEach { arr.put(it.toJson()) }
-            file.parentFile?.mkdirs()
-            file.writeText(arr.toString(), Charsets.UTF_8)
+        }
+    }
+
+    private fun schedulePersistAsync() {
+        if (persistenceFile == null) return
+        persistJob = ioScope.launch { persistCurrentQueueAtomic() }
+    }
+
+    /** Awaits any queued background disk persistence write (useful before shutdown or in tests). */
+    suspend fun awaitPendingPersist() {
+        persistJob?.join()
+        persistCurrentQueueAtomic()
+    }
+
+    private fun scheduleDebouncedFlush() {
+        if (!isRemoteEnabled()) return
+        synchronized(lock) {
+            debouncedFlushJob?.cancel()
+            debouncedFlushJob = ioScope.launch {
+                delay(FLUSH_DEBOUNCE_MS)
+                flushPending()
+            }
         }
     }
 
@@ -375,22 +466,25 @@ class BydWriteLogger(
     }
 
     fun record(entry: BydWriteLogEntry) {
+        var shouldPersist = false
         synchronized(lock) {
             if (ringBuffer.size >= MAX_RING_ENTRIES) ringBuffer.removeFirst()
             ringBuffer.addLast(entry)
             if (isRemoteEnabled()) {
                 if (pendingQueue.size >= MAX_PENDING_ENTRIES) pendingQueue.removeFirst()
                 pendingQueue.addLast(entry)
-                persistQueueLocked()
+                shouldPersist = true
             }
         }
-        if (isRemoteEnabled()) {
-            ioScope.launch { flushPending() }
+        if (shouldPersist) {
+            schedulePersistAsync()
+            scheduleDebouncedFlush()
         }
     }
 
     fun recordAll(entries: List<BydWriteLogEntry>) {
         if (entries.isEmpty()) return
+        var shouldPersist = false
         synchronized(lock) {
             entries.forEach { entry ->
                 if (ringBuffer.size >= MAX_RING_ENTRIES) ringBuffer.removeFirst()
@@ -398,12 +492,13 @@ class BydWriteLogger(
                 if (isRemoteEnabled()) {
                     if (pendingQueue.size >= MAX_PENDING_ENTRIES) pendingQueue.removeFirst()
                     pendingQueue.addLast(entry)
+                    shouldPersist = true
                 }
             }
-            if (isRemoteEnabled()) persistQueueLocked()
         }
-        if (isRemoteEnabled()) {
-            ioScope.launch { flushPending() }
+        if (shouldPersist) {
+            schedulePersistAsync()
+            scheduleDebouncedFlush()
         }
     }
 
@@ -415,12 +510,15 @@ class BydWriteLogger(
 
     fun clearLocal() {
         synchronized(lock) {
+            debouncedFlushJob?.cancel()
+            debouncedFlushJob = null
             ringBuffer.clear()
             pendingQueue.clear()
             throttleTimestamps.clear()
-            persistQueueLocked()
         }
         lastError = null
+        lastRedirectWarning = null
+        schedulePersistAsync()
     }
 
     fun formatRecentReport(limit: Int = 20): String {
@@ -436,7 +534,8 @@ class BydWriteLogger(
             else -> "Ativo"
         }
         val err = lastError?.let { " · Erro: $it" }.orEmpty()
-        return "$remoteState · Local: ${recentEntries(MAX_RING_ENTRIES).size} · Fila: ${pendingCount()} · Enviados: $sentCount$err"
+        val warn = lastRedirectWarning?.let { " · Aviso: $it" }.orEmpty()
+        return "$remoteState · Local: ${recentEntries(MAX_RING_ENTRIES).size} · Fila: ${pendingCount()} · Enviados: $sentCount$err$warn"
     }
 
     suspend fun flushPending(): Result<Int> = withContext(Dispatchers.IO) {
@@ -461,9 +560,9 @@ class BydWriteLogger(
                             repeat(minOf(snapshot.size, pendingQueue.size)) {
                                 pendingQueue.removeFirst()
                             }
-                            persistQueueLocked()
                         }
-                        sentCount += snapshot.size
+                        persistCurrentQueueAtomic()
+                        sentCounter.addAndGet(snapshot.size)
                         lastSentAtMs = System.currentTimeMillis()
                         lastError = null
                         Result.success(snapshot.size)
@@ -509,7 +608,7 @@ class BydWriteLogger(
                 lastError = msg
                 error(msg)
             }
-            sentCount += 1
+            sentCounter.incrementAndGet()
             lastSentAtMs = System.currentTimeMillis()
             lastError = null
             "Ping enviado com sucesso (HTTP $code)!"

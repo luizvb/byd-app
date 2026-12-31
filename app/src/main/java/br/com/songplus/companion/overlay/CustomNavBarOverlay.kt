@@ -283,13 +283,14 @@ class CustomNavBarOverlay(
         val collapseBtn = LinearLayout(context).apply {
             gravity = Gravity.CENTER
             orientation = LinearLayout.VERTICAL
-            minimumWidth = dp(34)
+            minimumWidth = dp(48)
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_nav_collapse)
                 setColorFilter(p.onSurfaceVariant)
-            }, LinearLayout.LayoutParams(dp(18), dp(18)))
+            }, LinearLayout.LayoutParams(dp(20), dp(20)))
             attachPressFeedback(this)
             setOnClickListener {
+                it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                 hideAppDrawer()
                 isCollapsed = true
                 val cb = callbacks ?: return@setOnClickListener
@@ -298,7 +299,7 @@ class CustomNavBarOverlay(
         }
         bar.addView(
             collapseBtn,
-            LinearLayout.LayoutParams(dp(36), ViewGroup.LayoutParams.MATCH_PARENT).apply {
+            LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.MATCH_PARENT).apply {
                 marginStart = dp(2)
             }
         )
@@ -319,7 +320,8 @@ class CustomNavBarOverlay(
         val pill = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            minimumHeight = dp(40)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
             background = GradientDrawable().apply {
                 setColor(p.modalBg)
                 cornerRadius = dp(999).toFloat()
@@ -328,16 +330,17 @@ class CustomNavBarOverlay(
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_nav_expand)
                 setColorFilter(p.cyan)
-            }, LinearLayout.LayoutParams(dp(16), dp(16)))
+            }, LinearLayout.LayoutParams(dp(18), dp(18)))
             addView(TextView(context).apply {
                 text = "Barra"
                 setTextColor(p.onSurface)
-                textSize = 11f
+                textSize = 12f
                 typeface = HmiFonts.SANS_BOLD
-                setPadding(dp(4), 0, 0, 0)
+                setPadding(dp(5), 0, 0, 0)
             })
             attachPressFeedback(this)
             setOnClickListener {
+                it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                 isCollapsed = false
                 val cb = callbacks ?: return@setOnClickListener
                 showOrUpdate(cb)
@@ -353,7 +356,7 @@ class CustomNavBarOverlay(
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.BOTTOM or Gravity.END
+            gravity = Gravity.BOTTOM or Gravity.START
             x = dp(16)
             y = dp(8)
         }
@@ -368,7 +371,7 @@ class CustomNavBarOverlay(
     @SuppressLint("ClickableViewAccessibility")
     private fun buildNavButtonView(p: HmiPalette, btn: NavBarButton, showLabels: Boolean): View {
         val iconRes = iconForType(btn.type)
-        val iconSize = if (showLabels) dp(20) else dp(23)
+        val iconSize = if (showLabels) dp(22) else dp(24)
 
         val iconView = ImageView(context).apply {
             setImageResource(iconRes)
@@ -379,7 +382,7 @@ class CustomNavBarOverlay(
         val labelView = if (showLabels) {
             TextView(context).apply {
                 text = btn.label.ifBlank { btn.type.defaultLabel }
-                textSize = 9.5f
+                textSize = 11f
                 typeface = HmiFonts.SANS_MEDIUM
                 fontFeatureSettings = "tnum"
                 setTextColor(p.onSurfaceVariant)
@@ -392,7 +395,8 @@ class CustomNavBarOverlay(
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(3), dp(3), dp(3), dp(3))
+            minimumWidth = dp(48)
+            setPadding(dp(4), dp(3), dp(4), dp(3))
             addView(iconView, LinearLayout.LayoutParams(iconSize, iconSize))
             if (labelView != null) {
                 addView(
@@ -404,9 +408,13 @@ class CustomNavBarOverlay(
                 )
             }
             attachPressFeedback(this)
-            setOnClickListener { dispatchButtonClick(btn) }
+            setOnClickListener {
+                it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                dispatchButtonClick(btn)
+            }
             if (btn.type == NavBarButtonType.HOME) {
                 setOnLongClickListener {
+                    it.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                     callbacks?.onHomeLongPress()
                     true
                 }

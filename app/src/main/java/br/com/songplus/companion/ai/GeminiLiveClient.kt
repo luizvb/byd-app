@@ -9,7 +9,6 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /**
@@ -119,13 +118,13 @@ object GeminiLiveProtocol {
         return result
     }
 
-    fun buildWebSocketUrl(apiKey: String): String =
-        "$WS_BASE_URL?key=${URLEncoder.encode(apiKey.trim(), "UTF-8")}"
+    fun buildWebSocketUrl(apiKey: String = ""): String = WS_BASE_URL
 
     fun buildSetupMessage(
         config: GeminiLiveConfig,
         systemInstruction: String,
-        functionDeclarations: JSONArray
+        functionDeclarations: JSONArray,
+        resumeHandle: String? = null
     ): String {
         val root = JSONObject().apply {
             put(
@@ -164,6 +163,28 @@ object GeminiLiveProtocol {
                     )
                     put("inputAudioTranscription", JSONObject())
                     put("outputAudioTranscription", JSONObject())
+                    if (config.sessionResumptionEnabled) {
+                        val resumption = JSONObject()
+                        if (!resumeHandle.isNullOrBlank()) {
+                            resumption.put("handle", resumeHandle.trim())
+                        }
+                        put("sessionResumption", resumption)
+                    }
+                    if (config.contextCompressionEnabled) {
+                        put(
+                            "contextWindowCompression",
+                            JSONObject().apply {
+                                put("triggerTokens", config.compressionTriggerTokens.coerceAtLeast(4_000))
+                                put(
+                                    "slidingWindow",
+                                    JSONObject().put(
+                                        "targetTokens",
+                                        config.compressionTargetTokens.coerceIn(2_000, config.compressionTriggerTokens.coerceAtLeast(4_000))
+                                    )
+                                )
+                            }
+                        )
+                    }
                     val toolsArray = JSONArray()
                     if (functionDeclarations.length() > 0) {
                         toolsArray.put(JSONObject().put("functionDeclarations", functionDeclarations))
@@ -184,13 +205,11 @@ object GeminiLiveProtocol {
         put(
             "realtimeInput",
             JSONObject().put(
-                "mediaChunks",
-                JSONArray().put(
-                    JSONObject().apply {
-                        put("mimeType", "audio/pcm;rate=16000")
-                        put("data", pcm16kBase64)
-                    }
-                )
+                "audio",
+                JSONObject().apply {
+                    put("mimeType", "audio/pcm;rate=16000")
+                    put("data", pcm16kBase64)
+                }
             )
         )
     }.toString()
@@ -267,6 +286,8 @@ object GeminiLiveProtocol {
         data object Interrupted : ServerEvent()
         data object TurnComplete : ServerEvent()
         data class ToolCalls(val calls: List<ParsedFunctionCall>) : ServerEvent()
+        data class ToolCallCancellation(val ids: List<String>) : ServerEvent()
+        data class SessionResumptionUpdate(val newHandle: String?, val resumable: Boolean) : ServerEvent()
         data class GoAway(val timeLeft: String) : ServerEvent()
         data class Unknown(val rawType: String) : ServerEvent()
     }
@@ -275,13 +296,45 @@ object GeminiLiveProtocol {
         val obj = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
         val events = mutableListOf<ServerEvent>()
 
-        if (obj.has("setupComplete")) {
+        if (obj.has("setupComplete") || obj.has("setup_complete")) {
             events.add(ServerEvent.SetupComplete)
         }
 
-        val toolCallObj = obj.optJSONObject("toolCall")
+        val resumptionObj = obj.optJSONObject("sessionResumptionUpdate")
+            ?: obj.optJSONObject("session_resumption_update")
+        if (resumptionObj != null) {
+            val handle = resumptionObj.optString("newHandle", "")
+                .ifBlank { resumptionObj.optString("new_handle", "") }
+                .trim()
+                .ifEmpty { null }
+            val resumable = if (resumptionObj.has("resumable")) {
+                resumptionObj.optBoolean("resumable", false)
+            } else {
+                handle != null
+            }
+            events.add(ServerEvent.SessionResumptionUpdate(newHandle = handle, resumable = resumable))
+        }
+
+        val cancelObj = obj.optJSONObject("toolCallCancellation")
+            ?: obj.optJSONObject("tool_call_cancellation")
+        if (cancelObj != null) {
+            val rawIds = cancelObj.optJSONArray("ids")
+            val ids = mutableListOf<String>()
+            if (rawIds != null) {
+                for (i in 0 until rawIds.length()) {
+                    val id = rawIds.optString(i, "").trim()
+                    if (id.isNotEmpty()) ids.add(id)
+                }
+            }
+            if (ids.isNotEmpty()) {
+                events.add(ServerEvent.ToolCallCancellation(ids))
+            }
+        }
+
+        val toolCallObj = obj.optJSONObject("toolCall") ?: obj.optJSONObject("tool_call")
         if (toolCallObj != null) {
             val fnCalls = toolCallObj.optJSONArray("functionCalls")
+                ?: toolCallObj.optJSONArray("function_calls")
             val parsed = mutableListOf<ParsedFunctionCall>()
             if (fnCalls != null) {
                 for (i in 0 until fnCalls.length()) {
@@ -296,21 +349,28 @@ object GeminiLiveProtocol {
             if (parsed.isNotEmpty()) events.add(ServerEvent.ToolCalls(parsed))
         }
 
-        val serverContent = obj.optJSONObject("serverContent")
+        val serverContent = obj.optJSONObject("serverContent") ?: obj.optJSONObject("server_content")
         if (serverContent != null) {
             if (serverContent.optBoolean("interrupted", false)) {
                 events.add(ServerEvent.Interrupted)
             }
-            serverContent.optJSONObject("inputTranscription")?.optString("text", "")
-                ?.takeIf { it.isNotBlank() }
+            val inTrans = serverContent.optJSONObject("inputTranscription")
+                ?: serverContent.optJSONObject("input_transcription")
+            inTrans?.optString("text", "")
+                ?.takeIf { it.isNotEmpty() && it.any { ch -> !ch.isWhitespace() } }
                 ?.let { events.add(ServerEvent.InputTranscript(it)) }
-            serverContent.optJSONObject("outputTranscription")?.optString("text", "")
-                ?.takeIf { it.isNotBlank() }
+            val outTrans = serverContent.optJSONObject("outputTranscription")
+                ?: serverContent.optJSONObject("output_transcription")
+            outTrans?.optString("text", "")
+                ?.takeIf { it.isNotEmpty() && it.any { ch -> !ch.isWhitespace() } }
                 ?.let { events.add(ServerEvent.OutputTranscript(it)) }
 
-            serverContent.optJSONObject("groundingMetadata")?.let { gm ->
+            val gmObj = serverContent.optJSONObject("groundingMetadata")
+                ?: serverContent.optJSONObject("grounding_metadata")
+            gmObj?.let { gm ->
                 val queries = mutableListOf<String>()
                 val rawQueries = gm.optJSONArray("webSearchQueries")
+                    ?: gm.optJSONArray("web_search_queries")
                 if (rawQueries != null) {
                     for (i in 0 until rawQueries.length()) {
                         val q = rawQueries.optString(i, "").trim()
@@ -319,6 +379,7 @@ object GeminiLiveProtocol {
                 }
                 val sources = mutableListOf<GroundingSource>()
                 val chunks = gm.optJSONArray("groundingChunks")
+                    ?: gm.optJSONArray("grounding_chunks")
                 if (chunks != null) {
                     for (i in 0 until chunks.length()) {
                         val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
@@ -336,13 +397,15 @@ object GeminiLiveProtocol {
                 }
             }
 
-            val parts = serverContent.optJSONObject("modelTurn")?.optJSONArray("parts")
+            val modelTurn = serverContent.optJSONObject("modelTurn")
+                ?: serverContent.optJSONObject("model_turn")
+            val parts = modelTurn?.optJSONArray("parts")
             if (parts != null) {
                 for (i in 0 until parts.length()) {
                     val part = parts.optJSONObject(i) ?: continue
-                    val inline = part.optJSONObject("inlineData")
+                    val inline = part.optJSONObject("inlineData") ?: part.optJSONObject("inline_data")
                     if (inline != null) {
-                        val mime = inline.optString("mimeType", "")
+                        val mime = inline.optString("mimeType", "").ifBlank { inline.optString("mime_type", "") }
                         val data = inline.optString("data", "")
                         if (mime.startsWith("audio/") && data.isNotEmpty()) {
                             events.add(ServerEvent.AudioChunk(data))
@@ -354,14 +417,15 @@ object GeminiLiveProtocol {
                     }
                 }
             }
-            if (serverContent.optBoolean("turnComplete", false)) {
+            if (serverContent.optBoolean("turnComplete", false) || serverContent.optBoolean("turn_complete", false)) {
                 events.add(ServerEvent.TurnComplete)
             }
         }
 
-        val goAway = obj.optJSONObject("goAway")
+        val goAway = obj.optJSONObject("goAway") ?: obj.optJSONObject("go_away")
         if (goAway != null) {
-            events.add(ServerEvent.GoAway(goAway.optString("timeLeft", "")))
+            val timeLeft = goAway.optString("timeLeft", "").ifBlank { goAway.optString("time_left", "") }
+            events.add(ServerEvent.GoAway(timeLeft))
         }
 
         if (events.isEmpty()) {
@@ -377,6 +441,7 @@ object GeminiLiveProtocol {
 
 /**
  * Thin OkHttp WebSocket wrapper for Gemini Live `BidiGenerateContent`.
+ * Authenticates via the `x-goog-api-key` handshake header so keys never appear in URLs.
  */
 class GeminiLiveClient(
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
@@ -391,50 +456,62 @@ class GeminiLiveClient(
         fun onFailure(error: Throwable, httpCode: Int?)
     }
 
+    @Volatile
     private var webSocket: WebSocket? = null
 
     fun connect(
         config: GeminiLiveConfig,
         systemInstruction: String,
         functionDeclarations: JSONArray,
-        listener: Listener
+        listener: Listener,
+        resumeHandle: String? = null
     ) {
         disconnect()
         val request = Request.Builder()
-            .url(GeminiLiveProtocol.buildWebSocketUrl(config.apiKey))
+            .url(GeminiLiveProtocol.WS_BASE_URL)
+            .addHeader("x-goog-api-key", config.apiKey.trim())
             .build()
 
-        webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
+        val ws = okHttpClient.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(ws: WebSocket, response: Response) {
+                if (webSocket !== ws) return
                 val setupJson = GeminiLiveProtocol.buildSetupMessage(
                     config = config,
                     systemInstruction = systemInstruction,
-                    functionDeclarations = functionDeclarations
+                    functionDeclarations = functionDeclarations,
+                    resumeHandle = resumeHandle
                 )
-                webSocket.send(setupJson)
+                ws.send(setupJson)
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) {
+            override fun onMessage(ws: WebSocket, text: String) {
+                if (webSocket !== ws) return
                 GeminiLiveProtocol.parseServerMessage(text).forEach { listener.onEvent(it) }
             }
 
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            override fun onMessage(ws: WebSocket, bytes: ByteString) {
+                if (webSocket !== ws) return
                 val text = bytes.utf8()
                 GeminiLiveProtocol.parseServerMessage(text).forEach { listener.onEvent(it) }
             }
 
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                webSocket.close(code, reason)
+            override fun onClosing(ws: WebSocket, code: Int, reason: String) {
+                ws.close(code, reason)
             }
 
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                if (webSocket !== ws) return
+                webSocket = null
                 listener.onClosed(code, reason)
             }
 
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                if (webSocket !== ws) return
+                webSocket = null
                 listener.onFailure(t, response?.code)
             }
         })
+        webSocket = ws
     }
 
     fun sendAudioChunk(pcm16kBase64: String): Boolean =
@@ -449,8 +526,9 @@ class GeminiLiveClient(
     fun sendToolResponses(responses: List<GeminiLiveProtocol.FunctionResponseItem>): Boolean =
         webSocket?.send(GeminiLiveProtocol.buildToolResponseMessage(responses)) ?: false
 
-    fun disconnect() {
-        runCatching { webSocket?.close(1000, "session_ended") }
+    fun disconnect(code: Int = 1000, reason: String = "session_ended") {
+        val current = webSocket
         webSocket = null
+        runCatching { current?.close(code, reason) }
     }
 }

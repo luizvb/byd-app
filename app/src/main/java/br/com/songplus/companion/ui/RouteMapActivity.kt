@@ -31,6 +31,7 @@ import br.com.songplus.companion.automation.VehicleAction
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.CockpitTheme
 import br.com.songplus.companion.data.DriverProfileRepository
+import br.com.songplus.companion.data.OpenMeteoElevationHelper
 import br.com.songplus.companion.data.RouteColorMetric
 import br.com.songplus.companion.data.RouteGeometry
 import br.com.songplus.companion.data.RoutePoint
@@ -46,9 +47,11 @@ import br.com.songplus.companion.launcher.LauncherActivity
 import br.com.songplus.companion.overlay.SystemNavBarController
 import br.com.songplus.companion.service.CompanionService
 import br.com.songplus.companion.split.FreeformSplitManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -57,10 +60,13 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.views.overlay.advancedpolyline.ColorMappingRanges
+import org.osmdroid.views.overlay.advancedpolyline.PolychromaticPaintList
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TreeMap
 import kotlin.math.abs
 
 /**
@@ -978,11 +984,15 @@ class RouteMapActivity : AppCompatActivity() {
 
     fun showStoredSession(session: RouteSession) {
         displayedSession = session
-        displayedPoints = routeRepo.loadPoints(session.id)
-        selectedPointIndex = displayedPoints.lastIndex
-        hasCenteredOnce = true
-        redrawRoute()
-        fitRouteBounds()
+        lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) { routeRepo.loadPoints(session.id) }
+            if (displayedSession?.id != session.id) return@launch
+            displayedPoints = loaded
+            selectedPointIndex = loaded.lastIndex
+            hasCenteredOnce = true
+            redrawRoute()
+            fitRouteBounds()
+        }
     }
 
     private fun setMetric(metric: RouteColorMetric) {
@@ -1072,26 +1082,44 @@ class RouteMapActivity : AppCompatActivity() {
         val isOcean = isOceanTheme()
         val pts = displayedPoints
         if (pts.isNotEmpty()) {
-            for (i in 1 until pts.size) {
-                val p0 = pts[i - 1]
-                val p1 = pts[i]
-                val seg = Polyline(map).apply {
-                    addPoint(GeoPoint(p0.latitude, p0.longitude))
-                    addPoint(GeoPoint(p1.latitude, p1.longitude))
-                    outlinePaint.apply {
-                        color = pointColor(p1)
-                        strokeWidth = if (isOcean) 11f else 9.5f
-                        strokeCap = Paint.Cap.ROUND
-                        strokeJoin = Paint.Join.ROUND
-                        isAntiAlias = true
+            if (pts.size >= 2) {
+                val drawPts = if (pts.size > 400) RouteGeometry.simplifyRdp(pts, 8.0) else pts
+                val paletteBuckets = LinkedHashMap<Int, Float>()
+                val rangeMap = TreeMap<Float, Int>()
+                val colorMapping = ColorMappingRanges(rangeMap, false)
+                val geoPoints = ArrayList<GeoPoint>(drawPts.size)
+                for (i in drawPts.indices) {
+                    val pt = drawPts[i]
+                    geoPoints.add(GeoPoint(pt.latitude, pt.longitude))
+                    val argb = pointColor(pt)
+                    val bucket = paletteBuckets.getOrPut(argb) {
+                        val idx = paletteBuckets.size.toFloat()
+                        rangeMap[idx] = argb
+                        idx
                     }
-                    setOnClickListener { _, _, _ ->
-                        selectPoint(i, panToPoint = false)
-                        true
+                    colorMapping.add(bucket)
+                }
+                val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    strokeWidth = if (isOcean) 11f else 9.5f
+                    style = Paint.Style.STROKE
+                    strokeCap = Paint.Cap.ROUND
+                    strokeJoin = Paint.Join.ROUND
+                }
+                val singleLine = Polyline(map).apply {
+                    setPoints(geoPoints)
+                    outlinePaintLists.add(PolychromaticPaintList(basePaint, colorMapping, false))
+                    setOnClickListener { _, _, eventPos ->
+                        val closest = findClosestPointIndex(eventPos)
+                        if (closest >= 0) {
+                            selectPoint(closest, panToPoint = false)
+                            true
+                        } else {
+                            false
+                        }
                     }
                 }
-                routeOverlays.add(seg)
-                map.overlays.add(seg)
+                routeOverlays.add(singleLine)
+                map.overlays.add(singleLine)
             }
 
             val markerStroke = if (isOcean) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.BG
@@ -1276,7 +1304,7 @@ class RouteMapActivity : AppCompatActivity() {
         val badge = if (s.isActive) "● AO VIVO · " else ""
         binding.obsidianTopBar.tvGreeting.text = "$badge${s.name}"
 
-        binding.tvSummaryDistance.text = "${"%.2f".format(ptBr, s.distanceKm)} km"
+        binding.tvSummaryDistance.text = "${"%.1f".format(ptBr, s.distanceKm)} km"
         binding.tvSummaryDuration.text = s.formattedDuration()
         binding.tvSummaryElevation.text = "+${"%.0f".format(ptBr, s.elevationGainM)} m"
 
@@ -1392,10 +1420,16 @@ class RouteMapActivity : AppCompatActivity() {
                 badgeColor = p.cyan
             ),
             ObsidianDialogs.Option(
-                title = "Exportar rota atual (GPX / JSON)",
+                title = "Exportar rota atual (GPX / GeoJSON / JSON)",
                 subtitle = "Compartilhar trilha com telemetria DM-i",
-                badge = "GPX",
+                badge = "EXP",
                 badgeColor = p.cyan
+            ),
+            ObsidianDialogs.Option(
+                title = "Corrigir altitude (DEM Open-Meteo)",
+                subtitle = "Substitui altitude GPS ruidosa por Copernicus GLO-90 (online, cache local)",
+                badge = "DEM",
+                badgeColor = p.mint
             ),
             ObsidianDialogs.Option(
                 title = "Calibrar nível zero do inclinômetro",
@@ -1415,8 +1449,43 @@ class RouteMapActivity : AppCompatActivity() {
                 0 -> handleToggleTracking()
                 1 -> showRoutePickerDialog()
                 2 -> showExportDialog()
-                3 -> calibrateInclinometerNow()
+                3 -> enrichDisplayedRouteWithDem()
+                4 -> calibrateInclinometerNow()
             }
+        }
+    }
+
+    private fun enrichDisplayedRouteWithDem() {
+        val session = displayedSession
+        val pts = displayedPoints
+        if (session == null || session.isActive || pts.size < 2) {
+            AppToast.show(this, "Abra uma rota encerrada com ≥2 pontos para corrigir a altitude via DEM.")
+            return
+        }
+        AppToast.show(this, "Consultando elevação DEM (Open-Meteo GLO-90)...")
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                OpenMeteoElevationHelper.enrichPointsBlocking(pts, routeRepo.elevationCacheFile).map { enriched ->
+                    val updatedSession = routeRepo.replaceSessionPoints(session.id, enriched) ?: session
+                    updatedSession to enriched
+                }
+            }
+            result.fold(
+                onSuccess = { (updatedSession, enriched) ->
+                    if (displayedSession?.id == updatedSession.id) {
+                        displayedSession = updatedSession
+                        displayedPoints = enriched
+                        redrawRoute()
+                    }
+                    AppToast.show(
+                        this@RouteMapActivity,
+                        "Altitude DEM aplicada! Ganho +${"%.0f".format(ptBr, updatedSession.elevationGainM)} m"
+                    )
+                },
+                onFailure = { err ->
+                    AppToast.show(this@RouteMapActivity, "DEM indisponível offline: ${err.message}")
+                }
+            )
         }
     }
 
@@ -1573,7 +1642,7 @@ class RouteMapActivity : AppCompatActivity() {
                 add(
                     ObsidianDialogs.Option(
                         title = s.name,
-                        subtitle = "${dtFmt.format(Date(s.startedAtMs))} · ${"%.2f".format(ptBr, s.distanceKm)} km · $cons · ${s.pointCount} pts",
+                        subtitle = "${dtFmt.format(Date(s.startedAtMs))} · ${"%.1f".format(ptBr, s.distanceKm)} km · $cons · ${s.pointCount} pts",
                         badge = if (s.isActive) "ATIVA" else s.formattedDuration(),
                         badgeColor = if (s.isActive) p.mint else p.cyan,
                         selected = !viewingLiveSession && displayedSession?.id == s.id
@@ -1633,10 +1702,22 @@ class RouteMapActivity : AppCompatActivity() {
                 badgeColor = p.mint
             ),
             ObsidianDialogs.Option(
+                title = "Compartilhar GeoJSON (LineString + segmentos)",
+                subtitle = "Compatível com QGIS, MapLibre e geojson.io",
+                badge = "GEO",
+                badgeColor = p.mint
+            ),
+            ObsidianDialogs.Option(
                 title = "Compartilhar JSON com Telemetria BYD",
                 subtitle = "Inclui inclinação (%), potência kW, SoC, km/L e kWh/100km ponto a ponto",
                 badge = "JSON",
                 badgeColor = p.cyan
+            ),
+            ObsidianDialogs.Option(
+                title = "Corrigir altitude via DEM (Open-Meteo)",
+                subtitle = "Reprocessa inclinação ≥50 m com elevação Copernicus GLO-90",
+                badge = "DEM",
+                badgeColor = p.secondary
             ),
             ObsidianDialogs.Option(
                 title = "Copiar resumo da rota",
@@ -1655,11 +1736,13 @@ class RouteMapActivity : AppCompatActivity() {
         ) { which ->
             when (which) {
                 0 -> shareExportedFile(routeRepo.exportGpxFile(session.id), "application/gpx+xml", "Exportar GPX")
-                1 -> shareExportedFile(routeRepo.exportJsonFile(session.id), "application/json", "Exportar JSON")
-                2 -> {
+                1 -> shareExportedFile(routeRepo.exportGeoJsonFile(session.id), "application/geo+json", "Exportar GeoJSON")
+                2 -> shareExportedFile(routeRepo.exportJsonFile(session.id), "application/json", "Exportar JSON")
+                3 -> enrichDisplayedRouteWithDem()
+                4 -> {
                     val summary = buildString {
                         appendLine("Rota BYD Song Plus DM-i: ${session.name}")
-                        appendLine("Distância: ${"%.2f".format(ptBr, session.distanceKm)} km · Duração: ${session.formattedDuration()}")
+                        appendLine("Distância: ${"%.1f".format(ptBr, session.distanceKm)} km · Duração: ${session.formattedDuration()}")
                         appendLine("Elevação: +${"%.0f".format(ptBr, session.elevationGainM)}m / -${"%.0f".format(ptBr, session.elevationLossM)}m")
                         session.avgKmPerL?.let { appendLine("Consumo médio: ${"%.1f".format(ptBr, it)} km/L") }
                         session.maxUphillSlopePercent?.let {

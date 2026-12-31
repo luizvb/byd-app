@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Song Plus Mobile</string>
-    <string name="cam_empty_hint">Sem frame ainda.\nAtive Dashcam/Sentinela no carro e toque em Atualizar.</string>
+    <string name="cam_empty_hint">Sem frame ainda.\nAtive a Dashcam no carro e toque em Atualizar.</string>
     <string name="cam_audio_note">Áudio do microfone gravado pelo carro · controle de som no player</string>
     <string name="cam_controls_label">Controles</string>
     <string name="cam_clips_label">Gravações</string>
+    <string name="cam_clips_protected">Protegidos</string>
+    <string name="cam_clips_saved">Clipes Salvos</string>
     <string name="clip_audio_on">Áudio</string>
     <string name="clip_audio_muted">Mudo</string>
     <string name="clip_audio_none">Sem áudio</string>

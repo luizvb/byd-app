@@ -1,12 +1,15 @@
 package br.com.songplus.companion.tts
 
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.concurrent.TimeUnit
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -29,7 +32,7 @@ data class TtsHttpResponse(
 
 /**
  * Pure-Kotlin client for the Gemini Text-to-Speech REST API (`generateContent`),
- * using `HttpURLConnection` (matching the rest of the repository) and local WAV disk caching.
+ * using pooled `OkHttpClient` (HTTP/2 keep-alive) and LRU-bounded local WAV disk caching.
  *
  * Automatically handles both RIFF/WAV outputs (e.g. `gemini-3.8-flash-lite-tts` / `gemini-3.8-flash-tts`)
  * and raw headerless L16 PCM outputs (e.g. `audio/L16;codec=pcm;rate=24000` on legacy 2.5 preview models).
@@ -37,6 +40,7 @@ data class TtsHttpResponse(
 class GeminiTtsClient(
     private val cacheDir: File,
     private val baseUrl: String = DEFAULT_BASE_URL,
+    private val maxCacheBytes: Long = DEFAULT_MAX_CACHE_BYTES,
     private val transport: (url: String, apiKey: String, jsonBody: String) -> TtsHttpResponse = ::defaultHttpPost
 ) {
 
@@ -45,6 +49,18 @@ class GeminiTtsClient(
         const val DEFAULT_MODEL = "gemini-3.8-flash-lite-tts"
         const val DEFAULT_VOICE = "Kore"
         const val DEFAULT_SAMPLE_RATE_HZ = 24_000
+        const val DEFAULT_MAX_CACHE_BYTES = 20L * 1024L * 1024L // 20 MB LRU
+
+        private val JSON_MEDIA_TYPE = "application/json; charset=UTF-8".toMediaType()
+
+        val sharedHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .writeTimeout(10, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .build()
+        }
 
         val AVAILABLE_MODELS: List<Pair<String, String>> = listOf(
             "gemini-3.8-flash-lite-tts" to "Gemini 3.8 Flash-Lite TTS (Rápido · Recomendado)",
@@ -195,6 +211,19 @@ class GeminiTtsClient(
             return buf.array()
         }
 
+        fun okHttpTransport(client: OkHttpClient): (String, String, String) -> TtsHttpResponse =
+            { urlStr, apiKey, jsonBody ->
+                val req = Request.Builder()
+                    .url(urlStr)
+                    .addHeader("x-goog-api-key", apiKey)
+                    .post(jsonBody.toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    TtsHttpResponse(resp.code, body)
+                }
+            }
+
         private fun sanitizeError(statusCode: Int, responseBody: String, apiKey: String): String {
             val extracted = runCatching {
                 JSONObject(responseBody).optJSONObject("error")?.optString("message", "").orEmpty()
@@ -209,26 +238,8 @@ class GeminiTtsClient(
             }
         }
 
-        private fun defaultHttpPost(urlStr: String, apiKey: String, jsonBody: String): TtsHttpResponse {
-            var conn: HttpURLConnection? = null
-            return try {
-                conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 8_000
-                    readTimeout = 15_000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                    setRequestProperty("x-goog-api-key", apiKey)
-                }
-                conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                TtsHttpResponse(code, body)
-            } finally {
-                conn?.disconnect()
-            }
-        }
+        private fun defaultHttpPost(urlStr: String, apiKey: String, jsonBody: String): TtsHttpResponse =
+            okHttpTransport(sharedHttpClient)(urlStr, apiKey, jsonBody)
     }
 
     fun cacheFileFor(model: String, voiceName: String, style: String, text: String): File {
@@ -257,6 +268,7 @@ class GeminiTtsClient(
         val targetFile = cacheFileFor(model, voiceName, style, cleanText)
         if (useCache && !forceRefresh && targetFile.exists() && targetFile.length() > 44L) {
             return runCatching {
+                targetFile.setLastModified(System.currentTimeMillis())
                 TtsAudioResult(
                     wavBytes = targetFile.readBytes(),
                     file = targetFile,
@@ -309,6 +321,7 @@ class GeminiTtsClient(
                 targetFile.writeBytes(wavBytes)
                 tmp.delete()
             }
+            evictCacheLru(maxCacheBytes)
         }
 
         return Result.success(
@@ -319,6 +332,27 @@ class GeminiTtsClient(
                 mimeType = mimeType
             )
         )
+    }
+
+    /**
+     * Evicts oldest cached WAV files (`lastModified`) until total disk usage fits within [maxBytes].
+     */
+    fun evictCacheLru(maxBytes: Long = maxCacheBytes): Int {
+        if (maxBytes <= 0L || !cacheDir.exists()) return 0
+        val files = cacheDir.listFiles { f -> f.isFile && f.extension.equals("wav", ignoreCase = true) }
+            ?.sortedBy { it.lastModified() }
+            ?: return 0
+        var total = files.sumOf { it.length() }
+        var removed = 0
+        for (file in files) {
+            if (total <= maxBytes) break
+            val len = file.length()
+            if (file.delete()) {
+                total -= len
+                removed++
+            }
+        }
+        return removed
     }
 
     fun getCacheStats(): TtsCacheStats {

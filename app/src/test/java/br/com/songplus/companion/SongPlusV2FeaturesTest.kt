@@ -133,7 +133,16 @@ class SongPlusV2FeaturesTest {
         prefs.setCommand("DOORS_LOCK", "cmd lock")
 
         val fakeAdb = FakeAdbClient(context) { cmd ->
-            if (cmd == "echo gear=P") ShellResult(0, "gear=P") else ShellResult(0, "done")
+            val markers = Regex("""echo\s+@@(W\d+)""").findAll(cmd).map { it.groupValues[1] }.toList()
+            when {
+                cmd == "echo gear=P" -> ShellResult(0, "gear=P")
+                markers.isNotEmpty() -> ShellResult(
+                    0,
+                    markers.joinToString("\n") { "@@$it\nResult: Parcel(00000000 00000001   '........')" }
+                )
+                cmd.contains("autoservice 6") -> ShellResult(0, "Result: Parcel(00000000 00000001   '........')")
+                else -> ShellResult(0, "done")
+            }
         }
         val controller = BydVehicleController(fakeAdb, prefs, store)
 
@@ -220,10 +229,14 @@ class SongPlusV2FeaturesTest {
         dashcam.createClip(isSentry = true, label = "evt", payloadBytes = byteArrayOf(1, 2, 3))
 
         var lastCmd = ""
-        val server = WebDashboardServer(store, dashcam) { cmd ->
-            lastCmd = cmd
-            "OK:$cmd"
-        }
+        val server = WebDashboardServer(
+            store,
+            dashcam,
+            onAction = { cmd ->
+                lastCmd = cmd
+                "OK:$cmd"
+            }
+        )
         try {
             val port = server.start(0).getOrThrow()
             val html = httpGet("http://127.0.0.1:$port/")
@@ -332,13 +345,37 @@ class SongPlusV2FeaturesTest {
         prefs.proximityTrustedMacs = "AA:BB:CC:DD:EE:FF"
         prefs.proximityUnlockRssi = -68
         prefs.proximityLockRssi = -85
-        val pm = ProximityManager(prefs)
 
-        assertEquals(ProximityEvent.NONE, pm.onReading("11:22:33:44:55:66", -50))
-        assertEquals(ProximityEvent.UNLOCK, pm.onReading("aa:bb:cc:dd:ee:ff", -62))
+        // Conservative default: allowUnlock = false, windowSize = 3, minDwellMs = 3_000L
+        val safePm = ProximityManager(prefs)
+        assertEquals(ProximityEvent.NONE, safePm.onReading("11:22:33:44:55:66", -50, nowMs = 1_000L))
+        assertEquals(ProximityEvent.NONE, safePm.onReading("aa:bb:cc:dd:ee:ff", -62, nowMs = 2_000L))
+        assertEquals(ProximityEvent.NONE, safePm.onReading("aa:bb:cc:dd:ee:ff", -61, nowMs = 3_000L))
+        assertEquals(ProximityEvent.NONE, safePm.onReading("aa:bb:cc:dd:ee:ff", -60, nowMs = 4_000L))
+        // Even after dwell, default conservative mode does not auto-unlock; offers safe alert instead
+        assertEquals(ProximityEvent.NONE, safePm.onReading("aa:bb:cc:dd:ee:ff", -60, nowMs = 8_000L))
+        assertTrue(safePm.shouldAlertApproach("aa:bb:cc:dd:ee:ff", -60, nowMs = 8_500L))
+
+        // Departure lock triggers after smoothing window + dwell
+        assertEquals(ProximityEvent.NONE, safePm.onReading("AA:BB:CC:DD:EE:FF", -90, nowMs = 10_000L))
+        assertEquals(ProximityEvent.NONE, safePm.onReading("AA:BB:CC:DD:EE:FF", -91, nowMs = 11_000L))
+        assertEquals(ProximityEvent.NONE, safePm.onReading("AA:BB:CC:DD:EE:FF", -92, nowMs = 12_000L))
+        assertEquals(ProximityEvent.LOCK, safePm.onReading("AA:BB:CC:DD:EE:FF", -92, nowMs = 16_000L))
+
+        // Explicit opt-in allowUnlock = true enforces smoothing, dwell, deadband hysteresis, and cooldown
+        val optInPm = ProximityManager(prefs, windowSize = 3, minDwellMs = 3_000L, cooldownMs = 15_000L, allowUnlock = true)
+        assertEquals(ProximityEvent.NONE, optInPm.onReading("aa:bb:cc:dd:ee:ff", -62, nowMs = 1_000L))
+        assertEquals(ProximityEvent.NONE, optInPm.onReading("aa:bb:cc:dd:ee:ff", -62, nowMs = 2_000L))
+        assertEquals(ProximityEvent.NONE, optInPm.onReading("aa:bb:cc:dd:ee:ff", -62, nowMs = 3_000L))
+        assertEquals(ProximityEvent.UNLOCK, optInPm.onReading("aa:bb:cc:dd:ee:ff", -62, nowMs = 7_000L))
         // Deadband hysteresis: -75 should NOT lock or re-unlock
-        assertEquals(ProximityEvent.NONE, pm.onReading("AA:BB:CC:DD:EE:FF", -75))
-        assertEquals(ProximityEvent.LOCK, pm.onReading("AA:BB:CC:DD:EE:FF", -90))
+        assertEquals(ProximityEvent.NONE, optInPm.onReading("AA:BB:CC:DD:EE:FF", -75, nowMs = 30_000L))
+        assertEquals(ProximityEvent.NONE, optInPm.onReading("AA:BB:CC:DD:EE:FF", -75, nowMs = 31_000L))
+        assertEquals(ProximityEvent.NONE, optInPm.onReading("AA:BB:CC:DD:EE:FF", -75, nowMs = 35_000L))
+        assertEquals(ProximityEvent.NONE, optInPm.onReading("AA:BB:CC:DD:EE:FF", -90, nowMs = 40_000L))
+        assertEquals(ProximityEvent.NONE, optInPm.onReading("AA:BB:CC:DD:EE:FF", -90, nowMs = 41_000L))
+        assertEquals(ProximityEvent.NONE, optInPm.onReading("AA:BB:CC:DD:EE:FF", -90, nowMs = 42_000L))
+        assertEquals(ProximityEvent.LOCK, optInPm.onReading("AA:BB:CC:DD:EE:FF", -90, nowMs = 46_000L))
     }
 
     @Test
@@ -381,7 +418,7 @@ class SongPlusV2FeaturesTest {
         assertTrue((VoiceCommandRouter.route("Ativar bass") as VoiceCommandResult.BassToggle).enabled)
         assertTrue((VoiceCommandRouter.route("Ligar sentinela") as VoiceCommandResult.SentryToggle).enabled)
 
-        // BackupManager round-trip
+        // BackupManager strips shell commands on export and blocks untrusted command import by default
         prefs.ecoModeCmd = "cmd eco saved"
         val widgetRepo = WidgetRepository(context)
         val profileRepo = DriverProfileRepository(context)
@@ -390,8 +427,15 @@ class SongPlusV2FeaturesTest {
         val tripRepo = TripAndBatteryRepository(context, prefs)
         val backup = BackupManager(context, prefs, widgetRepo, profileRepo, splitRepo, dockRepo, tripRepo)
         val exported = backup.exportAllJson()
-        prefs.ecoModeCmd = ""
-        assertTrue(backup.importAllJson(exported).isSuccess)
+        val exportedPrefs = JSONObject(exported).getJSONObject("prefs")
+        assertFalse(exportedPrefs.has("eco_mode_cmd"))
+        assertFalse(exportedPrefs.has("custom_commands_json"))
+
+        // Import preserves existing local shell command and ignores injected *_cmd keys
+        val crafted = JSONObject(exported).apply {
+            getJSONObject("prefs").put("eco_mode_cmd", JSONObject().put("t", "String").put("v", "untrusted_cmd"))
+        }.toString()
+        assertTrue(backup.importAllJson(crafted).isSuccess)
         assertEquals("cmd eco saved", prefs.ecoModeCmd)
 
         // OTA Checker semver + HTTP mock
@@ -435,14 +479,28 @@ class SongPlusV2FeaturesTest {
         val doubleParcel = "Result: Parcel(00000000 00000000 40532000   '............')"
         assertEquals(76.5, br.com.songplus.companion.automation.BydAutoserviceBridge.parseParcelNumber(doubleParcel)!!, 0.01)
 
-        // End-to-end live telemetry reading over fake ADB
+        // End-to-end live telemetry reading over fake ADB (with realistic @@key batch framing)
         val fakeAdb = FakeAdbClient(context) { cmd ->
             when {
+                cmd.contains("@@gear") -> ShellResult(
+                    0,
+                    """
+                    @@gear
+                    Result: Parcel(00000000 00000001   '........')
+                    @@soc
+                    $doubleParcel
+                    @@evRange
+                    Result: Parcel(00000000 00000058   '........')
+                    @@chg
+                    Result: Parcel(00000000 00000000   '........')
+                    """.trimIndent()
+                )
+                cmd.contains("@@proto") -> ShellResult(0, "@@proto\nCANFD")
+                cmd.contains("key_eco_sport_state") -> ShellResult(0, "@@ecoSet\n1")
                 cmd.contains("555745336") -> ShellResult(0, "Result: Parcel(00000000 00000001   '........')") // Gear P
                 cmd.contains("1246777400") -> ShellResult(0, doubleParcel) // SoC 76.5%
                 cmd.contains("1246765118") -> ShellResult(0, "Result: Parcel(00000000 00000058   '........')") // Range 88 km
                 cmd.contains("876609560") -> ShellResult(0, "Result: Parcel(00000000 00000000   '........')") // Not charging
-                cmd.contains("key_eco_sport_state") -> ShellResult(0, "1")
                 else -> ShellResult(0, "Result: Parcel(00000000 0000ffff   '........')")
             }
         }

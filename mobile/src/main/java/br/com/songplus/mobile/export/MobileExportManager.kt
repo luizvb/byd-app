@@ -36,11 +36,11 @@ class MobileExportManager(private val rootDir: File) {
         bundle.history.trips.forEach { t ->
             sb.appendLine(
                 listOf(
-                    "VIAGEM", t.id, iso.format(Date(t.startedAtMs)), iso.format(Date(t.endedAtMs)),
-                    t.source, t.durationMin.toString(), fmt(t.distanceKm), fmt(t.avgFuelKmPerL),
+                    csvCell("VIAGEM"), csvCell(t.id), iso.format(Date(t.startedAtMs)), iso.format(Date(t.endedAtMs)),
+                    csvCell(t.source), t.durationMin.toString(), fmt(t.distanceKm), fmt(t.avgFuelKmPerL),
                     fmt(t.fuelLiters, 3), fmt(t.electricKwh, 3),
                     t.startSocPercent?.toString().orEmpty(), t.endSocPercent?.toString().orEmpty(),
-                    t.driveMode.orEmpty(), t.evHevMode.orEmpty(),
+                    csvCell(t.driveMode.orEmpty()), csvCell(t.evHevMode.orEmpty()),
                     fmt(t.electricCostBrl), fmt(t.fuelCostBrl), fmt(t.totalCostBrl), fmt(t.savingsVsGasBrl), ""
                 ).joinToString(",")
             )
@@ -49,10 +49,10 @@ class MobileExportManager(private val rootDir: File) {
         bundle.history.charges.forEach { c ->
             sb.appendLine(
                 listOf(
-                    "RECARGA", c.id, iso.format(Date(c.timestampMs)), iso.format(Date(c.timestampMs)),
-                    "CARRO", "", "", "", "", fmt(c.kwhAdded),
+                    csvCell("RECARGA"), csvCell(c.id), iso.format(Date(c.timestampMs)), iso.format(Date(c.timestampMs)),
+                    csvCell("CARRO"), "", "", "", "", fmt(c.kwhAdded),
                     c.startSoc.toString(), c.endSoc.toString(), "", "",
-                    fmt(c.costBrl), "", fmt(c.costBrl), "", c.type
+                    fmt(c.costBrl), "", fmt(c.costBrl), "", csvCell(c.type)
                 ).joinToString(",")
             )
         }
@@ -76,8 +76,8 @@ class MobileExportManager(private val rootDir: File) {
                     fmt(s.socExactPercent, 1), s.evRangeKm.toString(), s.fuelRangeKm.toString(),
                     s.totalRangeKm.toString(), s.fuelPercent.toString(), fmt(s.battery12vVolts, 2),
                     fmt(s.powerKw, 1), fmt(s.instantKmPerL, 2), fmt(s.avg50KmPerL, 2),
-                    fmt(s.consumptionKwhPer100, 2), s.outsideTempC.toString(), s.gear,
-                    s.isCharging.toString(), fmt(s.chargingPowerKw, 1), s.evHevMode, s.driveMode
+                    fmt(s.consumptionKwhPer100, 2), s.outsideTempC.toString(), csvCell(s.gear),
+                    s.isCharging.toString(), fmt(s.chargingPowerKw, 1), csvCell(s.evHevMode), csvCell(s.driveMode)
                 ).joinToString(",")
             )
         }
@@ -142,15 +142,25 @@ class MobileExportManager(private val rootDir: File) {
     fun exportFile(fileName: String, content: String): File {
         rootDir.mkdirs()
         val f = File(rootDir, safeName(fileName))
-        f.writeText(content, Charsets.UTF_8)
+        writeAtomic(f, content.toByteArray(Charsets.UTF_8))
         return f
     }
 
     fun exportBinaryFile(fileName: String, bytes: ByteArray): File {
         rootDir.mkdirs()
         val f = File(rootDir, safeName(fileName))
-        f.writeBytes(bytes)
+        writeAtomic(f, bytes)
         return f
+    }
+
+    fun cleanupOldExports(maxAgeMs: Long = 7L * 24L * 60L * 60L * 1000L, nowMs: Long = System.currentTimeMillis()): Int {
+        var deleted = 0
+        rootDir.listFiles()?.forEach { file ->
+            if (file.isFile && (nowMs - file.lastModified()) > maxAgeMs) {
+                if (file.delete()) deleted++
+            }
+        }
+        return deleted
     }
 
     fun shareFile(activity: Activity, file: File, mimeType: String, chooserTitle: String) {
@@ -174,6 +184,43 @@ class MobileExportManager(private val rootDir: File) {
         activity.startActivity(Intent.createChooser(viewIntent, chooserTitle))
     }
 
+    private fun writeAtomic(target: File, bytes: ByteArray) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        try {
+            java.io.FileOutputStream(tmp).use { out ->
+                out.write(bytes)
+                out.flush()
+                runCatching { out.fd.sync() }
+            }
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        } catch (t: Throwable) {
+            tmp.delete()
+            throw t
+        }
+    }
+
     private fun safeName(raw: String): String =
         raw.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "export.txt" }
+
+    companion object {
+        /**
+         * Escapes a CSV string field per RFC 4180 and neutralizes spreadsheet formula prefixes
+         * (`=`, `+`, `-`, `@`, tab, CR) by prepending a single quote.
+         */
+        fun csvCell(raw: String): String {
+            val neutralized = if (raw.isNotEmpty() && raw[0] in charArrayOf('=', '+', '-', '@', '\t', '\r')) {
+                "'$raw"
+            } else {
+                raw
+            }
+            return if (neutralized.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
+                "\"${neutralized.replace("\"", "\"\"")}\""
+            } else {
+                neutralized
+            }
+        }
+    }
 }

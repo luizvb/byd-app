@@ -47,7 +47,8 @@ class AutonomyPageTest {
         // Default Ocean Spatial theme autonomy card
         prefs.cockpitTheme = br.com.songplus.companion.data.CockpitTheme.OCEAN_SPATIAL.key
         val oceanLauncher = Robolectric.buildActivity(LauncherActivity::class.java).setup().get()
-        oceanLauncher.findViewById<View>(R.id.cardOceanAutonomy).performClick()
+        assertTrue(!oceanLauncher.findViewById<View>(R.id.cardOceanAutonomy).isClickable)
+        oceanLauncher.findViewById<View>(R.id.oceanAutonomyKpiTap).performClick()
         val oceanIntent = shadowOf(oceanLauncher).nextStartedActivity
         assertEquals(RouteMapActivity::class.java.name, oceanIntent?.component?.className)
         assertTrue(oceanIntent?.getBooleanExtra(HmiNavigator.EXTRA_VIEW_AUTONOMY, false) == true)

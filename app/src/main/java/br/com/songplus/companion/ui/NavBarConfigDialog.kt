@@ -113,6 +113,7 @@ object NavBarConfigDialog {
 
         NavBarPreset.entries.forEach { preset ->
             val shortName = when (preset) {
+                NavBarPreset.BYD_DRIVER_8 -> "Driver 8"
                 NavBarPreset.BYD_FULL -> "Completa BYD"
                 NavBarPreset.ANDROID_CLASSIC_3 -> "3 Botões"
                 NavBarPreset.DRIVER_MINIMAL -> "Minimalista"
@@ -201,7 +202,7 @@ object NavBarConfigDialog {
             modeViews.add(mode to tv)
             modeRow.addView(
                 tv,
-                LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(6) }
+                LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(6) }
             )
         }
         root.addView(modeRow)
@@ -222,7 +223,7 @@ object NavBarConfigDialog {
                         rebuildButtonList()
                     }
                 },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30))
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44))
             )
         }
         root.addView(btnHeader)
@@ -300,10 +301,13 @@ object NavBarConfigDialog {
         active: Boolean,
         onClick: () -> Unit
     ): TextView = TextView(context).apply {
+        val padH = HmiUiUtils.dp(context, 12)
+        val padV = HmiUiUtils.dp(context, 6)
         this.text = text
         gravity = Gravity.CENTER
-        textSize = 11f
-        setPadding(16, 6, 16, 6)
+        textSize = 11.5f
+        minimumHeight = HmiUiUtils.dp(context, 44)
+        setPadding(padH, padV, padH, padV)
         stylePill(context, p, this, active)
         setOnClickListener { onClick() }
     }
@@ -320,14 +324,20 @@ object NavBarConfigDialog {
         color: Int,
         onClick: () -> Unit
     ): TextView = TextView(context).apply {
-        val d40 = HmiUiUtils.dp(context, 40)
+        val d44 = HmiUiUtils.dp(context, 44)
         val p10 = HmiUiUtils.dp(context, 10)
         val p6 = HmiUiUtils.dp(context, 6)
         text = symbol
+        contentDescription = when (symbol) {
+            "↑" -> "Mover botão para cima"
+            "↓" -> "Mover botão para baixo"
+            "✕" -> "Remover botão"
+            else -> symbol
+        }
         gravity = Gravity.CENTER
-        textSize = 13f
-        minimumWidth = d40
-        minimumHeight = d40
+        textSize = 14f
+        minimumWidth = d44
+        minimumHeight = d44
         typeface = HmiFonts.SANS_BOLD
         setTextColor(color)
         setPadding(p10, p6, p10, p6)

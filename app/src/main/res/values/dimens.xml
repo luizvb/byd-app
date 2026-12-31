@@ -26,6 +26,9 @@
 
     <!-- Automotive touch targets & chrome -->
     <dimen name="obsidian_min_touch">48dp</dimen>
+    <dimen name="car_min_touch">48dp</dimen>
+    <dimen name="car_road_touch">56dp</dimen>
+    <dimen name="car_compact_touch">40dp</dimen>
     <dimen name="obsidian_header_height">54dp</dimen>
     <dimen name="obsidian_footer_height">52dp</dimen>
     <dimen name="ocean_header_height">48dp</dimen>

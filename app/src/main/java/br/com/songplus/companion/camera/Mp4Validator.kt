@@ -13,13 +13,14 @@ object Mp4Validator {
 
     const val MIN_VALID_MP4_BYTES = 128L
     private const val MAX_BOX_ITERATIONS = 4096
-    private const val MAX_MOOV_PARSE_BYTES = 16L * 1024L * 1024L
 
     data class Mp4Info(
         val isValid: Boolean,
         val hasFtyp: Boolean = false,
         val hasMoov: Boolean = false,
+        val hasMoof: Boolean = false,
         val hasMdat: Boolean = false,
+        val isFragmented: Boolean = false,
         val durationMs: Long = 0L,
         val hasAudio: Boolean = false,
         val hasVideo: Boolean = false,
@@ -38,6 +39,16 @@ object Mp4Validator {
         if (!file.isFile || isTempOrIncompleteName(file.name)) return false
         if (file.length() < MIN_VALID_MP4_BYTES) return false
         return inspect(file).isValid
+    }
+
+    /**
+     * True when a temporary/incomplete file contains a valid fMP4 initialization header (`ftyp` +
+     * `moov` with video track) plus at least one media fragment (`moof` + non-empty `mdat`).
+     */
+    fun isRecoverableFmp4(file: File): Boolean {
+        if (!file.isFile || file.length() < MIN_VALID_MP4_BYTES) return false
+        val info = inspect(file)
+        return info.isValid && info.isFragmented && info.hasMoof && info.hasMdat && info.hasVideo
     }
 
     /**
@@ -85,27 +96,41 @@ object Mp4Validator {
                 var pos = 0L
                 var hasFtyp = false
                 var hasMoov = false
+                var hasMoof = false
                 var hasMdat = false
                 var mdatPayloadBytes = 0L
                 var moovStart = -1L
                 var moovEnd = -1L
                 var iterations = 0
+                var sawTruncatedTail = false
 
                 while (pos + 8L <= fileSize && iterations++ < MAX_BOX_ITERATIONS) {
                     val header = readBoxHeader(raf, pos, fileSize)
-                        ?: return@use Mp4Info(
+                    if (header == null) {
+                        // Tolerate a truncated trailing fragment in fMP4 if we already have >= 1 valid fragment.
+                        if (hasFtyp && hasMoov && hasMoof && hasMdat && mdatPayloadBytes > 0L) {
+                            sawTruncatedTail = true
+                            break
+                        }
+                        return@use Mp4Info(
                             isValid = false,
                             hasFtyp = hasFtyp,
                             hasMoov = hasMoov,
+                            hasMoof = hasMoof,
                             hasMdat = hasMdat,
+                            isFragmented = hasMoof,
                             reason = "cabeçalho MP4 truncado ou inválido"
                         )
+                    }
                     when (header.type) {
                         "ftyp" -> if (header.payloadSize >= 4L) hasFtyp = true
                         "moov" -> if (header.payloadSize >= 8L) {
                             hasMoov = true
                             moovStart = header.payloadStart
                             moovEnd = header.boxEnd
+                        }
+                        "moof" -> if (header.payloadSize >= 8L) {
+                            hasMoof = true
                         }
                         "mdat" -> {
                             hasMdat = true
@@ -117,26 +142,29 @@ object Mp4Validator {
                 }
 
                 if (!hasFtyp) {
-                    return@use Mp4Info(isValid = false, hasMoov = hasMoov, hasMdat = hasMdat, reason = "sem átomo ftyp")
+                    return@use Mp4Info(isValid = false, hasMoov = hasMoov, hasMoof = hasMoof, hasMdat = hasMdat, reason = "sem átomo ftyp")
                 }
                 if (!hasMoov) {
-                    return@use Mp4Info(isValid = false, hasFtyp = true, hasMdat = hasMdat, reason = "sem átomo moov (gravação incompleta)")
+                    return@use Mp4Info(isValid = false, hasFtyp = true, hasMoof = hasMoof, hasMdat = hasMdat, reason = "sem átomo moov (gravação incompleta)")
                 }
                 if (!hasMdat || mdatPayloadBytes <= 0L) {
-                    return@use Mp4Info(isValid = false, hasFtyp = true, hasMoov = true, hasMdat = hasMdat, reason = "sem dados de mídia (mdat)")
+                    return@use Mp4Info(isValid = false, hasFtyp = true, hasMoov = true, hasMoof = hasMoof, hasMdat = hasMdat, reason = "sem dados de mídia (mdat)")
                 }
 
-                val moovParsed = moovStart >= 0L && (moovEnd - moovStart) in 8L..MAX_MOOV_PARSE_BYTES
-                val meta = if (moovParsed) {
+                // Stream-parse moov directly via RandomAccessFile (no 16 MB cap).
+                val meta = if (moovStart >= 0L && moovEnd > moovStart + 8L) {
                     parseMoov(raf, moovStart, moovEnd)
                 } else {
                     MoovMeta()
                 }
 
-                val isValid = if (moovParsed) meta.hasVideo else true
+                val isFragmented = hasMoof || meta.hasMvex
+                val isValid = meta.hasVideo && (!isFragmented || hasMoof)
                 val reason = when {
-                    moovParsed && !meta.sawAnyHandler -> "sem trilha de vídeo/áudio"
-                    moovParsed && !meta.hasVideo -> "sem trilha de vídeo"
+                    !meta.sawAnyHandler -> "sem trilha de vídeo/áudio"
+                    !meta.hasVideo -> "sem trilha de vídeo"
+                    isFragmented && !hasMoof -> "fMP4 sem fragmentos moof"
+                    sawTruncatedTail -> "fMP4 com fragmento final truncado (recuperável)"
                     else -> ""
                 }
 
@@ -144,7 +172,9 @@ object Mp4Validator {
                     isValid = isValid,
                     hasFtyp = true,
                     hasMoov = true,
+                    hasMoof = hasMoof,
                     hasMdat = true,
+                    isFragmented = isFragmented,
                     durationMs = meta.durationMs,
                     hasAudio = meta.hasAudio,
                     hasVideo = meta.hasVideo,
@@ -168,6 +198,7 @@ object Mp4Validator {
         var durationMs: Long = 0L,
         var hasVideo: Boolean = false,
         var hasAudio: Boolean = false,
+        var hasMvex: Boolean = false,
         var sawAnyHandler: Boolean = false
     )
 
@@ -215,6 +246,7 @@ object Mp4Validator {
                     val dur = parseMvhdDurationMs(raf, header.payloadStart, header.boxEnd)
                     if (dur > 0L) meta.durationMs = dur
                 }
+                "mvex" -> meta.hasMvex = true
                 "trak" -> parseContainerForHandlers(raf, header.payloadStart, header.boxEnd, meta, depth = 0)
             }
             if (header.boxEnd <= pos) break
