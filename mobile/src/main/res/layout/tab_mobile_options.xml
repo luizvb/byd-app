@@ -248,6 +248,83 @@
                 android:textSize="11.5sp" />
         </LinearLayout>
 
+        <!-- Gemini API Key Card (Car via Wi-Fi / LAN) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_luxury_card"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Chave API Gemini (Carro via Wi-Fi)"
+                android:textColor="@color/text_primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Envie ou remova a chave do assistente de voz do carro pela rede local, sem digitar na multimídia."
+                android:textColor="@color/text_muted"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/tvMobileGeminiKeyStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Status: aguardando conexão"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <EditText
+                android:id="@+id/etMobileGeminiApiKey"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_input_obsidian"
+                android:hint="Cole a nova chave AIza..."
+                android:importantForAutofill="no"
+                android:inputType="textPassword"
+                android:paddingHorizontal="12dp"
+                android:singleLine="true"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_muted"
+                android:textSize="12.5sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnMobileSendGeminiKey"
+                    style="@style/Widget.SongPlusMobile.Button.Primary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:maxLines="1"
+                    android:text="Enviar p/ Carro" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnMobileClearGeminiKey"
+                    style="@style/Widget.SongPlusMobile.Button.Secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:maxLines="1"
+                    android:text="Limpar Antiga" />
+            </LinearLayout>
+        </LinearLayout>
+
         <!-- Export Center Card -->
         <LinearLayout
             android:layout_width="match_parent"

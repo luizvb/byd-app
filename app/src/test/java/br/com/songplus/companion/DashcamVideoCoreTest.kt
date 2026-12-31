@@ -3,6 +3,7 @@ package br.com.songplus.companion
 import android.media.MediaFormat
 import androidx.test.core.app.ApplicationProvider
 import br.com.songplus.companion.camera.AvmMp4Writer
+import br.com.songplus.companion.camera.AvmRecordingPipeline
 import br.com.songplus.companion.camera.DashcamCaptureEngine
 import br.com.songplus.companion.camera.DashcamSentryManager
 import br.com.songplus.companion.camera.MicAudioRecorder
@@ -324,6 +325,182 @@ class DashcamVideoCoreTest {
             engine.onAudioPreferenceChanged()
             assertNull(engine.audioStatusNote.value)
             engine.release()
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun continuousTripRecordingDoesNotSplitByTimeAndRotatesOnlyOnSizeOrResolution() {
+        val safeMax = AvmMp4Writer.SAFE_MP4_MAX_FILE_BYTES
+        val threeHoursMs = 3L * 60L * 60L * 1000L
+
+        // A 3-hour (or 12-hour) driving trip under maxFileBytes MUST NOT rotate by elapsed time.
+        assertFalse(
+            AvmRecordingPipeline.shouldRotateWriter(
+                isProtected = false,
+                dimChanged = false,
+                elapsedMs = threeHoursMs,
+                protectedMaxMs = 30_000L,
+                currentFileBytes = 500L * 1024L * 1024L,
+                maxFileBytes = safeMax
+            )
+        )
+        assertFalse(
+            AvmRecordingPipeline.shouldRotateWriter(
+                isProtected = false,
+                dimChanged = false,
+                elapsedMs = 12L * 60L * 60L * 1000L,
+                protectedMaxMs = 0L,
+                currentFileBytes = safeMax - 1L,
+                maxFileBytes = safeMax
+            )
+        )
+
+        // Driving trip rotates ONLY when reaching/exceeding maxFileBytes or when resolution changes.
+        assertTrue(
+            AvmRecordingPipeline.shouldRotateWriter(
+                isProtected = false,
+                dimChanged = false,
+                elapsedMs = 60_000L,
+                protectedMaxMs = 30_000L,
+                currentFileBytes = safeMax,
+                maxFileBytes = safeMax
+            )
+        )
+        assertTrue(
+            AvmRecordingPipeline.shouldRotateWriter(
+                isProtected = false,
+                dimChanged = false,
+                elapsedMs = 60_000L,
+                protectedMaxMs = 30_000L,
+                currentFileBytes = safeMax + 4096L,
+                maxFileBytes = safeMax
+            )
+        )
+        assertTrue(
+            AvmRecordingPipeline.shouldRotateWriter(
+                isProtected = false,
+                dimChanged = true,
+                elapsedMs = 1_000L,
+                protectedMaxMs = 30_000L,
+                currentFileBytes = 0L,
+                maxFileBytes = safeMax
+            )
+        )
+
+        // Protected clips still honor protectedMaxMs (and file-size / resolution guards).
+        assertFalse(
+            AvmRecordingPipeline.shouldRotateWriter(
+                isProtected = true,
+                dimChanged = false,
+                elapsedMs = 29_999L,
+                protectedMaxMs = 30_000L,
+                currentFileBytes = 10L * 1024L * 1024L,
+                maxFileBytes = safeMax
+            )
+        )
+        assertTrue(
+            AvmRecordingPipeline.shouldRotateWriter(
+                isProtected = true,
+                dimChanged = false,
+                elapsedMs = 30_000L,
+                protectedMaxMs = 30_000L,
+                currentFileBytes = 10L * 1024L * 1024L,
+                maxFileBytes = safeMax
+            )
+        )
+        assertTrue(
+            AvmRecordingPipeline.shouldRotateWriter(
+                isProtected = true,
+                dimChanged = false,
+                elapsedMs = 5_000L,
+                protectedMaxMs = 30_000L,
+                currentFileBytes = safeMax,
+                maxFileBytes = safeMax
+            )
+        )
+    }
+
+    @Test
+    fun computeEffectiveMaxFileBytesRespectsSafeCeilingQuotaAndDiskHeadroom() {
+        val mib = 1024L * 1024L
+
+        // Large storage quotas cap safely at SAFE_MP4_MAX_FILE_BYTES (~3.8 GiB)
+        assertEquals(
+            AvmMp4Writer.SAFE_MP4_MAX_FILE_BYTES,
+            AvmRecordingPipeline.computeEffectiveMaxFileBytes(maxStorageMb = 8192, freeDiskBytes = null)
+        )
+        assertEquals(
+            AvmMp4Writer.SAFE_MP4_MAX_FILE_BYTES,
+            AvmRecordingPipeline.computeEffectiveMaxFileBytes(maxStorageMb = 16384, freeDiskBytes = 20_000L * mib)
+        )
+
+        // Default 2048 MB quota leaves 64 MiB headroom so a single trip file fits cleanly in budget
+        assertEquals(
+            (2048L - 64L) * mib,
+            AvmRecordingPipeline.computeEffectiveMaxFileBytes(maxStorageMb = 2048, freeDiskBytes = null)
+        )
+        assertEquals(
+            (2048L - 64L) * mib,
+            AvmRecordingPipeline.computeEffectiveMaxFileBytes(maxStorageMb = 2048, freeDiskBytes = 20_000L * mib)
+        )
+
+        // Minimum 128 MB quota uses 85% budget; tiny values clamp to MIN_TRIP_FILE_BYTES (64 MiB)
+        assertEquals(
+            (128L * mib * 85L) / 100L,
+            AvmRecordingPipeline.computeEffectiveMaxFileBytes(maxStorageMb = 128, freeDiskBytes = null)
+        )
+        assertEquals(
+            AvmMp4Writer.MIN_TRIP_FILE_BYTES,
+            AvmRecordingPipeline.computeEffectiveMaxFileBytes(maxStorageMb = 32, freeDiskBytes = null)
+        )
+
+        // Tight free disk space caps below quota while preserving MIN_FREE_DISK_HEADROOM_BYTES (256 MiB)
+        assertEquals(
+            (1024L - 256L) * mib,
+            AvmRecordingPipeline.computeEffectiveMaxFileBytes(maxStorageMb = 8192, freeDiskBytes = 1024L * mib)
+        )
+        // Very low free disk space safely floors at MIN_TRIP_FILE_BYTES
+        assertEquals(
+            AvmMp4Writer.MIN_TRIP_FILE_BYTES,
+            AvmRecordingPipeline.computeEffectiveMaxFileBytes(maxStorageMb = 8192, freeDiskBytes = 200L * mib)
+        )
+
+        // Human-readable limit formatter works for both GB and MB caps
+        assertTrue(DashcamSentryManager.formatFileLimitGb(8192).endsWith(" GB"))
+        assertTrue(DashcamSentryManager.formatFileLimitGb(512).endsWith(" MB"))
+    }
+
+    @Test
+    fun avmMp4WriterTracksWrittenSampleBytesAndPeriodicTempFileLength() {
+        val dir = createTempDirectory("mp4_writer_size_test").toFile()
+        try {
+            val outFile = File(dir, "trip.mp4")
+            val writer = AvmMp4Writer(file = outFile, width = 640, height = 480)
+
+            assertEquals(0L, writer.currentFileSizeBytes())
+            assertFalse(writer.hasReachedMaxFileSize(1024L))
+            assertFalse(writer.hasReachedMaxFileSize(0L))
+            assertFalse(writer.hasReachedMaxFileSize(-10L))
+
+            // Accumulates video and audio bytes and ignores negative sizes
+            writer.recordSampleBytesForTest(600, isVideo = true)
+            writer.recordSampleBytesForTest(424, isVideo = false)
+            writer.recordSampleBytesForTest(-100, isVideo = true)
+            assertEquals(1024L, writer.currentFileSizeBytes())
+            assertFalse(writer.hasReachedMaxFileSize(1025L))
+            assertTrue(writer.hasReachedMaxFileSize(1024L))
+
+            // Periodic tempFile.length() observation every 30 video samples captures container overhead
+            writer.tempFile.writeBytes(ByteArray(8192) { 0x2A })
+            // We already recorded 2 video samples above; push 28 more to hit frame #30
+            repeat(28) {
+                writer.recordSampleBytesForTest(10, isVideo = true)
+            }
+            assertEquals(8192L, writer.currentFileSizeBytes())
+            assertTrue(writer.hasReachedMaxFileSize(8192L))
+            assertFalse(writer.hasReachedMaxFileSize(8193L))
         } finally {
             dir.deleteRecursively()
         }

@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.launcher.LauncherActivity
 import br.com.songplus.companion.launcher.OfficialHomeManager
+import br.com.songplus.companion.ui.HmiNavigator
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -106,6 +107,7 @@ class SongPlusAccessibilityService : AccessibilityService() {
                 return false
             }
             lastAutoOpenMs = nowMs
+            HmiNavigator.resetToRoot()
             val intent = OfficialHomeManager.createLaunchCockpitIntent(service)
             return runCatching { service.startActivity(intent) }
                 .onFailure { Log.w(TAG, "A11y startActivity failed: ${it.message}") }
@@ -267,12 +269,14 @@ class SongPlusAccessibilityService : AccessibilityService() {
         lastRedirectMs = now
 
         Log.i(TAG, "Redirecting stock home '$pkg' to LauncherActivity")
+        HmiNavigator.resetToRoot()
         val intent = Intent(this, LauncherActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
                     Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
             )
+            putExtra(HmiNavigator.EXTRA_OPEN_COCKPIT, true)
         }
         runCatching { startActivity(intent) }
             .onFailure { Log.w(TAG, "Redirect startActivity failed: ${it.message}") }

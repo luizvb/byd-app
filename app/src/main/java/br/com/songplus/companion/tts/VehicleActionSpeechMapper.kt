@@ -29,7 +29,7 @@ object VehicleActionSpeechMapper {
         "Destravando portas",
         "Ligando ar-condicionado",
         "Desligando ar-condicionado",
-        "Ligando ar-condicionado no máximo",
+        "Ligando ar no máximo e ventilação dos bancos dianteiros",
         "Ar-condicionado em modo automático",
         "Ativando modo Eco",
         "Ativando modo Normal",
@@ -73,7 +73,7 @@ object VehicleActionSpeechMapper {
 
         // --- Clima & Bancos ---
         VehicleAction.AC_ON -> "Ligando ar-condicionado"
-        VehicleAction.AC_MAX_COOL -> "Ligando ar-condicionado no máximo"
+        VehicleAction.AC_MAX_COOL -> "Ligando ar no máximo e ventilação dos bancos dianteiros"
         VehicleAction.AC_OFF -> "Desligando ar-condicionado"
         VehicleAction.AC_AUTO_ON -> "Ar-condicionado em modo automático"
         VehicleAction.AC_DEFROST -> "Ligando desembaçador dianteiro"
@@ -135,7 +135,7 @@ object VehicleActionSpeechMapper {
         is ClimateCommand.SetCompressor ->
             if (cmd.on) "Compressor ligado" else "Compressor desligado"
         is ClimateCommand.SetMaxCool ->
-            if (cmd.on) "Ligando ar-condicionado no máximo" else "Desativando modo máximo do ar-condicionado"
+            if (cmd.on) "Ligando ar no máximo e ventilação dos bancos dianteiros" else "Desativando modo máximo do ar-condicionado"
         is ClimateCommand.SetDualZone ->
             if (cmd.dual) "Ativando zona dupla" else "Sincronizando zonas do ar-condicionado"
         is ClimateCommand.SetDriverTemp -> {

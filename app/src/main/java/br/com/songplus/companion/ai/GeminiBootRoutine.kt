@@ -167,7 +167,7 @@ object GeminiBootRoutineEvaluator {
 
             when (thermalAdvice) {
                 ThermalAdvice.VERY_HOT_SUGGEST_MAX -> {
-                    append("Avise que está bem calor (${ctx.outsideTempC}°C fora e ${ctx.cabinTempC}°C dentro) e pergunte se pode ligar o ar no máximo (MAX). ")
+                    append("Avise que está bem calor (${ctx.outsideTempC}°C fora e ${ctx.cabinTempC}°C dentro) e pergunte se pode ligar o ar no máximo junto com a ventilação dos bancos dianteiros (MAX). ")
                 }
                 ThermalAdvice.HOT_SUGGEST_COOL -> {
                     append("Avise que está calor (${ctx.outsideTempC}°C fora e ${ctx.cabinTempC}°C dentro) e pergunte se pode já ligar o ar em ${suggestedAcTempC}°C. ")
@@ -190,7 +190,7 @@ object GeminiBootRoutineEvaluator {
             } else {
                 appendLine("- Destino casa: ainda não configurado no app — nunca invente endereço de casa; peça confirmação ao motorista.")
             }
-            appendLine("- Se o motorista aceitar ligar o ar ('sim', 'pode', 'liga', 'no máximo'), chame `climate_control` imediatamente (`maxCool: true` se pediu máximo ou `driverTempC: $suggestedAcTempC`).")
+            appendLine("- Se o motorista aceitar ligar o ar ('sim', 'pode', 'liga', 'no máximo', 'tá calor'), chame `climate_control` imediatamente (`maxCool: true` se estiver muito calor ou pediu máximo — o `maxCool: true` já ativa automaticamente o A/C no máximo e a ventilação máxima dos dois bancos dianteiros, motorista e passageiro — ou `driverTempC: $suggestedAcTempC`).")
             appendLine("- Se o motorista não quiser ir ao destino sugerido, cancele/altere a rota conforme pedido via `waze_navigate`.")
         }
 

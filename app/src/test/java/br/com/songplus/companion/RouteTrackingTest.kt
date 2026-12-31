@@ -1,22 +1,42 @@
 package br.com.songplus.companion
 
+import android.content.Context
+import android.graphics.ColorFilter
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.Switch
+import android.widget.TextView
+import androidx.test.core.app.ApplicationProvider
+import br.com.songplus.companion.data.AppPrefs
+import br.com.songplus.companion.data.CockpitTheme
 import br.com.songplus.companion.data.RouteColorMetric
 import br.com.songplus.companion.data.RouteGeometry
 import br.com.songplus.companion.data.RoutePoint
 import br.com.songplus.companion.data.RouteRepository
 import br.com.songplus.companion.data.RouteSession
+import br.com.songplus.companion.features.ParkingSpotManager
+import br.com.songplus.companion.ui.HmiNavigator
+import br.com.songplus.companion.ui.RouteMapActivity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.TilesOverlay
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29], qualifiers = "w1280dp-h720dp-land-mdpi")
 class RouteTrackingTest {
 
     @Test
@@ -197,5 +217,187 @@ class RouteTrackingTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun routeMapStartsCleanFullSizeWithLayersAndFootersHidden() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("song_plus_companion_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+        HmiNavigator.resetToRoot()
+
+        val prefs = AppPrefs(ctx)
+        assertFalse(prefs.routeMapLayersEnabled)
+
+        // Default Ocean Spatial theme
+        val oceanMap = Robolectric.buildActivity(RouteMapActivity::class.java).setup().get()
+        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.mapInspectorColumn).visibility)
+        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.obsidianProfileCard).visibility)
+        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.metricChipScroll).visibility)
+        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.metricChipContainer).visibility)
+        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.tvMapLegend).visibility)
+        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.tvLiveInclinometer).visibility)
+        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.btnMapFitRoute).visibility)
+        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.oceanFooterBar).visibility)
+        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.obsidianFooterBar).visibility)
+        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.cardMapLayersPanel).visibility)
+
+        val mapLp = oceanMap.findViewById<View>(R.id.mapCardContainer).layoutParams as LinearLayout.LayoutParams
+        assertEquals(0, mapLp.marginEnd)
+
+        val layersBtn = oceanMap.findViewById<TextView>(R.id.btnMapLayers)
+        assertEquals(View.VISIBLE, layersBtn.visibility)
+        assertEquals("Camadas: Off", layersBtn.text.toString())
+
+        // Secondary Obsidian Detailed theme keeps footers & top-bar route actions hidden
+        prefs.cockpitTheme = CockpitTheme.OBSIDIAN_DETAILED.key
+        val obsidianMap = Robolectric.buildActivity(RouteMapActivity::class.java).setup().get()
+        assertEquals(View.GONE, obsidianMap.findViewById<View>(R.id.oceanFooterBar).visibility)
+        assertEquals(View.GONE, obsidianMap.findViewById<View>(R.id.obsidianFooterBar).visibility)
+        assertEquals(View.GONE, obsidianMap.findViewById<View>(R.id.obsidianRouteActionsGroup).visibility)
+        assertEquals(View.VISIBLE, obsidianMap.findViewById<View>(R.id.obsidianTelemetryRightGroup).visibility)
+        assertEquals(View.GONE, obsidianMap.findViewById<View>(R.id.mapInspectorColumn).visibility)
+        assertEquals(View.GONE, obsidianMap.findViewById<View>(R.id.obsidianProfileCard).visibility)
+    }
+
+    @Test
+    fun mapLayersPanelTogglesMasterAndSubLayersAndPersistsPrefs() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("song_plus_companion_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+        HmiNavigator.resetToRoot()
+
+        val prefs = AppPrefs(ctx)
+        val parkingMgr = ParkingSpotManager(ctx, prefs)
+        try {
+            parkingMgr.recordOnPark(latitude = -23.5505, longitude = -46.6333, note = "G2 · Pilar D4")
+
+            val activity = Robolectric.buildActivity(RouteMapActivity::class.java).setup().get()
+            val btnLayers = activity.findViewById<TextView>(R.id.btnMapLayers)
+            val panel = activity.findViewById<View>(R.id.cardMapLayersPanel)
+            val swMaster = activity.findViewById<Switch>(R.id.switchMapLayersMaster)
+            val swInclinometer = activity.findViewById<Switch>(R.id.switchLayerInclinometer)
+            val swParking = activity.findViewById<Switch>(R.id.switchLayerParking)
+            val mapView = activity.findViewById<MapView>(R.id.osmMapView)
+
+            assertEquals(View.GONE, panel.visibility)
+            btnLayers.performClick()
+            assertEquals(View.VISIBLE, panel.visibility)
+
+            // Turn master ON -> default telemetry + inspector layers become VISIBLE
+            swMaster.isChecked = true
+            assertTrue(prefs.routeMapLayersEnabled)
+            assertEquals("Camadas (2)", btnLayers.text.toString())
+            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.mapInspectorColumn).visibility)
+            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.obsidianProfileCard).visibility)
+            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.metricChipContainer).visibility)
+            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.tvMapLegend).visibility)
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.tvLiveInclinometer).visibility)
+
+            // Turn inclinometer & parking sub-layers ON
+            swInclinometer.isChecked = true
+            assertTrue(prefs.routeLayerInclinometer)
+            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.tvLiveInclinometer).visibility)
+            assertEquals("Camadas (3)", btnLayers.text.toString())
+
+            swParking.isChecked = true
+            assertTrue(prefs.routeLayerParking)
+            assertEquals("Camadas (4)", btnLayers.text.toString())
+            assertTrue(
+                "Expected 'Onde Parei' parking marker on map when parking layer is ON",
+                mapView.overlays.any { (it as? Marker)?.title == "Onde Parei" }
+            )
+
+            // Turn master OFF -> immediately restores clean full-size map & removes parking pin
+            swMaster.isChecked = false
+            assertFalse(prefs.routeMapLayersEnabled)
+            assertEquals("Camadas: Off", btnLayers.text.toString())
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.mapInspectorColumn).visibility)
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.obsidianProfileCard).visibility)
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.metricChipContainer).visibility)
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.tvMapLegend).visibility)
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.tvLiveInclinometer).visibility)
+            assertTrue(
+                "Expected 'Onde Parei' parking marker removed when layers are OFF",
+                mapView.overlays.none { (it as? Marker)?.title == "Onde Parei" }
+            )
+
+            // Turning a sub-switch ON while master is OFF auto-enables master
+            swInclinometer.isChecked = false
+            assertFalse(prefs.routeMapLayersEnabled)
+            swInclinometer.isChecked = true
+            assertTrue(prefs.routeMapLayersEnabled)
+            assertTrue(swMaster.isChecked)
+            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.tvLiveInclinometer).visibility)
+
+            // Pressing Back while layers panel is open closes the panel without leaving the map
+            activity.onBackPressedDispatcher.onBackPressed()
+            assertEquals(View.GONE, panel.visibility)
+            assertNull(shadowOf(activity).nextStartedActivity)
+        } finally {
+            parkingMgr.clear()
+        }
+    }
+
+    @Test
+    fun togglingMapThemeUpdatesPrefAndTileColorFilterInBothThemes() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("song_plus_companion_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+
+        val prefs = AppPrefs(ctx)
+
+        // 1. Ocean Spatial theme: darkTiles=true applies filter; darkTiles=false clears filter to null
+        prefs.cockpitTheme = CockpitTheme.OCEAN_SPATIAL.key
+        prefs.routeDarkMapTiles = true
+        val oceanMap = Robolectric.buildActivity(RouteMapActivity::class.java).setup().get()
+        val oceanOsm = oceanMap.findViewById<MapView>(R.id.osmMapView)
+        val oceanThemeBtn = oceanMap.findViewById<TextView>(R.id.btnMapTheme)
+
+        assertNotNull("Expected dark tile color filter in Ocean dark mode", readTileColorFilter(oceanOsm))
+        assertEquals("Escuro", oceanThemeBtn.text.toString())
+
+        oceanThemeBtn.performClick()
+        assertFalse(prefs.routeDarkMapTiles)
+        assertEquals("Claro", oceanThemeBtn.text.toString())
+        assertNull("Expected null color filter in Ocean light mode", readTileColorFilter(oceanOsm))
+
+        oceanThemeBtn.performClick()
+        assertTrue(prefs.routeDarkMapTiles)
+        assertEquals("Escuro", oceanThemeBtn.text.toString())
+        assertNotNull("Expected dark tile color filter restored in Ocean", readTileColorFilter(oceanOsm))
+
+        // 2. Obsidian Detailed theme: darkTiles=true applies filter; darkTiles=false clears filter to null
+        prefs.cockpitTheme = CockpitTheme.OBSIDIAN_DETAILED.key
+        prefs.routeDarkMapTiles = true
+        val obsidianMap = Robolectric.buildActivity(RouteMapActivity::class.java).setup().get()
+        val obsidianOsm = obsidianMap.findViewById<MapView>(R.id.osmMapView)
+        val obsidianThemeBtn = obsidianMap.findViewById<TextView>(R.id.btnMapTheme)
+
+        assertNotNull("Expected dark tile color filter in Obsidian dark mode", readTileColorFilter(obsidianOsm))
+        assertEquals("Escuro", obsidianThemeBtn.text.toString())
+
+        obsidianThemeBtn.performClick()
+        assertFalse(prefs.routeDarkMapTiles)
+        assertEquals("Claro", obsidianThemeBtn.text.toString())
+        assertNull("Expected null color filter in Obsidian light mode", readTileColorFilter(obsidianOsm))
+
+        obsidianThemeBtn.performClick()
+        assertTrue(prefs.routeDarkMapTiles)
+        assertEquals("Escuro", obsidianThemeBtn.text.toString())
+        assertNotNull("Expected dark tile color filter restored in Obsidian", readTileColorFilter(obsidianOsm))
+    }
+
+    private fun readTileColorFilter(mapView: MapView): ColorFilter? {
+        val tilesOverlay = mapView.overlayManager.tilesOverlay
+        val field = TilesOverlay::class.java.getDeclaredField("currentColorFilter")
+        field.isAccessible = true
+        return field.get(tilesOverlay) as? ColorFilter
     }
 }

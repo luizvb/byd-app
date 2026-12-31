@@ -68,6 +68,7 @@ import br.com.songplus.companion.overlay.SystemNavBarController
 import br.com.songplus.companion.split.FreeformSplitManager
 import br.com.songplus.companion.tts.GeminiTtsClient
 import br.com.songplus.companion.tts.VehicleTtsManager
+import br.com.songplus.companion.ui.HmiNavigator
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
@@ -333,6 +334,7 @@ class CompanionService : Service() {
     override fun onCreate() {
         super.onCreate()
         prefs = AppPrefs(this)
+        prefs.syncEmbeddedGeminiKeyIfRotated()
         // Promote to foreground immediately so cold boot on DiLink 3.0 never hits Android's 5s FGS deadline.
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification("Song Plus Companion ativo"))
@@ -583,7 +585,16 @@ class CompanionService : Service() {
             mcpEnabledProvider = { prefs.mcpHttpEnabled },
             mcpHandler = { body -> mcpServer.handleJsonRpc(body, source = "http_mcp") },
             onAction = { cmdKey -> executeRemoteCommandKey(cmdKey) },
-            latestJpegProvider = { dashcamEngine.getLatestJpegWithSeq() }
+            latestJpegProvider = { dashcamEngine.getLatestJpegWithSeq() },
+            prefs = prefs,
+            onGeminiKeyChanged = {
+                val statusMsg = if (prefs.geminiApiKey.isNotBlank()) {
+                    "Chave API Gemini atualizada via LAN (${prefs.geminiApiKeyMasked()})."
+                } else {
+                    "Chave API Gemini removida via LAN."
+                }
+                stateStore.update { it.copy(lastActionStatus = statusMsg) }
+            }
         )
 
         // Restore initial state from prefs synchronously; load last real autonomy snapshot off the main thread
@@ -1283,7 +1294,18 @@ class CompanionService : Service() {
         }
 
         override fun onHome() {
-            SystemNavBarController.performHome(this@CompanionService, prefs)
+            prefs.pauseHomeInterceptUntilMs = 0L
+            HmiNavigator.resetToRoot()
+            val intent = Intent(this@CompanionService, LauncherActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                )
+                putExtra(HmiNavigator.EXTRA_OPEN_COCKPIT, true)
+            }
+            runCatching { startActivity(intent) }
         }
 
         override fun onHomeLongPress() {
@@ -1325,6 +1347,7 @@ class CompanionService : Service() {
         override fun onVoice() {
             val intent = Intent(this@CompanionService, LauncherActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                putExtra(HmiNavigator.EXTRA_OPEN_VOICE, true)
             }
             runCatching { startActivity(intent) }
         }

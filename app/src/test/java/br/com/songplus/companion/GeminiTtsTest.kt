@@ -122,6 +122,23 @@ class GeminiTtsTest {
             "Aquecimento banco do passageiro no nível 1",
             VehicleActionSpeechMapper.phraseForClimate(ClimateCommand.SetSeatHeat(SeatPosition.PASSENGER, 1))
         )
+        assertEquals(
+            "Ligando ar no máximo e ventilação dos bancos dianteiros",
+            VehicleActionSpeechMapper.phraseForAction(VehicleAction.AC_MAX_COOL)
+        )
+        assertEquals(
+            "Ligando ar no máximo e ventilação dos bancos dianteiros",
+            VehicleActionSpeechMapper.phraseForClimate(ClimateCommand.SetMaxCool(true))
+        )
+        assertEquals(
+            "Desativando modo máximo do ar-condicionado",
+            VehicleActionSpeechMapper.phraseForClimate(ClimateCommand.SetMaxCool(false))
+        )
+        assertTrue(
+            VehicleActionSpeechMapper.COMMON_PREWARM_PHRASES.contains(
+                "Ligando ar no máximo e ventilação dos bancos dianteiros"
+            )
+        )
     }
 
     @Test

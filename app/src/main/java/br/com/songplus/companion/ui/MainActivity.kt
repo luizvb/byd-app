@@ -19,6 +19,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -206,6 +207,30 @@ class MainActivity : AppCompatActivity() {
 
         syncUiFromPrefs()
         refreshPresetPillHighlights()
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                handleSettingsBack()
+            }
+        })
+        if (intent?.getBooleanExtra(HmiNavigator.EXTRA_IS_BACK_NAVIGATION, false) != true) {
+            HmiNavigator.recordCurrent(HmiRoute(HmiNavDestination.SETTINGS))
+        }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent?.getBooleanExtra(HmiNavigator.EXTRA_IS_BACK_NAVIGATION, false) != true) {
+            HmiNavigator.recordCurrent(HmiRoute(HmiNavDestination.SETTINGS))
+        }
+    }
+
+    private fun handleSettingsBack() {
+        persistTextFields()
+        if (!HmiNavigator.navigateBack(this, HmiRoute(HmiNavDestination.SETTINGS))) {
+            finish()
+        }
     }
 
     override fun onResume() {
@@ -378,10 +403,24 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showThemeSelectorDialog(anchorView: View? = null) {
+        VehicleQuickDialogs.showCockpitThemeDialog(
+            context = this,
+            prefs = prefs,
+            anchorView = anchorView,
+            onThemeSelected = { chosen ->
+                applyCockpitTheme()
+                syncUiFromPrefs()
+                toast("Tema ativado: ${chosen.titlePt}")
+            }
+        )
+    }
+
     private fun setupShellNavigationAndFooter() {
+        val settingsRoute = HmiRoute(HmiNavDestination.SETTINGS)
         fun go(dest: HmiNavDestination) {
             persistTextFields()
-            HmiNavigator.navigate(this, dest)
+            HmiNavigator.navigate(this, dest, fromRoute = settingsRoute)
         }
 
         val navCallbacks = HmiShellController.NavCallbacks(
@@ -391,7 +430,8 @@ class MainActivity : AppCompatActivity() {
             onMap = { go(HmiNavDestination.MAP) },
             onSentry = { go(HmiNavDestination.SENTRY) },
             onSettings = { /* already on Settings */ },
-            onCockpitLongPress = { selectConfigTab(4) }
+            onCockpitLongPress = { showThemeSelectorDialog() },
+            onCockpitLongPressAnchor = { anchor -> showThemeSelectorDialog(anchor) }
         )
 
         val onVoiceAction: () -> Unit = {
@@ -429,7 +469,8 @@ class MainActivity : AppCompatActivity() {
             onProfileClick = { showProfilePickerDialog() },
             onProfileAnchorClick = { anchor -> showProfilePickerDialog(anchor) },
             onVoiceClick = onVoiceAction,
-            onVoiceLongClick = { showGeminiLiveConfigDialog() }
+            onVoiceLongClick = { showGeminiLiveConfigDialog() },
+            onBackClick = { handleSettingsBack() }
         )
 
         val dockCallbacks = HmiShellController.DockCallbacks(
@@ -1460,7 +1501,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     prefs.routeTrackingEnabled = true
                     toast("Abra o Mapa para conceder a permissão de GPS.")
-                    HmiNavigator.navigate(this, HmiNavDestination.MAP)
+                    HmiNavigator.navigate(this, HmiNavDestination.MAP, fromRoute = HmiRoute(HmiNavDestination.SETTINGS))
                 }
             } else {
                 val saved = tracker?.stopTracking(save = true)
@@ -1473,7 +1514,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         binding.btnOpenRouteMapMain.setOnClickListener {
-            HmiNavigator.navigate(this, HmiNavDestination.MAP)
+            HmiNavigator.navigate(this, HmiNavDestination.MAP, fromRoute = HmiRoute(HmiNavDestination.SETTINGS))
         }
         binding.btnOpenTripHistory.setOnClickListener {
             TripDialogs.showConsumptionHistoryDialog(
@@ -1547,7 +1588,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnLiveCameras.setOnClickListener {
-            HmiNavigator.navigate(this, HmiNavDestination.SENTRY)
+            HmiNavigator.navigate(this, HmiNavDestination.SENTRY, fromRoute = HmiRoute(HmiNavDestination.SETTINGS))
         }
 
         binding.btnSaveCameraEvent.setOnClickListener {
@@ -2116,7 +2157,16 @@ class MainActivity : AppCompatActivity() {
             val key = binding.etGeminiApiKey.text?.toString()?.trim().orEmpty()
             prefs.geminiApiKey = key
             refreshTtsStatusLine()
+            refreshGeminiLiveMcpStatus()
             toast(if (key.isNotEmpty()) "Chave da API Gemini salva ✓" else "Chave da API Gemini removida.")
+        }
+
+        binding.btnClearGeminiKey.setOnClickListener {
+            prefs.clearGeminiApiKey()
+            binding.etGeminiApiKey.setText("")
+            refreshTtsStatusLine()
+            refreshGeminiLiveMcpStatus()
+            AppToast.show(this, "Chave Gemini antiga removida. Cole a nova chave ou envie pelo celular/Web.")
         }
 
         binding.btnTtsModel.setOnClickListener {
@@ -2206,8 +2256,10 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnTtsTest.setOnClickListener {
             val typedKey = binding.etGeminiApiKey.text?.toString()?.trim().orEmpty()
-            if (typedKey != prefs.geminiApiKey) {
+            if (typedKey.isNotBlank() && (typedKey != prefs.geminiApiKey || !prefs.hasSavedGeminiApiKey())) {
                 prefs.geminiApiKey = typedKey
+                refreshTtsStatusLine()
+                refreshGeminiLiveMcpStatus()
             }
             val svc = companionService
             if (svc == null) {
@@ -2220,8 +2272,10 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnTtsPrewarm.setOnClickListener {
             val typedKey = binding.etGeminiApiKey.text?.toString()?.trim().orEmpty()
-            if (typedKey != prefs.geminiApiKey) {
+            if (typedKey.isNotBlank() && (typedKey != prefs.geminiApiKey || !prefs.hasSavedGeminiApiKey())) {
                 prefs.geminiApiKey = typedKey
+                refreshTtsStatusLine()
+                refreshGeminiLiveMcpStatus()
             }
             val svc = companionService ?: return@setOnClickListener
             if (prefs.geminiApiKey.isBlank()) {
@@ -3005,6 +3059,8 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnDeleteAllVideos.setTextColor(ObsidianTokens.ERROR)
         binding.btnDeleteAllVideos.typeface = HmiFonts.SANS_BOLD
+        binding.btnClearGeminiKey.setTextColor(p.error)
+        binding.btnClearGeminiKey.typeface = HmiFonts.SANS_BOLD
 
         cachedTextRoles.forEach { (tv, role) ->
             val color = when (role) {
@@ -3015,6 +3071,7 @@ class MainActivity : AppCompatActivity() {
             }
             tv.setTextColor(color)
         }
+        binding.tvGeminiKeyLanHint.setTextColor(p.onSurfaceVariant)
 
         binding.tvSplitEngineBadge.setBackgroundResource(
             if (isOcean) R.drawable.bg_ocean_badge_mint else R.drawable.bg_badge_glass

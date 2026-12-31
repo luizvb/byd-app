@@ -598,16 +598,24 @@ class BydVehicleController(
                     acCompressorOn = prev.acCompressorOn,
                     acOn = prev.acOn
                 )
-                is ClimateCommand.SetMaxCool -> s.copy(
-                    acOn = prev.acOn,
-                    acMaxCool = prev.acMaxCool,
-                    acAutoMode = prev.acAutoMode,
-                    acCompressorOn = prev.acCompressorOn,
-                    acTargetTempC = prev.acTargetTempC,
-                    acPassengerTempC = prev.acPassengerTempC,
-                    acFanLevel = prev.acFanLevel,
-                    acCycleMode = prev.acCycleMode
-                )
+                is ClimateCommand.SetMaxCool -> if (cmd.on) {
+                    s.copy(
+                        acOn = prev.acOn,
+                        acMaxCool = prev.acMaxCool,
+                        acAutoMode = prev.acAutoMode,
+                        acCompressorOn = prev.acCompressorOn,
+                        acTargetTempC = prev.acTargetTempC,
+                        acPassengerTempC = prev.acPassengerTempC,
+                        acFanLevel = prev.acFanLevel,
+                        acCycleMode = prev.acCycleMode,
+                        seatVentLevel = prev.seatVentLevel,
+                        seatHeatLevel = prev.seatHeatLevel,
+                        seatPassVentLevel = prev.seatPassVentLevel,
+                        seatPassHeatLevel = prev.seatPassHeatLevel
+                    )
+                } else {
+                    s.copy(acMaxCool = prev.acMaxCool)
+                }
                 is ClimateCommand.SetDualZone -> s.copy(
                     acDualZone = prev.acDualZone,
                     acPassengerTempC = prev.acPassengerTempC
@@ -733,8 +741,21 @@ class BydVehicleController(
                 VehicleAction.DOORS_LOCK,
                 VehicleAction.DOORS_UNLOCK -> s.copy(doorsLocked = prev.doorsLocked)
                 VehicleAction.LIGHTS_FLASH_HORN -> s.copy(lightsFlashing = prev.lightsFlashing)
+                VehicleAction.AC_MAX_COOL -> s.copy(
+                    acOn = prev.acOn,
+                    acAutoMode = prev.acAutoMode,
+                    acCompressorOn = prev.acCompressorOn,
+                    acMaxCool = prev.acMaxCool,
+                    acTargetTempC = prev.acTargetTempC,
+                    acPassengerTempC = prev.acPassengerTempC,
+                    acFanLevel = prev.acFanLevel,
+                    acCycleMode = prev.acCycleMode,
+                    seatVentLevel = prev.seatVentLevel,
+                    seatHeatLevel = prev.seatHeatLevel,
+                    seatPassVentLevel = prev.seatPassVentLevel,
+                    seatPassHeatLevel = prev.seatPassHeatLevel
+                )
                 VehicleAction.AC_ON,
-                VehicleAction.AC_MAX_COOL,
                 VehicleAction.AC_OFF,
                 VehicleAction.AC_AUTO_ON,
                 VehicleAction.AC_DEFROST,
@@ -816,7 +837,11 @@ class BydVehicleController(
                         acTargetTempC = ClimateCommand.MIN_TEMP_C,
                         acPassengerTempC = ClimateCommand.MIN_TEMP_C,
                         acFanLevel = ClimateCommand.MAX_FAN_LEVEL,
-                        acCycleMode = AcCycleMode.INTERNAL
+                        acCycleMode = AcCycleMode.INTERNAL,
+                        seatVentLevel = ClimateCommand.MAX_SEAT_LEVEL,
+                        seatHeatLevel = 0,
+                        seatPassVentLevel = ClimateCommand.MAX_SEAT_LEVEL,
+                        seatPassHeatLevel = 0
                     )
                 } else {
                     s.copy(acMaxCool = false)
@@ -926,7 +951,11 @@ class BydVehicleController(
                     acTargetTempC = ClimateCommand.MIN_TEMP_C,
                     acPassengerTempC = ClimateCommand.MIN_TEMP_C,
                     acFanLevel = ClimateCommand.MAX_FAN_LEVEL,
-                    acCycleMode = AcCycleMode.INTERNAL
+                    acCycleMode = AcCycleMode.INTERNAL,
+                    seatVentLevel = ClimateCommand.MAX_SEAT_LEVEL,
+                    seatHeatLevel = 0,
+                    seatPassVentLevel = ClimateCommand.MAX_SEAT_LEVEL,
+                    seatPassHeatLevel = 0
                 )
                 VehicleAction.AC_OFF -> s.copy(acOn = false, acMaxCool = false)
                 VehicleAction.AC_AUTO_ON -> s.copy(acOn = true, acAutoMode = true)
@@ -1054,11 +1083,11 @@ class BydVehicleController(
         val acReport = executeAction(VehicleAction.AC_MAX_COOL, emitFeedback = false)
         val ventReport = executeAction(VehicleAction.WINDOWS_VENT, emitFeedback = false)
         if (acReport.success || ventReport.success) {
-            onCustomSpeech?.invoke("Preparando cabine: ligando ar no máximo e abrindo fresta nos vidros")
+            onCustomSpeech?.invoke("Preparando cabine: ligando ar no máximo, ventilação dos bancos dianteiros e abrindo fresta nos vidros")
         }
         return AutomationReport(
             success = acReport.success && ventReport.success,
-            summary = "Hot Day Start ativado (${outsideTempC}°C):\n• ${acReport.summary}\n• ${ventReport.summary}\n• Fechamento automático dos vidros agendado em 60s."
+            summary = "Hot Day Start ativado (${outsideTempC}°C — A/C Máx + bancos ventilados (motorista e passageiro) + fresta nos vidros):\n• ${acReport.summary}\n• ${ventReport.summary}\n• Fechamento automático dos vidros agendado em 60s."
         )
     }
 

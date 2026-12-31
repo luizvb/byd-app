@@ -11,6 +11,7 @@ import br.com.songplus.companion.adb.LocalAdbClient
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.launcher.LauncherActivity
 import br.com.songplus.companion.service.SongPlusAccessibilityService
+import br.com.songplus.companion.ui.HmiNavigator
 
 /**
  * Controls hiding/restoring the stock Android 10 bottom navigation bar on BYD DiLink 3.0
@@ -161,12 +162,14 @@ object SystemNavBarController {
 
     fun performHome(context: Context, prefs: AppPrefs? = null) {
         prefs?.pauseHomeInterceptUntilMs = 0L
+        HmiNavigator.resetToRoot()
         val intent = Intent(context, LauncherActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
                     Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
             )
+            putExtra(HmiNavigator.EXTRA_OPEN_COCKPIT, true)
         }
         runCatching { context.startActivity(intent) }
     }

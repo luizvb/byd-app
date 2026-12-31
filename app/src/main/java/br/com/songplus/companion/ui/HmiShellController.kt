@@ -101,7 +101,8 @@ object HmiShellController {
         val onProfileAnchorClick: ((View) -> Unit)? = null,
         val onVoiceClick: (() -> Unit)? = null,
         val onVoiceLongClick: (() -> Unit)? = null,
-        val onBydHomeClick: (() -> Unit)? = null
+        val onBydHomeClick: (() -> Unit)? = null,
+        val onBackClick: (() -> Unit)? = null
     )
 
     data class DockCallbacks(
@@ -232,6 +233,17 @@ object HmiShellController {
         } else {
             topBar.btnOceanBydHome.visibility = View.GONE
         }
+        if (callbacks.onBackClick != null) {
+            topBar.btnOceanNavBack.visibility = View.VISIBLE
+            topBar.btnOceanNavBack.setOnClickListener { v -> haptic(v); callbacks.onBackClick.invoke() }
+        } else {
+            topBar.btnOceanNavBack.visibility = View.GONE
+            topBar.btnOceanNavBack.setOnClickListener(null)
+        }
+    }
+
+    fun setOceanBackVisible(topBar: ViewOceanTopBarBinding, visible: Boolean) {
+        topBar.btnOceanNavBack.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
     fun renderOceanTopBar(
@@ -429,6 +441,17 @@ object HmiShellController {
         if (callbacks.onBydHomeClick == null) {
             topBar.btnBydHome.visibility = View.GONE
         }
+        if (callbacks.onBackClick != null) {
+            topBar.btnObsidianNavBack.visibility = View.VISIBLE
+            topBar.btnObsidianNavBack.setOnClickListener { v -> haptic(v); callbacks.onBackClick.invoke() }
+        } else {
+            topBar.btnObsidianNavBack.visibility = View.GONE
+            topBar.btnObsidianNavBack.setOnClickListener(null)
+        }
+    }
+
+    fun setObsidianBackVisible(topBar: ViewObsidianTopBarBinding, visible: Boolean) {
+        topBar.btnObsidianNavBack.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
     fun renderObsidianTopBar(

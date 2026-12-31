@@ -8,6 +8,21 @@
     android:orientation="horizontal"
     android:paddingHorizontal="16dp">
 
+    <!-- Contextual Back Button (visible on non-root destinations) -->
+    <ImageView
+        android:id="@+id/btnObsidianNavBack"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_marginEnd="8dp"
+        android:background="@drawable/bg_btn_secondary_obsidian"
+        android:clickable="true"
+        android:contentDescription="Voltar"
+        android:focusable="true"
+        android:padding="8dp"
+        android:src="@drawable/ic_nav_back"
+        android:visibility="gone"
+        app:tint="@color/obsidian_on_surface" />
+
     <!-- Left: Context Icon Box + Primary Title + Live Status Subtitle -->
     <LinearLayout
         android:id="@+id/btnGreetingArea"

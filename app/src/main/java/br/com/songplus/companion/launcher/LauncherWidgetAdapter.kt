@@ -503,7 +503,7 @@ class LauncherWidgetAdapter(
             )
         )
         container.addView(infoText("Bancos: ${if (s.hasAnySeatActive()) s.seatShortLabel() else "Desligados"}", p.onSurfaceVariant))
-        container.addView(switchRow(p, "Hot Day Start (≥ ${prefs.hotDayTempThresholdC}°C: A/C Max + fresta)", prefs.hotDayStartEnabled) {
+        container.addView(switchRow(p, "Hot Day Start (≥ ${prefs.hotDayTempThresholdC}°C: A/C Max + bancos + fresta)", prefs.hotDayStartEnabled) {
             prefs.hotDayStartEnabled = it
         })
         container.addView(switchRow(p, "Manter Wi-Fi Ligado (CarPlay/AA)", prefs.keepWifiOn) {
@@ -514,7 +514,9 @@ class LauncherWidgetAdapter(
             setPadding(0, dp(4), 0, 0)
         }
         val btnPanel = pillButton(p, "Clima & Bancos", primary = true) { callbacks.onOpenClimatePanel() }
-        val btnHot = pillButton(p, "Hot Day", primary = false) { callbacks.onHotDayStartNow() }
+        val btnHot = pillButton(p, "Hot Day", primary = false) { callbacks.onHotDayStartNow() }.apply {
+            contentDescription = "Hot Day Start: A/C máximo, ventilação dos bancos dianteiros e fresta nos vidros"
+        }
         val btnDefrost = pillButton(p, "Desemb.", primary = false) { callbacks.onVehicleAction(VehicleAction.AC_DEFROST) }
         row.addView(btnPanel, LinearLayout.LayoutParams(0, dp(42), 1.3f).apply { marginEnd = dp(6) })
         row.addView(btnHot, LinearLayout.LayoutParams(0, dp(42), 0.9f).apply { marginEnd = dp(6) })

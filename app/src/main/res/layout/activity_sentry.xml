@@ -24,6 +24,50 @@
         android:focusable="false" />
 
     <!-- ================================================================ -->
+    <!-- CANONICAL HMI SHELL (Standardized Top Bar + Camera/Player Stage) -->
+    <!-- ================================================================ -->
+    <LinearLayout
+        android:id="@+id/sentryContentShell"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <!-- Shared Canonical Ocean Top Bar -->
+        <LinearLayout
+            android:id="@+id/oceanTopBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="20dp"
+            android:paddingTop="16dp"
+            android:paddingBottom="6dp">
+
+            <include
+                android:id="@+id/oceanSentryHeader"
+                layout="@layout/view_ocean_top_bar" />
+        </LinearLayout>
+
+        <!-- Shared Canonical Obsidian Top Bar (Secondary Theme) -->
+        <include
+            android:id="@+id/obsidianTopBar"
+            layout="@layout/view_obsidian_top_bar"
+            android:visibility="gone" />
+
+        <View
+            android:id="@+id/obsidianTopDivider"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/obsidian_outline_variant"
+            android:visibility="gone" />
+
+        <!-- Camera & Recordings Stage Container -->
+        <FrameLayout
+            android:id="@+id/sentryStageContainer"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+    <!-- ================================================================ -->
     <!-- STAGE 1: FULL-BLEED LIVE CAMERAS (GPU 2×2 Quad + Single Focus)   -->
     <!-- ================================================================ -->
     <FrameLayout
@@ -522,13 +566,13 @@
             android:text="@string/sentry_back_cockpit"
             android:textColor="@color/ocean_ink"
             android:textSize="11.5sp"
-            android:textStyle="bold" />
+            android:textStyle="bold"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/btnViewLive"
             android:layout_width="wrap_content"
             android:layout_height="34dp"
-            android:layout_marginStart="6dp"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
@@ -1175,7 +1219,7 @@
                     android:id="@+id/tvDashcamLoopHint"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Inicia ao colocar em D e encerra ao voltar para P."
+                    android:text="Grava a viagem completa em arquivo contínuo (D → P), dividindo apenas no limite máximo do arquivo."
                     android:textColor="@color/ocean_muted"
                     android:textSize="11sp" />
 
@@ -1231,7 +1275,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="5dp"
-                    android:text="0,0 / 2048 MB · Seg. 3 min"
+                    android:text="0,0 / 2048 MB · Viagem contínua"
                     android:textColor="@color/ocean_muted"
                     android:textSize="10.5sp" />
             </LinearLayout>
@@ -1271,13 +1315,14 @@
                         android:text="Segmento: 3 min"
                         android:textColor="@color/ocean_ink"
                         android:textSize="11sp"
-                        android:textStyle="bold" />
+                        android:textStyle="bold"
+                        android:visibility="gone" />
 
                     <TextView
                         android:id="@+id/btnStorageQuota"
                         android:layout_width="0dp"
                         android:layout_height="36dp"
-                        android:layout_marginStart="6dp"
+                        android:layout_marginStart="0dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_ocean_pill_ghost"
                         android:clickable="true"
@@ -1499,5 +1544,7 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical" />
         </ScrollView>
+    </LinearLayout>
+        </FrameLayout>
     </LinearLayout>
 </FrameLayout>

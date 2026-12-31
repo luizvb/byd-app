@@ -2,6 +2,7 @@ package br.com.songplus.companion.connected
 
 import br.com.songplus.companion.camera.DashcamCaptureEngine
 import br.com.songplus.companion.camera.DashcamSentryManager
+import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.AutonomyHistoryRepository
 import br.com.songplus.companion.data.RouteGeometry
 import br.com.songplus.companion.data.RouteRepository
@@ -41,6 +42,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   GET  /api/cameras/mjpeg    -> Live MJPEG camera stream (multipart/x-mixed-replace)
  *   POST /api/action?cmd=<KEY> -> Dispatches a VehicleAction key (reports real ok: true/false)
  *   GET  /api/clips            -> JSON array of saved dashcam clips
+ *   GET  /api/config/gemini-key -> Masked status of configured Gemini API key (never returns raw secret)
+ *   POST /api/config/gemini-key -> Updates or clears the vehicle's Gemini API key over authenticated LAN
  *   POST /mcp                  -> MCP Streamable HTTP (JSON-RPC 2.0) endpoint
  */
 class WebDashboardServer(
@@ -59,7 +62,9 @@ class WebDashboardServer(
     private val onAction: suspend (String) -> String,
     private val latestJpegProvider: (() -> Pair<Long, ByteArray>?)? = null,
     private val allowUnauthLoopback: Boolean = true,
-    private val allowedOriginsProvider: () -> Set<String> = { emptySet() }
+    private val allowedOriginsProvider: () -> Set<String> = { emptySet() },
+    private val prefs: AppPrefs? = null,
+    private val onGeminiKeyChanged: () -> Unit = {}
 ) {
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
@@ -573,6 +578,71 @@ class WebDashboardServer(
                         Triple(if (ok) "200 OK" else "409 Conflict", "application/json; charset=utf-8", resp.toString())
                     }
                 }
+                method == "GET" && path == "/api/config/gemini-key" -> {
+                    val p = prefs
+                    if (p == null) {
+                        Triple(
+                            "501 Not Implemented",
+                            "application/json; charset=utf-8",
+                            JSONObject().put("ok", false).put("error", "Configuração Gemini indisponível.").toString()
+                        )
+                    } else {
+                        val resp = JSONObject()
+                            .put("ok", true)
+                            .put("configured", p.geminiApiKey.isNotBlank())
+                            .put("savedInDevice", p.hasSavedGeminiApiKey())
+                            .put("masked", p.geminiApiKeyMasked())
+                        Triple("200 OK", "application/json; charset=utf-8", resp.toString())
+                    }
+                }
+                method == "POST" && path == "/api/config/gemini-key" -> {
+                    val p = prefs
+                    if (p == null) {
+                        Triple(
+                            "501 Not Implemented",
+                            "application/json; charset=utf-8",
+                            JSONObject().put("ok", false).put("error", "Configuração Gemini indisponível.").toString()
+                        )
+                    } else {
+                        val bodyJson = runCatching { JSONObject(requestBody.ifBlank { "{}" }) }.getOrNull()
+                        if (bodyJson == null) {
+                            Triple(
+                                "400 Bad Request",
+                                "application/json; charset=utf-8",
+                                JSONObject().put("ok", false).put("error", "Corpo JSON inválido.").toString()
+                            )
+                        } else if (bodyJson.optBoolean("clear", false)) {
+                            p.clearGeminiApiKey()
+                            onGeminiKeyChanged()
+                            val resp = JSONObject()
+                                .put("ok", true)
+                                .put("configured", p.geminiApiKey.isNotBlank())
+                                .put("savedInDevice", p.hasSavedGeminiApiKey())
+                                .put("masked", p.geminiApiKeyMasked())
+                                .put("message", "Chave Gemini removida do carro.")
+                            Triple("200 OK", "application/json; charset=utf-8", resp.toString())
+                        } else {
+                            val key = bodyJson.optString("apiKey", "").trim()
+                            if (key.length < 10) {
+                                Triple(
+                                    "400 Bad Request",
+                                    "application/json; charset=utf-8",
+                                    JSONObject().put("ok", false).put("error", "Chave Gemini inválida (muito curta).").toString()
+                                )
+                            } else {
+                                p.geminiApiKey = key
+                                onGeminiKeyChanged()
+                                val resp = JSONObject()
+                                    .put("ok", true)
+                                    .put("configured", true)
+                                    .put("savedInDevice", p.hasSavedGeminiApiKey())
+                                    .put("masked", p.geminiApiKeyMasked())
+                                    .put("message", "Chave Gemini atualizada no carro com sucesso.")
+                                Triple("200 OK", "application/json; charset=utf-8", resp.toString())
+                            }
+                        }
+                    }
+                }
                 else -> {
                     Triple("404 Not Found", "application/json; charset=utf-8", JSONObject().put("error", "Not found").toString())
                 }
@@ -1022,6 +1092,18 @@ class WebDashboardServer(
       <button onclick="act('AC_SYNC_ON', this)">SYNC Zonas</button>
     </div>
   </div>
+  <div class="card">
+    <div class="row" style="margin-bottom:8px">
+      <p class="sub" style="color:#38BDF8;font-weight:700">Chave API Gemini (Voz &amp; IA)</p>
+      <span class="badge" id="geminiKeyBadge">--</span>
+    </div>
+    <p class="sub" id="geminiKeyStatus" style="margin-bottom:10px">Status: verificando...</p>
+    <input type="password" id="geminiKeyInput" placeholder="Cole a nova chave AIza..." autocomplete="off"/>
+    <div class="grid">
+      <button id="btnUpdateGeminiKey" class="primary" onclick="updateGeminiKey(this)">Atualizar Chave</button>
+      <button id="btnClearGeminiKey" onclick="clearGeminiKey(this)">Limpar Chave Antiga</button>
+    </div>
+  </div>
   <div class="card"><div id="log">Pronto</div></div>
 <script>
 const params = new URLSearchParams(window.location.search);
@@ -1086,6 +1168,93 @@ function applyStatus(d) {
   setAct('btnLaneSport', d.laneAssistFeel === 'Sport'); setAct('btnLaneNormal', d.laneAssistFeel !== 'Sport');
   setAct('btnAcOn', d.acOn); setAct('btnAcOff', !d.acOn);
 }
+function applyGeminiKeyStatus(d) {
+  const masked = (d && d.masked) ? d.masked : 'Não configurada';
+  const configured = !!(d && d.configured);
+  document.getElementById('geminiKeyStatus').textContent = 'Status: ' + masked;
+  const b = document.getElementById('geminiKeyBadge');
+  b.textContent = configured ? 'Ativa' : 'Ausente';
+  b.className = 'badge ' + (configured ? 'live' : 'warn');
+}
+async function refreshGeminiKeyStatus() {
+  try {
+    const r = await fetch('/api/config/gemini-key', { headers: authHeaders() });
+    if (r.status === 401) {
+      document.getElementById('geminiKeyStatus').textContent = 'Status: informe o token acima';
+      const b = document.getElementById('geminiKeyBadge');
+      b.textContent = '401';
+      b.className = 'badge warn';
+      return;
+    }
+    if (!r.ok) return;
+    applyGeminiKeyStatus(await r.json());
+  } catch (_) {}
+}
+async function updateGeminiKey(btn) {
+  const input = document.getElementById('geminiKeyInput');
+  const apiKey = (input.value || '').trim();
+  if (apiKey.length < 10) {
+    setLog('Chave Gemini inválida (mínimo 10 caracteres).', 'err');
+    return;
+  }
+  if (btn) btn.disabled = true;
+  setLog('Atualizando chave Gemini no carro...', '');
+  try {
+    const hdrs = Object.assign({ 'Content-Type': 'application/json' }, authHeaders());
+    const r = await fetch('/api/config/gemini-key', {
+      method: 'POST',
+      headers: hdrs,
+      body: JSON.stringify({ apiKey: apiKey })
+    });
+    if (r.status === 401) {
+      document.getElementById('authBox').style.display = 'block';
+      setLog('Token inválido ou ausente (HTTP 401)', 'err');
+      return;
+    }
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.ok === false) {
+      setLog(d.error || d.message || ('Falha HTTP ' + r.status), 'err');
+    } else {
+      input.value = '';
+      applyGeminiKeyStatus(d);
+      setLog(d.message || 'Chave Gemini atualizada no carro.', 'ok');
+    }
+  } catch (_) {
+    setLog('Falha de conexão ao atualizar chave Gemini', 'err');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+async function clearGeminiKey(btn) {
+  if (!window.confirm('Remover a chave Gemini salva no carro?')) return;
+  if (btn) btn.disabled = true;
+  setLog('Removendo chave Gemini salva...', '');
+  try {
+    const hdrs = Object.assign({ 'Content-Type': 'application/json' }, authHeaders());
+    const r = await fetch('/api/config/gemini-key', {
+      method: 'POST',
+      headers: hdrs,
+      body: JSON.stringify({ clear: true })
+    });
+    if (r.status === 401) {
+      document.getElementById('authBox').style.display = 'block';
+      setLog('Token inválido ou ausente (HTTP 401)', 'err');
+      return;
+    }
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.ok === false) {
+      setLog(d.error || d.message || ('Falha HTTP ' + r.status), 'err');
+    } else {
+      document.getElementById('geminiKeyInput').value = '';
+      applyGeminiKeyStatus(d);
+      setLog(d.message || 'Chave Gemini removida do carro.', 'ok');
+    }
+  } catch (_) {
+    setLog('Falha de conexão ao limpar chave Gemini', 'err');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
 async function refresh() {
   try {
     const r = await fetch('/api/status', { headers: authHeaders() });
@@ -1114,6 +1283,7 @@ function stopPollingFallback() {
 function startEvents() {
   if (es) { es.close(); es = null; }
   refresh();
+  refreshGeminiKeyStatus();
   if (typeof EventSource === 'undefined') { startPollingFallback(); return; }
   try {
     es = new EventSource(withToken('/api/events'));

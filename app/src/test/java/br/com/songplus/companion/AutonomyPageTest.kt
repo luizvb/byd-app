@@ -1,6 +1,7 @@
 package br.com.songplus.companion
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -10,13 +11,20 @@ import androidx.test.core.app.ApplicationProvider
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.AutonomyHistoryRepository
 import br.com.songplus.companion.data.AutonomySample
+import br.com.songplus.companion.data.CockpitTheme
 import br.com.songplus.companion.data.TripAndBatteryRepository
 import br.com.songplus.companion.data.TripRecord
 import br.com.songplus.companion.launcher.LauncherActivity
+import br.com.songplus.companion.ui.HmiNavDestination
 import br.com.songplus.companion.ui.HmiNavigator
+import br.com.songplus.companion.ui.HmiRoute
 import br.com.songplus.companion.ui.RouteMapActivity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -34,18 +42,28 @@ class AutonomyPageTest {
 
     private val outDir = File("build/test-screenshots").apply { mkdirs() }
 
+    @Before
+    fun setUp() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("song_plus_companion_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+        HmiNavigator.resetToRoot()
+    }
+
     private fun autonomyIntent() = Intent(
-        ApplicationProvider.getApplicationContext<android.content.Context>(),
+        ApplicationProvider.getApplicationContext<Context>(),
         RouteMapActivity::class.java
     ).putExtra(HmiNavigator.EXTRA_VIEW_AUTONOMY, true)
 
     @Test
     fun clickingConsumoWidgetOpensUnifiedMapAndAutonomyScreen() {
-        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
         val prefs = AppPrefs(ctx)
 
         // Default Ocean Spatial theme autonomy card
-        prefs.cockpitTheme = br.com.songplus.companion.data.CockpitTheme.OCEAN_SPATIAL.key
+        prefs.cockpitTheme = CockpitTheme.OCEAN_SPATIAL.key
         val oceanLauncher = Robolectric.buildActivity(LauncherActivity::class.java).setup().get()
         assertTrue(!oceanLauncher.findViewById<View>(R.id.cardOceanAutonomy).isClickable)
         oceanLauncher.findViewById<View>(R.id.oceanAutonomyKpiTap).performClick()
@@ -54,7 +72,7 @@ class AutonomyPageTest {
         assertTrue(oceanIntent?.getBooleanExtra(HmiNavigator.EXTRA_VIEW_AUTONOMY, false) == true)
 
         // Secondary Obsidian Detailed theme autonomy cards
-        prefs.cockpitTheme = br.com.songplus.companion.data.CockpitTheme.OBSIDIAN_DETAILED.key
+        prefs.cockpitTheme = CockpitTheme.OBSIDIAN_DETAILED.key
         val controller = Robolectric.buildActivity(LauncherActivity::class.java).setup()
         val launcher = controller.get()
 
@@ -72,12 +90,13 @@ class AutonomyPageTest {
     }
 
     @Test
-    fun renderAutonomyStudioScreenshotsAndVerifyInteractions() {
-        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+    fun renderAutonomyStudioScreenshotsAndVerifyPureInformationalMode() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
 
         // 1. Default launch (clean session fallback)
         val emptyCtrl = Robolectric.buildActivity(RouteMapActivity::class.java, autonomyIntent()).setup()
         val emptyActivity = emptyCtrl.get()
+        assertAllAutonomyActionControlsHidden(emptyActivity)
         renderAndSave(emptyActivity, 1280, 720, "autonomy_page_empty.png")
         assertTrue(File(outDir, "autonomy_page_empty.png").length() > 4096)
 
@@ -157,28 +176,127 @@ class AutonomyPageTest {
         // 2. Populated Autonomy Studio (km/L + Atividade)
         val ctrl = Robolectric.buildActivity(RouteMapActivity::class.java, autonomyIntent()).setup()
         val activity = ctrl.get()
+        assertAllAutonomyActionControlsHidden(activity)
+        assertInformationalViewsVisibleAndPopulated(activity)
+        val nowKmL = activity.findViewById<TextView>(R.id.tvKpiNowValue).text.toString()
+        assertTrue("Expected km/L initially, got: $nowKmL", nowKmL.contains("km/L"))
         renderAndSave(activity, 1280, 720, "autonomy_page_activity_data.png")
         assertTrue(File(outDir, "autonomy_page_activity_data.png").length() > 4096)
 
-        // 3. Projeção & Custo tab + EV km chart metric
+        // 3. Projeção & Custo tab + EV km chart metric (pure read-only summaries remain interactive)
         activity.findViewById<TextView>(R.id.tabSideProjection).performClick()
         activity.findViewById<TextView>(R.id.chipMetricEv).performClick()
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.panelSideProjection).visibility)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.panelSideActivity).visibility)
         renderAndSave(activity, 1280, 720, "autonomy_page_projection.png")
         assertTrue(File(outDir, "autonomy_page_projection.png").length() > 4096)
 
-        // 4. Verify unit toggle flips km/L -> L/100
-        val nowBefore = activity.findViewById<TextView>(R.id.tvKpiNowValue).text.toString()
-        assertTrue("Expected km/L initially, got: $nowBefore", nowBefore.contains("km/L"))
-        activity.findViewById<TextView>(R.id.btnAutonomyUnitToggle).performClick()
-        val nowAfter = activity.findViewById<TextView>(R.id.tvKpiNowValue).text.toString()
-        assertTrue("Expected L/100 after toggle, got: $nowAfter", nowAfter.contains("L/100"))
+        // 4. Respects L/100km preference cleanly without needing an inline action toggle button
+        prefs.showKmPerLiter = false
+        val lPer100Activity = Robolectric.buildActivity(RouteMapActivity::class.java, autonomyIntent()).setup().get()
+        assertAllAutonomyActionControlsHidden(lPer100Activity)
+        val nowL100 = lPer100Activity.findViewById<TextView>(R.id.tvKpiNowValue).text.toString()
+        assertTrue("Expected L/100 when showKmPerLiter=false, got: $nowL100", nowL100.contains("L/100"))
 
         // 5. Secondary Obsidian Detailed Autonomy Studio
-        prefs.cockpitTheme = br.com.songplus.companion.data.CockpitTheme.OBSIDIAN_DETAILED.key
+        prefs.cockpitTheme = CockpitTheme.OBSIDIAN_DETAILED.key
         prefs.showKmPerLiter = true
         val obsidianAutonomy = Robolectric.buildActivity(RouteMapActivity::class.java, autonomyIntent()).setup().get()
+        assertAllAutonomyActionControlsHidden(obsidianAutonomy)
+        assertInformationalViewsVisibleAndPopulated(obsidianAutonomy)
         renderAndSave(obsidianAutonomy, 1280, 720, "autonomy_page_obsidian.png")
         assertTrue(File(outDir, "autonomy_page_obsidian.png").length() > 4096)
+    }
+
+    @Test
+    fun backNavigationFromAutonomyUnwindsHistoryCorrectly() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+
+        // Flow 1: Cockpit -> Autonomy -> Back returns directly to Cockpit (not trapped on Map)
+        HmiNavigator.resetToRoot()
+        val directAutonomy = Robolectric.buildActivity(RouteMapActivity::class.java, autonomyIntent()).setup().get()
+        assertEquals(View.VISIBLE, directAutonomy.findViewById<View>(R.id.autonomyPanelHost).visibility)
+        assertEquals(View.GONE, directAutonomy.findViewById<View>(R.id.mapMainArea).visibility)
+        assertEquals(View.VISIBLE, directAutonomy.findViewById<View>(R.id.btnOceanNavBack).visibility)
+
+        directAutonomy.findViewById<View>(R.id.btnOceanNavBack).performClick()
+        val backToCockpit = shadowOf(directAutonomy).nextStartedActivity
+        assertNotNull("Expected Back from Cockpit -> Autonomy to launch LauncherActivity", backToCockpit)
+        assertEquals(LauncherActivity::class.java.name, backToCockpit?.component?.className)
+        assertTrue(backToCockpit?.getBooleanExtra(HmiNavigator.EXTRA_OPEN_COCKPIT, false) == true)
+        assertTrue(backToCockpit?.getBooleanExtra(HmiNavigator.EXTRA_IS_BACK_NAVIGATION, false) == true)
+
+        // Flow 2: Cockpit -> Map -> Autonomy -> Back returns in-place to Map, then Back returns to Cockpit
+        HmiNavigator.resetToRoot()
+        val mapIntent = Intent(ctx, RouteMapActivity::class.java)
+            .putExtra(HmiNavigator.EXTRA_VIEW_AUTONOMY, false)
+        val mapActivity = Robolectric.buildActivity(RouteMapActivity::class.java, mapIntent).setup().get()
+        assertEquals(View.VISIBLE, mapActivity.findViewById<View>(R.id.mapMainArea).visibility)
+        assertEquals(View.GONE, mapActivity.findViewById<View>(R.id.autonomyPanelHost).visibility)
+
+        // Switch from Map -> Autonomy
+        mapActivity.findViewById<View>(R.id.btnViewAutonomy).performClick()
+        assertEquals(View.GONE, mapActivity.findViewById<View>(R.id.mapMainArea).visibility)
+        assertEquals(View.VISIBLE, mapActivity.findViewById<View>(R.id.autonomyPanelHost).visibility)
+
+        // First Back press: Autonomy -> Map (in-place, no new activity launched)
+        mapActivity.onBackPressedDispatcher.onBackPressed()
+        assertNull(shadowOf(mapActivity).nextStartedActivity)
+        assertEquals(View.VISIBLE, mapActivity.findViewById<View>(R.id.mapMainArea).visibility)
+        assertEquals(View.GONE, mapActivity.findViewById<View>(R.id.autonomyPanelHost).visibility)
+
+        // Second Back press: Map -> Cockpit
+        mapActivity.findViewById<View>(R.id.btnOceanNavBack).performClick()
+        val secondBack = shadowOf(mapActivity).nextStartedActivity
+        assertNotNull("Expected Back from Map to return to Cockpit", secondBack)
+        assertEquals(LauncherActivity::class.java.name, secondBack?.component?.className)
+        assertTrue(secondBack?.getBooleanExtra(HmiNavigator.EXTRA_OPEN_COCKPIT, false) == true)
+        assertTrue(secondBack?.getBooleanExtra(HmiNavigator.EXTRA_IS_BACK_NAVIGATION, false) == true)
+
+        // Verify Cockpit -> Autonomy via HmiNavigator history stack also unwinds directly to Cockpit
+        HmiNavigator.resetToRoot()
+        HmiNavigator.recordCurrent(HmiRoute(HmiNavDestination.MAP, autonomy = true))
+        val backRoute = HmiNavigator.peekPrevious(HmiRoute(HmiNavDestination.MAP, autonomy = true))
+        assertEquals(HmiRoute(HmiNavDestination.COCKPIT), backRoute)
+    }
+
+    private fun assertAllAutonomyActionControlsHidden(activity: Activity) {
+        val hiddenIds = listOf(
+            R.id.cardAutoStudioControls,
+            R.id.btnBackAutonomy,
+            R.id.btnAutonomyUnitToggle,
+            R.id.btnAutonomyOpenMap,
+            R.id.btnAutonomyOpenHistory,
+            R.id.btnAutonomyRefresh,
+            R.id.btnAutonomyCalibrate,
+            R.id.btnResetActiveTrip,
+            R.id.btnSideViewAll,
+            R.id.activityQuickActionsStrip,
+            R.id.btnLogFuelTrip,
+            R.id.btnLogAcCharge,
+            R.id.btnQuickExportCsv,
+            R.id.oceanFooterBar,
+            R.id.obsidianFooterBar
+        )
+        hiddenIds.forEach { id ->
+            val v = activity.findViewById<View>(id)
+            assertNotNull("Expected view id $id to exist", v)
+            assertEquals("Expected view $id to be GONE", View.GONE, v.visibility)
+        }
+        assertFalse(activity.findViewById<View>(R.id.btnAutonomyRefresh).isClickable)
+        assertFalse(activity.findViewById<View>(R.id.btnLogFuelTrip).isClickable)
+    }
+
+    private fun assertInformationalViewsVisibleAndPopulated(activity: Activity) {
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardAutoStudioHero).visibility)
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.autonomyDualGauge).visibility)
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardAutoStudioChart).visibility)
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.autonomyTrendChart).visibility)
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardAutoStudioSide).visibility)
+        assertTrue(activity.findViewById<TextView>(R.id.tvHeroTotalRange).text.toString().isNotBlank())
+        assertTrue(activity.findViewById<TextView>(R.id.tvKpiByd50Value).text.toString().isNotBlank())
+        assertTrue(activity.findViewById<TextView>(R.id.tvKpiUserAvgValue).text.toString().isNotBlank())
+        assertTrue(activity.findViewById<TextView>(R.id.tvKpiTripSub).text.toString().isNotBlank())
     }
 
     private fun renderAndSave(activity: Activity, width: Int, height: Int, filename: String) {

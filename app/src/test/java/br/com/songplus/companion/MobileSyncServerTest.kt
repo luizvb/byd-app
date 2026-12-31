@@ -371,6 +371,152 @@ class MobileSyncServerTest {
         }
     }
 
+    @Test
+    fun webDashboardServer_geminiKeyEndpointsRequireAuthMaskSecretsAndClear() = runTest {
+        val store = VehicleStateStore(VehicleSnapshot(socPercent = 70))
+        val clipsDir = File(context.cacheDir, "gemini_clips_${System.nanoTime()}").apply { mkdirs() }
+        val dashcam = DashcamSentryManager(context, prefs, clipsDir)
+        prefs.clearGeminiApiKey()
+        var keyChangeCount = 0
+        val rawSecret = "AIzaSyTestSecretKey_1234567890"
+        val authHeaders = mapOf(
+            "X-SongPlus-Token" to "LAN_TOK_99",
+            "Content-Type" to "application/json; charset=utf-8"
+        )
+        val server = WebDashboardServer(
+            stateStore = store,
+            dashcamManager = dashcam,
+            apiTokenProvider = { "LAN_TOK_99" },
+            onAction = { "ok" },
+            prefs = prefs,
+            onGeminiKeyChanged = { keyChangeCount++ }
+        )
+        try {
+            val port = server.start(0).getOrThrow()
+
+            // Unauthenticated POST & GET must be rejected (401)
+            val (unauthPostCode, _) = httpRequest(
+                "POST",
+                "http://127.0.0.1:$port/api/config/gemini-key",
+                jsonBody = JSONObject().put("apiKey", rawSecret).toString()
+            )
+            assertEquals(401, unauthPostCode)
+            assertEquals(0, keyChangeCount)
+            assertFalse(prefs.hasSavedGeminiApiKey())
+
+            val (unauthGetCode, _) = httpRequest(
+                "GET",
+                "http://127.0.0.1:$port/api/config/gemini-key"
+            )
+            assertEquals(401, unauthGetCode)
+
+            // Too-short key rejected with 400
+            val (shortCode, shortBody) = httpRequest(
+                "POST",
+                "http://127.0.0.1:$port/api/config/gemini-key",
+                headers = authHeaders,
+                jsonBody = JSONObject().put("apiKey", "short").toString()
+            )
+            assertEquals(400, shortCode)
+            assertFalse(JSONObject(shortBody).getBoolean("ok"))
+            assertEquals(0, keyChangeCount)
+
+            // Valid authenticated POST saves key, fires callback, and returns ONLY masked status
+            val (setCode, setBody) = httpRequest(
+                "POST",
+                "http://127.0.0.1:$port/api/config/gemini-key",
+                headers = authHeaders,
+                jsonBody = JSONObject().put("apiKey", rawSecret).toString()
+            )
+            assertEquals(200, setCode)
+            val setJson = JSONObject(setBody)
+            assertTrue(setJson.getBoolean("ok"))
+            assertTrue(setJson.getBoolean("configured"))
+            assertTrue(setJson.getBoolean("savedInDevice"))
+            assertEquals("AIza••••7890", setJson.getString("masked"))
+            assertFalse("Raw secret must never be returned in POST response", setBody.contains(rawSecret))
+            assertEquals(rawSecret, prefs.geminiApiKey)
+            assertEquals(1, keyChangeCount)
+
+            // Authenticated GET returns masked status and never leaks raw key
+            val (getCode, getBody) = httpRequest(
+                "GET",
+                "http://127.0.0.1:$port/api/config/gemini-key",
+                headers = mapOf("Authorization" to "Bearer LAN_TOK_99")
+            )
+            assertEquals(200, getCode)
+            val getJson = JSONObject(getBody)
+            assertTrue(getJson.getBoolean("ok"))
+            assertTrue(getJson.getBoolean("configured"))
+            assertTrue(getJson.getBoolean("savedInDevice"))
+            assertEquals("AIza••••7890", getJson.getString("masked"))
+            assertFalse("Raw secret must never be returned in GET response", getBody.contains(rawSecret))
+
+            // Embedded HTML dashboard includes Gemini key controls and never leaks raw key
+            val (htmlCode, htmlBody) = httpRequest("GET", "http://127.0.0.1:$port/")
+            assertEquals(200, htmlCode)
+            assertTrue(htmlBody.contains("geminiKeyInput"))
+            assertTrue(htmlBody.contains("/api/config/gemini-key"))
+            assertFalse("Raw secret must never appear in HTML dashboard", htmlBody.contains(rawSecret))
+
+            // Authenticated POST {"clear":true} removes saved key and triggers callback
+            val (clearCode, clearBody) = httpRequest(
+                "POST",
+                "http://127.0.0.1:$port/api/config/gemini-key",
+                headers = authHeaders,
+                jsonBody = JSONObject().put("clear", true).toString()
+            )
+            assertEquals(200, clearCode)
+            val clearJson = JSONObject(clearBody)
+            assertTrue(clearJson.getBoolean("ok"))
+            assertFalse(clearJson.getBoolean("savedInDevice"))
+            assertFalse(prefs.hasSavedGeminiApiKey())
+            assertEquals(2, keyChangeCount)
+            assertFalse(clearBody.contains(rawSecret))
+        } finally {
+            server.stop()
+            prefs.clearGeminiApiKey()
+            clipsDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun appPrefs_syncEmbeddedGeminiKeyIfRotated_rotatesOldEmbeddedAndPreservesUserKey() {
+        context.getSharedPreferences("song_plus_companion_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+        val freshPrefs = AppPrefs(context)
+
+        val embeddedV1 = "AIzaSyEmbeddedV1_AAAA1111"
+        val embeddedV2 = "AIzaSyEmbeddedV2_BBBB2222"
+        val manualUserKey = "AIzaSyManualUser_CCCC3333"
+        val embeddedV3 = "AIzaSyEmbeddedV3_DDDD4444"
+
+        // First install applies embedded key v1
+        assertTrue(freshPrefs.syncEmbeddedGeminiKeyIfRotated(embeddedV1))
+        assertEquals(embeddedV1, freshPrefs.geminiApiKey)
+        assertEquals("AIza••••1111", freshPrefs.geminiApiKeyMasked())
+
+        // Same embedded key does not rotate again
+        assertFalse(freshPrefs.syncEmbeddedGeminiKeyIfRotated(embeddedV1))
+
+        // New build rotates older embedded key v1 -> v2
+        assertTrue(freshPrefs.syncEmbeddedGeminiKeyIfRotated(embeddedV2))
+        assertEquals(embeddedV2, freshPrefs.geminiApiKey)
+        assertEquals("AIza••••2222", freshPrefs.geminiApiKeyMasked())
+
+        // Manually configured key is preserved when a later build ships embedded key v3
+        freshPrefs.geminiApiKey = manualUserKey
+        assertFalse(freshPrefs.syncEmbeddedGeminiKeyIfRotated(embeddedV3))
+        assertEquals(manualUserKey, freshPrefs.geminiApiKey)
+        assertEquals("AIza••••3333", freshPrefs.geminiApiKeyMasked())
+
+        // Explicit clear removes saved key
+        freshPrefs.clearGeminiApiKey()
+        assertFalse(freshPrefs.hasSavedGeminiApiKey())
+    }
+
     private data class HttpBinaryResponse(
         val code: Int,
         val headers: Map<String, String>,
@@ -444,7 +590,12 @@ class MobileSyncServerTest {
         s.getOutputStream().flush()
     }
 
-    private fun httpRequest(method: String, urlStr: String, headers: Map<String, String> = emptyMap()): Pair<Int, String> {
+    private fun httpRequest(
+        method: String,
+        urlStr: String,
+        headers: Map<String, String> = emptyMap(),
+        jsonBody: String = "{}"
+    ): Pair<Int, String> {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 4000
@@ -452,7 +603,7 @@ class MobileSyncServerTest {
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
             if (method == "POST") {
                 doOutput = true
-                outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
+                outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
             }
         }
         return try {

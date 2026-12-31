@@ -75,7 +75,7 @@
                 android:gravity="center"
                 android:minWidth="120dp"
                 android:paddingHorizontal="18dp"
-                android:text="Mapa &amp; Rota"
+                android:text="Mapa"
                 android:textSize="12.5sp" />
 
             <TextView
@@ -133,12 +133,12 @@
                 android:baselineAligned="false"
                 android:orientation="horizontal">
 
-                <!-- Left Interactive Map Island (8 cols) -->
+                <!-- Left Interactive Map Island (expands to 100% when inspector layer is OFF) -->
                 <FrameLayout
                     android:id="@+id/mapCardContainer"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
-                    android:layout_marginEnd="16dp"
+                    android:layout_marginEnd="0dp"
                     android:layout_weight="8"
                     android:background="@drawable/bg_ocean_glass_card">
 
@@ -147,22 +147,41 @@
                         android:layout_width="match_parent"
                         android:layout_height="match_parent" />
 
-                    <!-- Floating Top Row: Metric Segmented Capsule + Map Follow/Fit Pills -->
+                    <!-- Floating Top Row: Layers Pill + Optional Metric Chips + Map Positioning Pills -->
                     <LinearLayout
                         android:id="@+id/mapTopOverlayRow"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_gravity="top"
                         android:layout_margin="16dp"
-                        android:gravity="top"
+                        android:gravity="center_vertical"
                         android:orientation="horizontal">
 
+                        <TextView
+                            android:id="@+id/btnMapLayers"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="10dp"
+                            android:background="@drawable/bg_ocean_deep_pill"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:minHeight="40dp"
+                            android:paddingHorizontal="14dp"
+                            android:text="Camadas: Off"
+                            android:textColor="@color/ocean_ink"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
                         <HorizontalScrollView
+                            android:id="@+id/metricChipScroll"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_marginEnd="10dp"
                             android:layout_weight="1"
-                            android:scrollbars="none">
+                            android:scrollbars="none"
+                            android:visibility="gone">
 
                             <LinearLayout
                                 android:id="@+id/metricChipContainer"
@@ -171,7 +190,8 @@
                                 android:background="@drawable/bg_ocean_deep_pill"
                                 android:gravity="center_vertical"
                                 android:orientation="horizontal"
-                                android:padding="4dp">
+                                android:padding="4dp"
+                                android:visibility="gone">
 
                                 <TextView
                                     android:id="@+id/chipMetricConsumption"
@@ -228,8 +248,7 @@
                                     android:paddingHorizontal="12dp"
                                     android:text="Velocidade"
                                     android:textColor="@color/ocean_muted"
-                                    android:textSize="11.5sp"
-                                    android:visibility="gone" />
+                                    android:textSize="11.5sp" />
 
                                 <TextView
                                     android:id="@+id/chipMetricSoc"
@@ -247,6 +266,12 @@
                             </LinearLayout>
                         </HorizontalScrollView>
 
+                        <View
+                            android:id="@+id/vMapTopSpacer"
+                            android:layout_width="0dp"
+                            android:layout_height="1dp"
+                            android:layout_weight="1" />
+
                         <LinearLayout
                             android:id="@+id/mapRightControlsContainer"
                             android:layout_width="wrap_content"
@@ -257,53 +282,56 @@
                             <TextView
                                 android:id="@+id/btnMapFollow"
                                 android:layout_width="wrap_content"
-                                android:layout_height="32dp"
+                                android:layout_height="wrap_content"
                                 android:background="@drawable/bg_ocean_pill_mint"
                                 android:clickable="true"
                                 android:focusable="true"
                                 android:gravity="center"
                                 android:maxLines="1"
+                                android:minHeight="40dp"
                                 android:paddingHorizontal="14dp"
-                                android:text="Seguir carro"
+                                android:text="Seguir"
                                 android:textColor="@color/ocean_deep"
-                                android:textSize="11.5sp"
+                                android:textSize="12sp"
                                 android:textStyle="bold" />
 
                             <TextView
                                 android:id="@+id/btnMapFitRoute"
                                 android:layout_width="wrap_content"
-                                android:layout_height="32dp"
+                                android:layout_height="wrap_content"
                                 android:layout_marginStart="8dp"
                                 android:background="@drawable/bg_ocean_deep_pill"
                                 android:clickable="true"
                                 android:focusable="true"
                                 android:gravity="center"
                                 android:maxLines="1"
+                                android:minHeight="40dp"
                                 android:paddingHorizontal="14dp"
-                                android:text="Enquadrar rota"
+                                android:text="Enquadrar"
                                 android:textColor="@color/ocean_ink"
-                                android:textSize="11.5sp" />
+                                android:textSize="12sp"
+                                android:visibility="gone" />
 
                             <TextView
                                 android:id="@+id/btnMapTheme"
                                 android:layout_width="wrap_content"
-                                android:layout_height="30dp"
+                                android:layout_height="wrap_content"
                                 android:layout_marginStart="8dp"
-                                android:background="@drawable/bg_seg_container"
+                                android:background="@drawable/bg_ocean_deep_pill"
                                 android:clickable="true"
                                 android:focusable="true"
                                 android:gravity="center"
                                 android:maxLines="1"
-                                android:paddingHorizontal="10dp"
-                                android:text="Mapa Escuro"
-                                android:textColor="@color/obsidian_on_surface_variant"
-                                android:textSize="10.5sp"
-                                android:textStyle="bold"
-                                android:visibility="gone" />
+                                android:minHeight="40dp"
+                                android:paddingHorizontal="14dp"
+                                android:text="Escuro"
+                                android:textColor="@color/ocean_ink"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- Floating Bottom Row: Color Legend Capsule + Live Inclinometer Capsule -->
+                    <!-- Floating Bottom Row: Optional Color Legend + Live Inclinometer -->
                     <LinearLayout
                         android:id="@+id/mapBottomOverlayRow"
                         android:layout_width="match_parent"
@@ -311,7 +339,8 @@
                         android:layout_gravity="bottom"
                         android:layout_margin="16dp"
                         android:gravity="center_vertical"
-                        android:orientation="horizontal">
+                        android:orientation="horizontal"
+                        android:visibility="gone">
 
                         <TextView
                             android:id="@+id/tvMapLegend"
@@ -324,7 +353,8 @@
                             android:paddingVertical="7dp"
                             android:text="Ciano: Regen · Verde: Econômico · Azul: Cruzeiro"
                             android:textColor="@color/ocean_muted"
-                            android:textSize="11.5sp" />
+                            android:textSize="11.5sp"
+                            android:visibility="gone" />
 
                         <View
                             android:id="@+id/vMapBottomSpacer"
@@ -346,7 +376,114 @@
                             android:text="Inclinação: --"
                             android:textColor="@color/ocean_cyan"
                             android:textSize="12.5sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+                    </LinearLayout>
+
+                    <!-- Floating User-Selectable Map Layers Overlay Panel -->
+                    <LinearLayout
+                        android:id="@+id/cardMapLayersPanel"
+                        android:layout_width="310dp"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="top|start"
+                        android:layout_marginStart="16dp"
+                        android:layout_marginTop="66dp"
+                        android:background="@drawable/bg_ocean_dropdown_panel"
+                        android:clickable="true"
+                        android:elevation="8dp"
+                        android:focusable="true"
+                        android:orientation="vertical"
+                        android:padding="16dp"
+                        android:visibility="gone">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/tvMapLayersTitle"
+                                style="@style/TextAppearance.SongPlus.Eyebrow"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="CAMADAS DO MAPA"
+                                android:textColor="@color/ocean_cyan"
+                                android:textSize="11.5sp" />
+
+                            <TextView
+                                android:id="@+id/btnCloseMapLayers"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:background="@drawable/bg_ocean_pill_ghost"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="✕"
+                                android:textColor="@color/ocean_ink"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <Switch
+                            android:id="@+id/switchMapLayersMaster"
+                            style="@style/Widget.SongPlus.Switch.Ocean"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:checked="false"
+                            android:minHeight="44dp"
+                            android:text="Exibir camadas no mapa"
+                            android:textSize="13sp"
                             android:textStyle="bold" />
+
+                        <View
+                            android:id="@+id/vMapLayersDivider"
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:layout_marginVertical="8dp"
+                            android:background="@color/ocean_divider" />
+
+                        <Switch
+                            android:id="@+id/switchLayerTelemetry"
+                            style="@style/Widget.SongPlus.Switch.Ocean"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:checked="true"
+                            android:minHeight="42dp"
+                            android:text="Traçado &amp; telemetria da rota"
+                            android:textSize="12.5sp" />
+
+                        <Switch
+                            android:id="@+id/switchLayerInspector"
+                            style="@style/Widget.SongPlus.Switch.Ocean"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:checked="true"
+                            android:minHeight="42dp"
+                            android:text="Painel de detalhes &amp; relevo"
+                            android:textSize="12.5sp" />
+
+                        <Switch
+                            android:id="@+id/switchLayerInclinometer"
+                            style="@style/Widget.SongPlus.Switch.Ocean"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:checked="false"
+                            android:minHeight="42dp"
+                            android:text="Inclinômetro ao vivo"
+                            android:textSize="12.5sp" />
+
+                        <Switch
+                            android:id="@+id/switchLayerParking"
+                            style="@style/Widget.SongPlus.Switch.Ocean"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:checked="false"
+                            android:minHeight="42dp"
+                            android:text="Local estacionado (Onde Parei)"
+                            android:textSize="12.5sp" />
                     </LinearLayout>
 
                     <View
@@ -358,12 +495,14 @@
                         android:focusable="false" />
                 </FrameLayout>
 
-                <!-- Right Point Inspector + Elevation Summary Sidebar (4 cols) -->
+                <!-- Right Point Inspector + Elevation Summary Sidebar (4 cols, optional layer) -->
                 <LinearLayout
+                    android:id="@+id/mapInspectorColumn"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_weight="4"
-                    android:orientation="vertical">
+                    android:orientation="vertical"
+                    android:visibility="gone">
 
                     <LinearLayout
                         android:id="@+id/cardPointInspector"
@@ -887,7 +1026,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Shared Canonical Ocean Floating Dock -->
+        <!-- Shared Canonical Ocean Floating Dock (permanently hidden on clean Map & Autonomy) -->
         <LinearLayout
             android:id="@+id/oceanFooterBar"
             android:layout_width="match_parent"
@@ -896,7 +1035,8 @@
             android:orientation="horizontal"
             android:paddingHorizontal="20dp"
             android:paddingTop="2dp"
-            android:paddingBottom="16dp">
+            android:paddingBottom="16dp"
+            android:visibility="gone">
 
             <include
                 android:id="@+id/oceanBottomDock"

@@ -179,6 +179,13 @@ internal class SharedClimateSeatsEngine(
         val internal = s.acCycleMode == AcCycleMode.INTERNAL
         refs.btnCycleToggle.text = if (internal) "Recirc. Interna" else "Ar Externo"
         refs.tvAcPower.text = if (s.acOn) "A/C Ligado" else "A/C Desligado"
+        refs.btnAcMaxCool.contentDescription = if (s.acMaxCool) {
+            "Max Cool e ventilação dos bancos dianteiros ativo"
+        } else {
+            "Max Cool: ativar A/C no máximo e ventilação dos bancos dianteiros"
+        }
+        refs.btnAcHotDay.contentDescription =
+            "Hot Day Start: A/C máximo, ventilação dos bancos dianteiros e fresta nos vidros"
 
         refs.tvDriverLiveBadge?.let { badge ->
             val (freshness, ageMs) = HmiShellController.resolveTelemetryFreshness(s)

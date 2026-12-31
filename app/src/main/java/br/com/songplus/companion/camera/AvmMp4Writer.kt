@@ -78,6 +78,8 @@ class AvmMp4Writer(
     private var framesWritten = 0
     private var writtenVideoSamples = 0
     private var writtenAudioSamples = 0
+    private var approxWrittenBytes = 0L
+    private var lastObservedTempBytes = 0L
     private var finished = false
     private val videoInfo = MediaCodec.BufferInfo()
     private val writeVideoInfo = MediaCodec.BufferInfo()
@@ -89,9 +91,28 @@ class AvmMp4Writer(
     val frameCount: Int get() = framesWritten
     val isAudioActive: Boolean get() = synchronized(muxerLock) { audioTrackIndex >= 0 && !audioAbandoned }
 
+    /** Returns the largest known byte count written to [tempFile] (summed sample bytes vs periodic stat). */
+    fun currentFileSizeBytes(): Long = synchronized(muxerLock) {
+        maxOf(approxWrittenBytes, lastObservedTempBytes)
+    }
+
+    /** Returns true once the active MP4 file reaches or exceeds [maxBytes]. */
+    fun hasReachedMaxFileSize(maxBytes: Long): Boolean =
+        maxBytes > 0L && currentFileSizeBytes() >= maxBytes
+
+    internal fun recordSampleBytesForTest(byteCount: Int, isVideo: Boolean = true) {
+        synchronized(muxerLock) {
+            onSampleWrittenLocked(byteCount, isVideo)
+        }
+    }
+
     fun start(): Result<Unit> = runCatching {
         file.parentFile?.mkdirs()
         runCatching { tempFile.delete() }
+        synchronized(muxerLock) {
+            approxWrittenBytes = 0L
+            lastObservedTempBytes = 0L
+        }
 
         val (c, colorFmt) = createCompatibleVideoEncoder(encodedWidth, encodedHeight, fps, bitrate)
         selectedColorFormat = colorFmt
@@ -444,7 +465,7 @@ class AvmMp4Writer(
             data.limit(info.offset + info.size)
             runCatching {
                 m.writeSampleData(videoTrackIndex, data, writeVideoInfo)
-                writtenVideoSamples++
+                onSampleWrittenLocked(writeVideoInfo.size, isVideo = true)
             }
             return
         }
@@ -468,7 +489,7 @@ class AvmMp4Writer(
                 data.limit(info.offset + info.size)
                 runCatching {
                     m.writeSampleData(videoTrackIndex, data, writeVideoInfo)
-                    writtenVideoSamples++
+                    onSampleWrittenLocked(writeVideoInfo.size, isVideo = true)
                 }
             }
             return
@@ -512,7 +533,7 @@ class AvmMp4Writer(
                 data.limit(info.offset + info.size)
                 runCatching {
                     m.writeSampleData(audioTrackIndex, data, writeAudioInfo)
-                    writtenAudioSamples++
+                    onSampleWrittenLocked(writeAudioInfo.size, isVideo = false)
                 }
                 return
             }
@@ -644,7 +665,7 @@ class AvmMp4Writer(
             writeVideoInfo.set(0, s.bytes.size, s.ptsUs, s.flags)
             runCatching {
                 targetMuxer.writeSampleData(videoTrackIndex, buf, writeVideoInfo)
-                writtenVideoSamples++
+                onSampleWrittenLocked(writeVideoInfo.size, isVideo = true)
             }
         }
         if (audioTrackIndex >= 0) {
@@ -656,11 +677,26 @@ class AvmMp4Writer(
                 writeAudioInfo.set(0, s.bytes.size, s.ptsUs, s.flags)
                 runCatching {
                     targetMuxer.writeSampleData(audioTrackIndex, buf, writeAudioInfo)
-                    writtenAudioSamples++
+                    onSampleWrittenLocked(writeAudioInfo.size, isVideo = false)
                 }
             }
         } else {
             pendingAudioSamples.clear()
+        }
+    }
+
+    private fun onSampleWrittenLocked(byteCount: Int, isVideo: Boolean) {
+        approxWrittenBytes += byteCount.coerceAtLeast(0).toLong()
+        if (isVideo) {
+            writtenVideoSamples++
+            if (writtenVideoSamples % TEMP_FILE_STAT_INTERVAL_FRAMES == 0) {
+                val observed = runCatching { tempFile.length() }.getOrDefault(0L)
+                if (observed > lastObservedTempBytes) {
+                    lastObservedTempBytes = observed
+                }
+            }
+        } else {
+            writtenAudioSamples++
         }
     }
 
@@ -694,6 +730,12 @@ class AvmMp4Writer(
     }
 
     companion object {
+        /** ~3.8 GiB — safely under Android 10 Stagefright 32-bit MP4 `stco` 4 GiB ceiling with `moov` + flush headroom. */
+        const val SAFE_MP4_MAX_FILE_BYTES = 3_800L * 1024L * 1024L
+        const val MIN_TRIP_FILE_BYTES = 64L * 1024L * 1024L
+        const val MIN_FREE_DISK_HEADROOM_BYTES = 256L * 1024L * 1024L
+
+        private const val TEMP_FILE_STAT_INTERVAL_FRAMES = 30
         private const val AUDIO_WAIT_TIMEOUT_MS = 1_500L
         private const val MAX_PENDING_VIDEO_SAMPLES = 45
         private const val MAX_PENDING_AUDIO_SAMPLES = 120

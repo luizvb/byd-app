@@ -311,7 +311,18 @@ class SongPlusLogicTest {
         assertEquals(1330642984, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.SUNSHADE_OPEN).single().featureId)
         assertEquals(1125122064, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.SEAT_VENT_DRIVER, currentSeatVentLevel = 1).single().featureId)
         assertEquals(2, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.SEAT_VENT_DRIVER, currentSeatVentLevel = 1).single().value)
-        assertEquals(2, bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.AC_MAX_COOL).size)
+        val maxCoolWrites = bridge.resolveActionWrites(br.com.songplus.companion.automation.VehicleAction.AC_MAX_COOL)
+        assertEquals(6, maxCoolWrites.size)
+        assertEquals(1000, maxCoolWrites[0].deviceType)
+        assertEquals(1000, maxCoolWrites[1].deviceType)
+        assertEquals(1023, maxCoolWrites[2].deviceType)
+        assertEquals(1, maxCoolWrites[2].value) // driver heat off
+        assertEquals(1125122064, maxCoolWrites[3].featureId)
+        assertEquals(3, maxCoolWrites[3].value) // driver vent lvl 2
+        assertEquals(1023, maxCoolWrites[4].deviceType)
+        assertEquals(1, maxCoolWrites[4].value) // passenger heat off
+        assertEquals(1125122072, maxCoolWrites[5].featureId)
+        assertEquals(3, maxCoolWrites[5].value) // passenger vent lvl 2
 
         // Honest tx-6 reply parser: 1-word native Parcel(00000001) & 2-word AIDL accepted, negative/rejected codes rejected!
         val singleWordOk = br.com.songplus.companion.automation.BydAutoserviceBridge.parseWriteReply("Result: Parcel(00000001    '....')")
@@ -466,11 +477,24 @@ class SongPlusLogicTest {
         assertFalse(hardRejectBridge.executeWriteBatch(tempWrites).accepted)
         assertEquals(1, hardRejectAdb.commands.size)
 
-        // Case 4: Batched multi-write where optional step fails (-10011) but primary succeeds -> ACCEPTED!
+        // Case 4: Batched 6-step Max Cool + seats write where optional steps fail (-10011) but primary succeeds -> ACCEPTED!
         val optFailAdb = FakeAdbClient(context) {
             ShellResult(
                 0,
-                "@@W0\nResult: Parcel(00000000 ffffd8e5   '........')\n@@W1\nResult: Parcel(00000000 00000001   '........')"
+                """
+                @@W0
+                Result: Parcel(00000000 ffffd8e5   '........')
+                @@W1
+                Result: Parcel(00000000 00000001   '........')
+                @@W2
+                Result: Parcel(00000000 00000001   '........')
+                @@W3
+                Result: Parcel(00000000 00000001   '........')
+                @@W4
+                Result: Parcel(00000000 ffffd8e5   '........')
+                @@W5
+                Result: Parcel(00000000 00000001   '........')
+                """.trimIndent()
             )
         }
         val optFailBridge = br.com.songplus.companion.automation.BydAutoserviceBridge(optFailAdb, prefs)
@@ -478,9 +502,10 @@ class SongPlusLogicTest {
             br.com.songplus.companion.automation.ClimateCommand.SetMaxCool(true),
             emptyMap()
         )
+        assertEquals(6, maxCoolWrites.size)
         val batchRes = optFailBridge.executeWriteBatch(maxCoolWrites)
         assertTrue(batchRes.accepted)
-        assertEquals(1, optFailAdb.commands.size) // Both writes sent in 1 shell call!
+        assertEquals(1, optFailAdb.commands.size) // All 6 writes sent in 1 shell call!
     }
 
     @Test

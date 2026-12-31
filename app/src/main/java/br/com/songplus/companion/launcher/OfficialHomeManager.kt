@@ -10,6 +10,7 @@ import android.provider.Settings
 import br.com.songplus.companion.adb.LocalAdbClient
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.service.SongPlusAccessibilityService
+import br.com.songplus.companion.ui.HmiNavigator
 
 data class HomeOperationResult(
     val success: Boolean,
@@ -120,6 +121,7 @@ object OfficialHomeManager {
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
                     Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
             )
+            putExtra(HmiNavigator.EXTRA_OPEN_COCKPIT, true)
         }
 
     fun buildLaunchCockpitAdbCommand(): String =

@@ -20,7 +20,9 @@ import android.os.IBinder
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.LinearLayout
+import android.widget.Switch
 import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -43,6 +45,7 @@ import br.com.songplus.companion.data.VehicleStateStore
 import br.com.songplus.companion.databinding.ActivityRouteMapBinding
 import br.com.songplus.companion.extras.VoiceCommandResult
 import br.com.songplus.companion.extras.VoiceCommandRouter
+import br.com.songplus.companion.features.ParkingSpotManager
 import br.com.songplus.companion.launcher.LauncherActivity
 import br.com.songplus.companion.overlay.SystemNavBarController
 import br.com.songplus.companion.service.CompanionService
@@ -80,6 +83,7 @@ class RouteMapActivity : AppCompatActivity() {
     private lateinit var routeRepo: RouteRepository
     private lateinit var splitPresetRepo: SplitPresetRepository
     private lateinit var profileRepo: DriverProfileRepository
+    private lateinit var parkingSpotManager: ParkingSpotManager
 
     private var companionService: CompanionService? = null
     private var bound = false
@@ -99,10 +103,12 @@ class RouteMapActivity : AppCompatActivity() {
     private var darkTiles = true
     private var hasCenteredOnce = false
     private var sensorCalibratedThisSession = false
+    private var syncingLayerSwitches = false
     private val ptBr = Locale("pt", "BR")
 
     private val routeOverlays = mutableListOf<org.osmdroid.views.overlay.Overlay>()
     private var selectedMarker: Marker? = null
+    private var parkingMarker: Marker? = null
 
     companion object {
         private val COLOR_STEEP_ROSE = Color.parseColor("#F43F5E")
@@ -186,18 +192,30 @@ class RouteMapActivity : AppCompatActivity() {
         routeRepo = RouteRepository(this)
         splitPresetRepo = SplitPresetRepository(this)
         profileRepo = DriverProfileRepository(this)
+        parkingSpotManager = ParkingSpotManager(this, prefs)
         activeTheme = prefs.activeCockpitTheme
         activeMetric = RouteColorMetric.fromName(prefs.routeColorMetric)
         followCar = prefs.routeFollowCar
         darkTiles = prefs.routeDarkMapTiles
 
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                handleBackNavigation()
+            }
+        })
+
         setupMap()
         setupControls()
+        setupLayerControls()
         setupViewSwitch()
         applyCockpitTheme()
         renderShellChrome(activeStateStore().current)
         updateFooterStatus()
-        setViewMode(autonomy = intent?.getBooleanExtra(HmiNavigator.EXTRA_VIEW_AUTONOMY, false) == true)
+        val isBack = intent?.getBooleanExtra(HmiNavigator.EXTRA_IS_BACK_NAVIGATION, false) == true
+        setViewMode(
+            autonomy = intent?.getBooleanExtra(HmiNavigator.EXTRA_VIEW_AUTONOMY, false) == true,
+            recordHistory = !isBack
+        )
 
         val svcIntent = Intent(this, CompanionService::class.java).apply {
             action = CompanionService.ACTION_START
@@ -215,6 +233,9 @@ class RouteMapActivity : AppCompatActivity() {
         if (latestTheme != activeTheme) {
             activeTheme = latestTheme
             applyCockpitTheme()
+        } else {
+            syncLayerSwitchesFromPrefs()
+            applyMapLayersState()
         }
         binding.osmMapView.onResume()
         if (showingAutonomy) autonomyPanel?.refresh()
@@ -234,16 +255,28 @@ class RouteMapActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
-        setViewMode(autonomy = intent?.getBooleanExtra(HmiNavigator.EXTRA_VIEW_AUTONOMY, false) == true)
+        val isBack = intent?.getBooleanExtra(HmiNavigator.EXTRA_IS_BACK_NAVIGATION, false) == true
+        setViewMode(
+            autonomy = intent?.getBooleanExtra(HmiNavigator.EXTRA_VIEW_AUTONOMY, false) == true,
+            recordHistory = !isBack
+        )
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        if (showingAutonomy) {
-            setViewMode(autonomy = false)
-        } else {
-            @Suppress("DEPRECATION")
-            super.onBackPressed()
+    private fun handleBackNavigation() {
+        if (!showingAutonomy && binding.cardMapLayersPanel.visibility == View.VISIBLE) {
+            binding.cardMapLayersPanel.visibility = View.GONE
+            return
+        }
+        val navigated = HmiNavigator.navigateBack(this, currentRoute()) { prev ->
+            if (prev.destination == HmiNavDestination.MAP) {
+                setViewMode(autonomy = prev.autonomy, recordHistory = false)
+                true
+            } else {
+                false
+            }
+        }
+        if (!navigated) {
+            finish()
         }
     }
 
@@ -256,6 +289,7 @@ class RouteMapActivity : AppCompatActivity() {
             runCatching { unbindService(connection) }
             bound = false
         }
+        parkingMarker = null
         runCatching {
             binding.osmMapView.overlays.clear()
             binding.osmMapView.onDetach()
@@ -268,6 +302,23 @@ class RouteMapActivity : AppCompatActivity() {
     private fun activeStateStore(): VehicleStateStore = companionService?.stateStore ?: localStateStore
 
     private fun dp(value: Int): Int = HmiUiUtils.dp(this, value)
+
+    private fun currentRoute(): HmiRoute = HmiRoute(HmiNavDestination.MAP, autonomy = showingAutonomy)
+
+    private val isLayersEnabled: Boolean get() = prefs.routeMapLayersEnabled
+    private val isTelemetryLayerActive: Boolean get() = isLayersEnabled && prefs.routeLayerTelemetry
+    private val isInspectorLayerActive: Boolean get() = isLayersEnabled && prefs.routeLayerInspector
+    private val isInclinometerLayerActive: Boolean get() = isLayersEnabled && prefs.routeLayerInclinometer
+    private val isParkingLayerActive: Boolean get() = isLayersEnabled && prefs.routeLayerParking
+
+    private fun countActiveSubLayers(): Int {
+        var count = 0
+        if (prefs.routeLayerTelemetry) count++
+        if (prefs.routeLayerInspector) count++
+        if (prefs.routeLayerInclinometer) count++
+        if (prefs.routeLayerParking) count++
+        return count
+    }
 
     private fun activeProfileCode(): String {
         val all = profileRepo.loadAll()
@@ -286,13 +337,15 @@ class RouteMapActivity : AppCompatActivity() {
         binding.ivOceanMapBackdrop.visibility = if (isOcean) View.VISIBLE else View.GONE
         binding.vOceanMapScrim.visibility = if (isOcean) View.VISIBLE else View.GONE
         binding.oceanTopBar.visibility = if (isOcean) View.VISIBLE else View.GONE
-        binding.oceanFooterBar.visibility = if (isOcean) View.VISIBLE else View.GONE
+        // Permanently hide vehicle/app action footers on clean Map & Autonomy screens
+        binding.oceanFooterBar.visibility = View.GONE
 
         binding.obsidianTopBar.root.visibility = if (isOcean) View.GONE else View.VISIBLE
         binding.obsidianTopDivider.visibility = if (isOcean) View.GONE else View.VISIBLE
-        binding.obsidianProfileCard.visibility = View.VISIBLE
+        binding.obsidianTopBar.obsidianRouteActionsGroup.visibility = View.GONE
+        binding.obsidianTopBar.obsidianTelemetryRightGroup.visibility = View.VISIBLE
         binding.obsidianProfileCard.setBackgroundResource(p.cardDrawableRes)
-        binding.obsidianFooterBar.root.visibility = if (isOcean) View.GONE else View.VISIBLE
+        binding.obsidianFooterBar.root.visibility = View.GONE
 
         val mainPadH = if (isOcean) dp(20) else dp(16)
         binding.mapMainArea.setPadding(mainPadH, dp(12), mainPadH, dp(12))
@@ -305,10 +358,6 @@ class RouteMapActivity : AppCompatActivity() {
         }
         binding.mapCardContainer.clipToOutline = true
         binding.mapCardContainer.setBackgroundResource(p.cardDrawableRes)
-        (binding.mapCardContainer.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-            lp.marginEnd = if (isOcean) dp(16) else dp(12)
-            binding.mapCardContainer.layoutParams = lp
-        }
         binding.vMapBorderOverlay.setBackgroundResource(
             if (isOcean) R.drawable.bg_ocean_map_border_overlay else R.drawable.bg_card_border_overlay
         )
@@ -317,20 +366,19 @@ class RouteMapActivity : AppCompatActivity() {
         binding.metricChipContainer.setBackgroundResource(mapPillRes)
         binding.chipMetricSpeed.visibility = View.VISIBLE
         binding.btnMapTheme.visibility = View.VISIBLE
-        binding.mapRightControlsContainer.orientation =
-            if (isOcean) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        binding.mapRightControlsContainer.orientation = LinearLayout.HORIZONTAL
 
         (binding.btnMapFollow.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-            lp.bottomMargin = if (isOcean) 0 else dp(6)
+            lp.bottomMargin = 0
             binding.btnMapFollow.layoutParams = lp
         }
         (binding.btnMapFitRoute.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-            lp.marginStart = if (isOcean) dp(8) else 0
-            lp.bottomMargin = if (isOcean) 0 else dp(6)
+            lp.marginStart = dp(8)
+            lp.bottomMargin = 0
             binding.btnMapFitRoute.layoutParams = lp
         }
         (binding.btnMapTheme.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-            lp.marginStart = if (isOcean) dp(8) else 0
+            lp.marginStart = dp(8)
             binding.btnMapTheme.layoutParams = lp
         }
 
@@ -340,7 +388,25 @@ class RouteMapActivity : AppCompatActivity() {
 
         binding.btnMapTheme.setBackgroundResource(mapPillRes)
         binding.btnMapTheme.setTextColor(p.onSurface)
-        binding.btnMapTheme.typeface = HmiFonts.sans(!isOcean)
+        binding.btnMapTheme.typeface = HmiFonts.SANS_BOLD
+
+        // Floating layers selector panel styling (Ocean & Obsidian)
+        binding.cardMapLayersPanel.setBackgroundResource(
+            if (isOcean) R.drawable.bg_ocean_dropdown_panel else R.drawable.bg_luxury_card
+        )
+        binding.tvMapLayersTitle.setTextColor(p.cyan)
+        binding.btnCloseMapLayers.setBackgroundResource(p.secondaryBtnDrawableRes)
+        binding.btnCloseMapLayers.setTextColor(p.onSurface)
+        binding.vMapLayersDivider.setBackgroundColor(p.outlineVariant)
+        listOf(
+            binding.switchMapLayersMaster,
+            binding.switchLayerTelemetry,
+            binding.switchLayerInspector,
+            binding.switchLayerInclinometer,
+            binding.switchLayerParking
+        ).forEach { sw ->
+            sw.setTextColor(p.onSurface)
+        }
 
         binding.tvMapLegend.setBackgroundResource(mapPillRes)
         binding.tvMapLegend.setTextColor(p.onSurfaceVariant)
@@ -348,11 +414,9 @@ class RouteMapActivity : AppCompatActivity() {
             if (isOcean) {
                 lp.width = LinearLayout.LayoutParams.WRAP_CONTENT
                 lp.weight = 0f
-                binding.vMapBottomSpacer.visibility = View.VISIBLE
             } else {
                 lp.width = 0
                 lp.weight = 1f
-                binding.vMapBottomSpacer.visibility = View.GONE
             }
             binding.tvMapLegend.layoutParams = lp
         }
@@ -414,7 +478,8 @@ class RouteMapActivity : AppCompatActivity() {
         updateFollowAndThemeButtons()
         updateTrackingButtons(companionService?.routeTracker?.isRecording?.value == true)
         renderShellChrome(activeStateStore().current)
-        redrawRoute()
+        syncLayerSwitchesFromPrefs()
+        applyMapLayersState()
     }
 
     private fun setupMap() {
@@ -427,7 +492,11 @@ class RouteMapActivity : AppCompatActivity() {
 
         val eventsOverlay = MapEventsOverlay(object : MapEventsReceiver {
             override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
-                if (p == null || displayedPoints.isEmpty()) return false
+                if (binding.cardMapLayersPanel.visibility == View.VISIBLE) {
+                    binding.cardMapLayersPanel.visibility = View.GONE
+                    return true
+                }
+                if (!isTelemetryLayerActive || p == null || displayedPoints.isEmpty()) return false
                 val closest = findClosestPointIndex(p)
                 if (closest >= 0) {
                     selectPoint(closest, panToPoint = false)
@@ -443,30 +512,32 @@ class RouteMapActivity : AppCompatActivity() {
 
     private fun applyMapThemeFilter() {
         val tilesOverlay = binding.osmMapView.overlayManager.tilesOverlay
-        if (isOceanTheme()) {
-            val oceanMatrix = ColorMatrix(
-                floatArrayOf(
-                    -0.80f, 0f, 0f, 0f, 212f,
-                    0f, -0.796f, 0f, 0f, 226f,
-                    0f, 0f, -0.776f, 0f, 242f,
-                    0f, 0f, 0f, 1f, 0f
+        if (darkTiles) {
+            if (isOceanTheme()) {
+                val oceanMatrix = ColorMatrix(
+                    floatArrayOf(
+                        -0.80f, 0f, 0f, 0f, 212f,
+                        0f, -0.796f, 0f, 0f, 226f,
+                        0f, 0f, -0.776f, 0f, 242f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
                 )
-            )
-            tilesOverlay.setColorFilter(ColorMatrixColorFilter(oceanMatrix))
-            tilesOverlay.loadingBackgroundColor = Color.rgb(255, 255, 255)
-            tilesOverlay.loadingLineColor = Color.rgb(236, 225, 206)
-        } else if (darkTiles) {
-            val matrix = ColorMatrix(
-                floatArrayOf(
-                    -0.88f, 0f, 0f, 0f, 222f,
-                    0f, -0.88f, 0f, 0f, 232f,
-                    0f, 0f, -0.82f, 0f, 240f,
-                    0f, 0f, 0f, 1f, 0f
+                tilesOverlay.setColorFilter(ColorMatrixColorFilter(oceanMatrix))
+                tilesOverlay.loadingBackgroundColor = Color.rgb(255, 255, 255)
+                tilesOverlay.loadingLineColor = Color.rgb(236, 225, 206)
+            } else {
+                val matrix = ColorMatrix(
+                    floatArrayOf(
+                        -0.88f, 0f, 0f, 0f, 222f,
+                        0f, -0.88f, 0f, 0f, 232f,
+                        0f, 0f, -0.82f, 0f, 240f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
                 )
-            )
-            tilesOverlay.setColorFilter(ColorMatrixColorFilter(matrix))
-            tilesOverlay.loadingBackgroundColor = Color.rgb(239, 247, 255)
-            tilesOverlay.loadingLineColor = Color.rgb(218, 226, 236)
+                tilesOverlay.setColorFilter(ColorMatrixColorFilter(matrix))
+                tilesOverlay.loadingBackgroundColor = Color.rgb(239, 247, 255)
+                tilesOverlay.loadingLineColor = Color.rgb(218, 226, 236)
+            }
         } else {
             tilesOverlay.setColorFilter(null)
             tilesOverlay.loadingBackgroundColor = ObsidianTokens.SURFACE_HIGH
@@ -477,13 +548,13 @@ class RouteMapActivity : AppCompatActivity() {
 
     private fun setupControls() {
         val navCallbacks = HmiShellController.NavCallbacks(
-            onCockpit = { HmiNavigator.navigate(this, HmiNavDestination.COCKPIT) },
-            onWidgets = { HmiNavigator.navigate(this, HmiNavDestination.WIDGETS) },
-            onClimate = { HmiNavigator.navigate(this, HmiNavDestination.CLIMATE) },
+            onCockpit = { HmiNavigator.navigate(this, HmiNavDestination.COCKPIT, fromRoute = currentRoute()) },
+            onWidgets = { HmiNavigator.navigate(this, HmiNavDestination.WIDGETS, fromRoute = currentRoute()) },
+            onClimate = { HmiNavigator.navigate(this, HmiNavDestination.CLIMATE, fromRoute = currentRoute()) },
             // Already on Mapa & Autonomia: tapping "Mapa" returns to the map view
             onMap = { setViewMode(autonomy = false) },
-            onSentry = { HmiNavigator.navigate(this, HmiNavDestination.SENTRY) },
-            onSettings = { HmiNavigator.navigate(this, HmiNavDestination.SETTINGS) },
+            onSentry = { HmiNavigator.navigate(this, HmiNavDestination.SENTRY, fromRoute = currentRoute()) },
+            onSettings = { HmiNavigator.navigate(this, HmiNavDestination.SETTINGS, fromRoute = currentRoute()) },
             onCockpitLongPress = { showThemeSelectorDialog() },
             onCockpitLongPressAnchor = { anchor -> showThemeSelectorDialog(anchor) }
         )
@@ -501,7 +572,8 @@ class RouteMapActivity : AppCompatActivity() {
                     startVoiceCommand()
                 }
             },
-            onVoiceLongClick = { startVoiceCommand() }
+            onVoiceLongClick = { startVoiceCommand() },
+            onBackClick = { handleBackNavigation() }
         )
 
         val toggleBassEq = {
@@ -534,13 +606,13 @@ class RouteMapActivity : AppCompatActivity() {
             onSplit = { openSplitComposer() }
         )
 
-        // Configure Obsidian header icon & right route-action strip
+        // Configure Obsidian header cleanly (standard telemetry right group, no route action buttons)
         binding.obsidianTopBar.ivObsidianHeaderIcon.setImageResource(R.drawable.ic_map)
-        binding.obsidianTopBar.tvGreeting.text = "Mapa de Rotas & Inclinação"
+        binding.obsidianTopBar.tvGreeting.text = "Mapa"
         binding.obsidianTopBar.tvLiveMotionStatus.text = "GPS desligado"
         binding.obsidianTopBar.tvLiveMotionStatus.setTextColor(ObsidianTokens.PRIMARY)
-        binding.obsidianTopBar.obsidianTelemetryRightGroup.visibility = View.GONE
-        binding.obsidianTopBar.obsidianRouteActionsGroup.visibility = View.VISIBLE
+        binding.obsidianTopBar.obsidianRouteActionsGroup.visibility = View.GONE
+        binding.obsidianTopBar.obsidianTelemetryRightGroup.visibility = View.VISIBLE
 
         HmiShellController.bindOceanTopBar(binding.oceanMapHeader, topCallbacks)
         HmiShellController.bindObsidianTopBar(this, binding.obsidianTopBar, topCallbacks)
@@ -552,7 +624,7 @@ class RouteMapActivity : AppCompatActivity() {
             setOnClickListener { calibrateInclinometerNow() }
         }
 
-        // Route actions (both Obsidian top bar and Ocean summary capsule)
+        // Route actions (inside optional inspector layer card)
         binding.obsidianTopBar.btnToggleTracking.setOnClickListener { handleToggleTracking() }
         binding.btnOceanToggleTracking.setOnClickListener { handleToggleTracking() }
 
@@ -562,21 +634,23 @@ class RouteMapActivity : AppCompatActivity() {
         binding.obsidianTopBar.btnExportRoute.setOnClickListener { showExportDialog() }
         binding.btnOceanExportRoute.setOnClickListener { showExportDialog() }
 
-        // Map metric chips
+        // Map metric chips (optional telemetry layer)
         binding.chipMetricConsumption.setOnClickListener { setMetric(RouteColorMetric.CONSUMPTION) }
         binding.chipMetricSlope.setOnClickListener { setMetric(RouteColorMetric.SLOPE) }
         binding.chipMetricPower.setOnClickListener { setMetric(RouteColorMetric.POWER_KW) }
         binding.chipMetricSpeed.setOnClickListener { setMetric(RouteColorMetric.SPEED) }
         binding.chipMetricSoc.setOnClickListener { setMetric(RouteColorMetric.SOC) }
 
-        // Floating map controls
+        // Map-native positioning controls
         binding.btnMapFollow.setOnClickListener {
             followCar = !followCar
             prefs.routeFollowCar = followCar
             updateFollowAndThemeButtons()
-            if (followCar && displayedPoints.isNotEmpty()) {
-                val last = displayedPoints.last()
-                binding.osmMapView.controller.animateTo(GeoPoint(last.latitude, last.longitude))
+            if (followCar) {
+                val target = companionService?.routeTracker?.latestPoint?.value ?: displayedPoints.lastOrNull()
+                if (target != null) {
+                    binding.osmMapView.controller.animateTo(GeoPoint(target.latitude, target.longitude))
+                }
             }
         }
 
@@ -614,20 +688,152 @@ class RouteMapActivity : AppCompatActivity() {
         binding.oceanInlineProfileChart.onPointSelected = { idx -> selectPoint(idx, panToPoint = true) }
     }
 
+    private fun setupLayerControls() {
+        syncLayerSwitchesFromPrefs()
+
+        binding.btnMapLayers.setOnClickListener {
+            val opening = binding.cardMapLayersPanel.visibility != View.VISIBLE
+            if (opening) {
+                syncLayerSwitchesFromPrefs()
+                binding.cardMapLayersPanel.visibility = View.VISIBLE
+            } else {
+                binding.cardMapLayersPanel.visibility = View.GONE
+            }
+        }
+
+        binding.btnCloseMapLayers.setOnClickListener {
+            binding.cardMapLayersPanel.visibility = View.GONE
+        }
+
+        binding.switchMapLayersMaster.setOnCheckedChangeListener { _, isChecked ->
+            if (syncingLayerSwitches) return@setOnCheckedChangeListener
+            prefs.routeMapLayersEnabled = isChecked
+            applyMapLayersState()
+        }
+
+        fun bindSubLayerSwitch(sw: Switch, setter: (Boolean) -> Unit) {
+            sw.setOnCheckedChangeListener { _, isChecked ->
+                if (syncingLayerSwitches) return@setOnCheckedChangeListener
+                setter(isChecked)
+                if (isChecked && !prefs.routeMapLayersEnabled) {
+                    prefs.routeMapLayersEnabled = true
+                    syncingLayerSwitches = true
+                    binding.switchMapLayersMaster.isChecked = true
+                    syncingLayerSwitches = false
+                }
+                applyMapLayersState()
+            }
+        }
+
+        bindSubLayerSwitch(binding.switchLayerTelemetry) { prefs.routeLayerTelemetry = it }
+        bindSubLayerSwitch(binding.switchLayerInspector) { prefs.routeLayerInspector = it }
+        bindSubLayerSwitch(binding.switchLayerInclinometer) { prefs.routeLayerInclinometer = it }
+        bindSubLayerSwitch(binding.switchLayerParking) { prefs.routeLayerParking = it }
+    }
+
+    private fun syncLayerSwitchesFromPrefs() {
+        syncingLayerSwitches = true
+        binding.switchMapLayersMaster.isChecked = prefs.routeMapLayersEnabled
+        binding.switchLayerTelemetry.isChecked = prefs.routeLayerTelemetry
+        binding.switchLayerInspector.isChecked = prefs.routeLayerInspector
+        binding.switchLayerInclinometer.isChecked = prefs.routeLayerInclinometer
+        binding.switchLayerParking.isChecked = prefs.routeLayerParking
+        syncingLayerSwitches = false
+    }
+
+    private fun applyMapLayersState() {
+        val isOcean = isOceanTheme()
+        val p = ObsidianTokens.palette(activeTheme)
+        val layersOn = isLayersEnabled
+        val showTelemetry = isTelemetryLayerActive
+        val showInspector = isInspectorLayerActive
+        val showInclinometer = isInclinometerLayerActive
+
+        if (layersOn) {
+            val activeCount = countActiveSubLayers()
+            binding.btnMapLayers.text = "Camadas ($activeCount)"
+            binding.btnMapLayers.setBackgroundResource(
+                if (isOcean) R.drawable.bg_ocean_pill_cyan else R.drawable.bg_seg_cool_active
+            )
+            binding.btnMapLayers.setTextColor(
+                if (isOcean) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.ON_EV_CYAN
+            )
+            binding.btnMapLayers.typeface = HmiFonts.SANS_BOLD
+        } else {
+            binding.btnMapLayers.text = "Camadas: Off"
+            binding.btnMapLayers.setBackgroundResource(
+                if (isOcean) R.drawable.bg_ocean_deep_pill else R.drawable.bg_seg_container
+            )
+            binding.btnMapLayers.setTextColor(p.onSurface)
+            binding.btnMapLayers.typeface = HmiFonts.SANS_BOLD
+        }
+
+        val subAlpha = if (layersOn) 1f else 0.65f
+        binding.switchLayerTelemetry.alpha = subAlpha
+        binding.switchLayerInspector.alpha = subAlpha
+        binding.switchLayerInclinometer.alpha = subAlpha
+        binding.switchLayerParking.alpha = subAlpha
+
+        // Inspector sidebar & elevation profile card (hidden by default for full-size map)
+        binding.mapInspectorColumn.visibility = if (showInspector) View.VISIBLE else View.GONE
+        binding.obsidianProfileCard.visibility = if (showInspector) View.VISIBLE else View.GONE
+        (binding.mapCardContainer.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            val targetMargin = if (showInspector) {
+                if (isOcean) dp(16) else dp(12)
+            } else {
+                0
+            }
+            if (lp.marginEnd != targetMargin) {
+                lp.marginEnd = targetMargin
+                binding.mapCardContainer.layoutParams = lp
+            }
+        }
+
+        // Telemetry metric chips, legend & fit-route button
+        binding.metricChipScroll.visibility = if (showTelemetry) View.VISIBLE else View.GONE
+        binding.metricChipContainer.visibility = if (showTelemetry) View.VISIBLE else View.GONE
+        binding.vMapTopSpacer.visibility = if (showTelemetry) View.GONE else View.VISIBLE
+        binding.tvMapLegend.visibility = if (showTelemetry) View.VISIBLE else View.GONE
+        binding.btnMapFitRoute.visibility = if (showTelemetry && displayedPoints.isNotEmpty()) View.VISIBLE else View.GONE
+
+        // Live inclinometer pill & bottom overlay row
+        binding.tvLiveInclinometer.visibility = if (showInclinometer) View.VISIBLE else View.GONE
+        binding.mapBottomOverlayRow.visibility = if (showTelemetry || showInclinometer) View.VISIBLE else View.GONE
+        binding.vMapBottomSpacer.visibility = if (isOcean || !showTelemetry) View.VISIBLE else View.GONE
+
+        updateObsidianHeaderTitle()
+        redrawRoute()
+    }
+
+    private fun updateObsidianHeaderTitle() {
+        binding.obsidianTopBar.tvGreeting.text = when {
+            showingAutonomy -> "Autonomia & Consumo"
+            isTelemetryLayerActive && displayedSession != null -> {
+                val s = displayedSession!!
+                val badge = if (s.isActive) "● AO VIVO · " else ""
+                "$badge${s.name}"
+            }
+            else -> "Mapa"
+        }
+    }
+
     private fun renderShellChrome(snapshot: VehicleSnapshot) {
         val code = activeProfileCode()
+        val showBack = HmiNavigator.canGoBack(currentRoute())
         HmiShellController.renderOceanTopBar(
             binding.oceanMapHeader,
             HmiNavDestination.MAP,
             snapshot,
             code
         )
+        HmiShellController.setOceanBackVisible(binding.oceanMapHeader, showBack)
         HmiShellController.renderObsidianTopBar(
             binding.obsidianTopBar,
             HmiNavDestination.MAP,
             snapshot,
             code
         )
+        HmiShellController.setObsidianBackVisible(binding.obsidianTopBar, showBack)
         HmiShellController.renderOceanFloatingDock(binding.oceanBottomDock, snapshot, prefs)
         HmiShellController.renderObsidianFooterBar(binding.obsidianFooterBar, prefs)
         renderAutonomyStrip(snapshot)
@@ -642,7 +848,7 @@ class RouteMapActivity : AppCompatActivity() {
         binding.tvAutonomyStrip.setOnClickListener { setViewMode(autonomy = true) }
     }
 
-    private fun setViewMode(autonomy: Boolean) {
+    private fun setViewMode(autonomy: Boolean, recordHistory: Boolean = true) {
         if (autonomy && autonomyPanel == null) {
             val b = br.com.songplus.companion.databinding.ActivityAutonomyBinding.inflate(
                 layoutInflater, binding.autonomyPanelHost, false
@@ -659,14 +865,21 @@ class RouteMapActivity : AppCompatActivity() {
                 panel.attachService(companionService)
             }
         }
+        if (autonomy) {
+            binding.cardMapLayersPanel.visibility = View.GONE
+        }
         if (autonomy != showingAutonomy) {
             HmiNavigator.fadeSections(binding.routeMapContentShell)
         }
         showingAutonomy = autonomy
+        if (recordHistory) {
+            HmiNavigator.recordCurrent(currentRoute())
+        }
         binding.mapMainArea.visibility = if (autonomy) View.GONE else View.VISIBLE
         binding.autonomyPanelHost.visibility = if (autonomy) View.VISIBLE else View.GONE
         binding.tvAutonomyStrip.visibility = if (autonomy) View.GONE else View.VISIBLE
         if (autonomy) autonomyPanel?.refresh()
+        updateObsidianHeaderTitle()
         styleViewSwitch()
         renderShellChrome(activeStateStore().current)
     }
@@ -898,6 +1111,24 @@ class RouteMapActivity : AppCompatActivity() {
         }
 
         trackerJobs += lifecycleScope.launch {
+            tracker.latestPoint.collectLatest { pt ->
+                if (!isTelemetryLayerActive && pt != null) {
+                    redrawRoute()
+                    if (followCar) {
+                        val gp = GeoPoint(pt.latitude, pt.longitude)
+                        if (!hasCenteredOnce) {
+                            binding.osmMapView.controller.setZoom(16.0)
+                            binding.osmMapView.controller.setCenter(gp)
+                            hasCenteredOnce = true
+                        } else {
+                            binding.osmMapView.controller.animateTo(gp)
+                        }
+                    }
+                }
+            }
+        }
+
+        trackerJobs += lifecycleScope.launch {
             tracker.livePitchDeg.collectLatest { updateLiveInclinometer() }
         }
         trackerJobs += lifecycleScope.launch {
@@ -951,7 +1182,7 @@ class RouteMapActivity : AppCompatActivity() {
             displayedPoints = tracker.activePoints.value
             selectedPointIndex = displayedPoints.lastIndex
             redrawRoute()
-            if (displayedPoints.isNotEmpty()) {
+            if (displayedPoints.isNotEmpty() && isTelemetryLayerActive) {
                 fitRouteBounds()
             }
         } else {
@@ -969,7 +1200,7 @@ class RouteMapActivity : AppCompatActivity() {
             displayedSession = null
             displayedPoints = emptyList()
             selectedPointIndex = -1
-            binding.obsidianTopBar.tvGreeting.text = "Mapa de Rotas & Inclinação"
+            updateObsidianHeaderTitle()
             binding.tvSummaryDistance.text = "-- km"
             binding.tvSummaryDuration.text = "--"
             binding.tvSummaryElevation.text = "-- m"
@@ -991,7 +1222,12 @@ class RouteMapActivity : AppCompatActivity() {
             selectedPointIndex = loaded.lastIndex
             hasCenteredOnce = true
             redrawRoute()
-            fitRouteBounds()
+            if (isTelemetryLayerActive) {
+                fitRouteBounds()
+            } else if (loaded.isNotEmpty()) {
+                val last = loaded.last()
+                binding.osmMapView.controller.setCenter(GeoPoint(last.latitude, last.longitude))
+            }
         }
     }
 
@@ -1047,6 +1283,7 @@ class RouteMapActivity : AppCompatActivity() {
     }
 
     private fun updateFollowAndThemeButtons() {
+        binding.btnMapFollow.text = "Seguir"
         if (isOceanTheme()) {
             binding.btnMapFollow.setBackgroundResource(
                 if (followCar) R.drawable.bg_ocean_pill_mint else R.drawable.bg_ocean_deep_pill
@@ -1064,7 +1301,7 @@ class RouteMapActivity : AppCompatActivity() {
             )
             binding.btnMapFollow.typeface = HmiFonts.SANS_BOLD
         }
-        binding.btnMapTheme.text = if (darkTiles) "Mapa Escuro" else "Mapa Claro"
+        binding.btnMapTheme.text = if (darkTiles) "Escuro" else "Claro"
     }
 
     private fun pointColor(point: RoutePoint): Int =
@@ -1080,90 +1317,114 @@ class RouteMapActivity : AppCompatActivity() {
         selectedMarker = null
 
         val isOcean = isOceanTheme()
+        val markerStroke = if (isOcean) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.BG
         val pts = displayedPoints
-        if (pts.isNotEmpty()) {
-            if (pts.size >= 2) {
-                val drawPts = if (pts.size > 400) RouteGeometry.simplifyRdp(pts, 8.0) else pts
-                val paletteBuckets = LinkedHashMap<Int, Float>()
-                val rangeMap = TreeMap<Float, Int>()
-                val colorMapping = ColorMappingRanges(rangeMap, false)
-                val geoPoints = ArrayList<GeoPoint>(drawPts.size)
-                for (i in drawPts.indices) {
-                    val pt = drawPts[i]
-                    geoPoints.add(GeoPoint(pt.latitude, pt.longitude))
-                    val argb = pointColor(pt)
-                    val bucket = paletteBuckets.getOrPut(argb) {
-                        val idx = paletteBuckets.size.toFloat()
-                        rangeMap[idx] = argb
-                        idx
+        val showTelemetry = isTelemetryLayerActive
+
+        binding.btnMapFitRoute.visibility = if (showTelemetry && pts.isNotEmpty()) View.VISIBLE else View.GONE
+
+        if (showTelemetry) {
+            if (pts.isNotEmpty()) {
+                if (pts.size >= 2) {
+                    val drawPts = if (pts.size > 400) RouteGeometry.simplifyRdp(pts, 8.0) else pts
+                    val paletteBuckets = LinkedHashMap<Int, Float>()
+                    val rangeMap = TreeMap<Float, Int>()
+                    val colorMapping = ColorMappingRanges(rangeMap, false)
+                    val geoPoints = ArrayList<GeoPoint>(drawPts.size)
+                    for (i in drawPts.indices) {
+                        val pt = drawPts[i]
+                        geoPoints.add(GeoPoint(pt.latitude, pt.longitude))
+                        val argb = pointColor(pt)
+                        val bucket = paletteBuckets.getOrPut(argb) {
+                            val idx = paletteBuckets.size.toFloat()
+                            rangeMap[idx] = argb
+                            idx
+                        }
+                        colorMapping.add(bucket)
                     }
-                    colorMapping.add(bucket)
-                }
-                val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    strokeWidth = if (isOcean) 11f else 9.5f
-                    style = Paint.Style.STROKE
-                    strokeCap = Paint.Cap.ROUND
-                    strokeJoin = Paint.Join.ROUND
-                }
-                val singleLine = Polyline(map).apply {
-                    setPoints(geoPoints)
-                    outlinePaintLists.add(PolychromaticPaintList(basePaint, colorMapping, false))
-                    setOnClickListener { _, _, eventPos ->
-                        val closest = findClosestPointIndex(eventPos)
-                        if (closest >= 0) {
-                            selectPoint(closest, panToPoint = false)
-                            true
-                        } else {
-                            false
+                    val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        strokeWidth = if (isOcean) 11f else 9.5f
+                        style = Paint.Style.STROKE
+                        strokeCap = Paint.Cap.ROUND
+                        strokeJoin = Paint.Join.ROUND
+                    }
+                    val singleLine = Polyline(map).apply {
+                        setPoints(geoPoints)
+                        outlinePaintLists.add(PolychromaticPaintList(basePaint, colorMapping, false))
+                        setOnClickListener { _, _, eventPos ->
+                            val closest = findClosestPointIndex(eventPos)
+                            if (closest >= 0) {
+                                selectPoint(closest, panToPoint = false)
+                                true
+                            } else {
+                                false
+                            }
                         }
                     }
+                    routeOverlays.add(singleLine)
+                    map.overlays.add(singleLine)
                 }
-                routeOverlays.add(singleLine)
-                map.overlays.add(singleLine)
-            }
 
-            val markerStroke = if (isOcean) ObsidianTokens.OCEAN_DEEP else ObsidianTokens.BG
-
-            val start = pts.first()
-            val startMarker = buildCircleMarker(
-                map = map,
-                point = GeoPoint(start.latitude, start.longitude),
-                fillColor = if (isOcean) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.SUCCESS,
-                strokeColor = markerStroke,
-                sizePx = 20,
-                title = "Início da rota"
-            ) { selectPoint(0, panToPoint = false) }
-            routeOverlays.add(startMarker)
-            map.overlays.add(startMarker)
-
-            val end = pts.last()
-            val endMarker = buildCircleMarker(
-                map = map,
-                point = GeoPoint(end.latitude, end.longitude),
-                fillColor = if (isOcean) ObsidianTokens.OCEAN_MINT else ObsidianTokens.EV_CYAN,
-                strokeColor = markerStroke,
-                sizePx = 24,
-                title = if (viewingLiveSession) "Posição atual" else "Fim da rota"
-            ) { selectPoint(pts.lastIndex, panToPoint = false) }
-            routeOverlays.add(endMarker)
-            map.overlays.add(endMarker)
-
-            if (selectedPointIndex in pts.indices) {
-                val sel = pts[selectedPointIndex]
-                val marker = buildCircleMarker(
+                val start = pts.first()
+                val startMarker = buildCircleMarker(
                     map = map,
-                    point = GeoPoint(sel.latitude, sel.longitude),
-                    fillColor = if (isOcean) ObsidianTokens.OCEAN_MINT else ObsidianTokens.ON_SURFACE,
-                    strokeColor = if (isOcean) ObsidianTokens.OCEAN_DEEP else pointColor(sel),
-                    sizePx = if (isOcean) 26 else 30,
-                    strokeWidthPx = if (isOcean) 6 else 4,
-                    title = "Ponto #${selectedPointIndex + 1}"
+                    point = GeoPoint(start.latitude, start.longitude),
+                    fillColor = if (isOcean) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.SUCCESS,
+                    strokeColor = markerStroke,
+                    sizePx = 20,
+                    title = "Início da rota"
+                ) { selectPoint(0, panToPoint = false) }
+                routeOverlays.add(startMarker)
+                map.overlays.add(startMarker)
+
+                val end = pts.last()
+                val endMarker = buildCircleMarker(
+                    map = map,
+                    point = GeoPoint(end.latitude, end.longitude),
+                    fillColor = if (isOcean) ObsidianTokens.OCEAN_MINT else ObsidianTokens.EV_CYAN,
+                    strokeColor = markerStroke,
+                    sizePx = 24,
+                    title = if (viewingLiveSession) "Posição atual" else "Fim da rota"
+                ) { selectPoint(pts.lastIndex, panToPoint = false) }
+                routeOverlays.add(endMarker)
+                map.overlays.add(endMarker)
+
+                if (selectedPointIndex in pts.indices) {
+                    val sel = pts[selectedPointIndex]
+                    val marker = buildCircleMarker(
+                        map = map,
+                        point = GeoPoint(sel.latitude, sel.longitude),
+                        fillColor = if (isOcean) ObsidianTokens.OCEAN_MINT else ObsidianTokens.ON_SURFACE,
+                        strokeColor = if (isOcean) ObsidianTokens.OCEAN_DEEP else pointColor(sel),
+                        sizePx = if (isOcean) 26 else 30,
+                        strokeWidthPx = if (isOcean) 6 else 4,
+                        title = "Ponto #${selectedPointIndex + 1}"
+                    ) {}
+                    selectedMarker = marker
+                    routeOverlays.add(marker)
+                    map.overlays.add(marker)
+                }
+            }
+        } else {
+            // Clean map mode: plot only a subtle car position marker if a GPS fix / last point exists
+            val carPos = companionService?.routeTracker?.latestPoint?.value ?: pts.lastOrNull()
+            if (carPos != null) {
+                val carMarker = buildCircleMarker(
+                    map = map,
+                    point = GeoPoint(carPos.latitude, carPos.longitude),
+                    fillColor = if (isOcean) ObsidianTokens.OCEAN_CYAN else ObsidianTokens.EV_CYAN,
+                    strokeColor = if (isOcean) ObsidianTokens.OCEAN_INK else ObsidianTokens.ON_SURFACE,
+                    sizePx = 22,
+                    strokeWidthPx = 4,
+                    title = "Posição atual"
                 ) {}
-                selectedMarker = marker
-                routeOverlays.add(marker)
-                map.overlays.add(marker)
+                routeOverlays.add(carMarker)
+                map.overlays.add(carMarker)
             }
         }
+
+        // Optional "Onde Parei" parking spot pin layer
+        updateParkingSpotMarker(map, markerStroke)
 
         map.invalidate()
         displayedSession?.let { renderTitleAndSummary(it) }
@@ -1171,6 +1432,35 @@ class RouteMapActivity : AppCompatActivity() {
         binding.routeProfileChart.setData(pts, activeMetric, selectedPointIndex)
         binding.oceanInlineProfileChart.setData(pts, activeMetric, selectedPointIndex)
         updateLiveInclinometer()
+    }
+
+    private fun updateParkingSpotMarker(map: org.osmdroid.views.MapView, strokeColor: Int) {
+        parkingMarker?.let { existing ->
+            map.overlays.remove(existing)
+        }
+        parkingMarker = null
+
+        if (!isParkingLayerActive) return
+
+        val spot = parkingSpotManager.getLastSpot() ?: return
+        if (!spot.hasCoordinates) return
+        val lat = spot.latitude ?: return
+        val lon = spot.longitude ?: return
+
+        val marker = buildCircleMarker(
+            map = map,
+            point = GeoPoint(lat, lon),
+            fillColor = ObsidianTokens.SECONDARY,
+            strokeColor = strokeColor,
+            sizePx = 28,
+            strokeWidthPx = 5,
+            title = "Onde Parei"
+        ) {
+            val msg = if (spot.note.isNotBlank()) "Onde Parei: ${spot.note}" else "Local estacionado (Onde Parei)"
+            AppToast.show(this, msg)
+        }
+        parkingMarker = marker
+        map.overlays.add(marker)
     }
 
     private fun buildCircleMarker(
@@ -1207,22 +1497,24 @@ class RouteMapActivity : AppCompatActivity() {
         val p = displayedPoints[index]
         val isOcean = isOceanTheme()
 
-        val marker = selectedMarker
-        if (marker != null) {
-            marker.position = GeoPoint(p.latitude, p.longitude)
-            marker.icon = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                val size = if (isOcean) 26 else 30
-                setSize(size, size)
-                setColor(if (isOcean) ObsidianTokens.OCEAN_MINT else ObsidianTokens.ON_SURFACE)
-                setStroke(
-                    if (isOcean) 6 else 5,
-                    if (isOcean) ObsidianTokens.OCEAN_DEEP else pointColor(p)
-                )
+        if (isTelemetryLayerActive) {
+            val marker = selectedMarker
+            if (marker != null) {
+                marker.position = GeoPoint(p.latitude, p.longitude)
+                marker.icon = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    val size = if (isOcean) 26 else 30
+                    setSize(size, size)
+                    setColor(if (isOcean) ObsidianTokens.OCEAN_MINT else ObsidianTokens.ON_SURFACE)
+                    setStroke(
+                        if (isOcean) 6 else 5,
+                        if (isOcean) ObsidianTokens.OCEAN_DEEP else pointColor(p)
+                    )
+                }
+                binding.osmMapView.invalidate()
+            } else {
+                redrawRoute()
             }
-            binding.osmMapView.invalidate()
-        } else {
-            redrawRoute()
         }
 
         if (panToPoint) {
@@ -1301,8 +1593,7 @@ class RouteMapActivity : AppCompatActivity() {
     }
 
     private fun renderTitleAndSummary(s: RouteSession) {
-        val badge = if (s.isActive) "● AO VIVO · " else ""
-        binding.obsidianTopBar.tvGreeting.text = "$badge${s.name}"
+        updateObsidianHeaderTitle()
 
         binding.tvSummaryDistance.text = "${"%.1f".format(ptBr, s.distanceKm)} km"
         binding.tvSummaryDuration.text = s.formattedDuration()

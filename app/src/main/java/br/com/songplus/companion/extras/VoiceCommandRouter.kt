@@ -172,8 +172,14 @@ object VoiceCommandRouter {
                 VoiceCommandResult.Action(VehicleAction.LIGHTS_FLASH_HORN, "Piscando faróis e acionando buzina.")
 
             // --- Clima (Dual Zone, sem fluxo de ar/ionizador/A/C Eco) ---
-            hasWord(norm, "ar") && (norm.contains("max") || norm.contains("gela")) ->
-                VoiceCommandResult.Action(VehicleAction.AC_MAX_COOL, "Ligando ar-condicionado no máximo.")
+            hasOff && (norm.contains("max cool") || norm.contains("hot day") || norm.contains("modo calor") ||
+                (hasWord(norm, "ar") && norm.contains("max"))) ->
+                VoiceCommandResult.Climate(ClimateCommand.SetMaxCool(false), "Desativando modo máximo do ar-condicionado.")
+            isMaxCoolHotPhrase(norm) ->
+                VoiceCommandResult.Action(
+                    VehicleAction.AC_MAX_COOL,
+                    "Ligando ar no máximo e ventilação dos bancos dianteiros."
+                )
             hasOff && norm.contains("desembacador traseiro") ->
                 VoiceCommandResult.Climate(ClimateCommand.SetRearDefrost(false), "Desligando desembaçador traseiro.")
             norm.contains("desembacador traseiro") ->
@@ -222,6 +228,26 @@ object VoiceCommandRouter {
         }
     }
 
+    private fun isMaxCoolHotPhrase(norm: String): Boolean {
+        if (hasWord(norm, "ar") && (norm.contains("max") || norm.contains("gela"))) return true
+        return norm.contains("esta calor") ||
+            norm.contains("ta calor") ||
+            norm.contains("com calor") ||
+            norm.contains("muito calor") ||
+            norm.contains("muito quente") ||
+            norm.contains("calorao") ||
+            norm.contains("resfriar cabine") ||
+            norm.contains("resfria a cabine") ||
+            norm.contains("resfriar a cabine") ||
+            norm.contains("resfria cabine") ||
+            norm.contains("refrigerar no maximo") ||
+            norm.contains("refrigera no maximo") ||
+            norm.contains("gela tudo") ||
+            norm.contains("max cool") ||
+            norm.contains("hot day") ||
+            norm.contains("modo calor")
+    }
+
     private fun parseSocTargetVoice(norm: String): VoiceCommandResult.Action? {
         if (!norm.contains("meta") && !norm.contains("save") && !norm.contains("segurar bateria")) return null
         return when {
@@ -266,21 +292,42 @@ object VoiceCommandRouter {
         return VoiceCommandResult.Climate(ClimateCommand.SetFanLevel(lvl), if (lvl == 0) "Ventilador desligado." else "Ventilador no nível $lvl.")
     }
 
-    private fun parseSeatVoice(norm: String): VoiceCommandResult.Climate? {
+    private fun parseSeatVoice(norm: String): VoiceCommandResult? {
         if (!norm.contains("banco")) return null
         val isHeat = norm.contains("aquec") || norm.contains("esquent") || norm.contains("quente")
         val isVent = norm.contains("ventil") || norm.contains("resfri") || norm.contains("frio") || norm.contains("refrig")
         if (!isHeat && !isVent) return null
 
-        val seat = when {
-            norm.contains("passageiro") || norm.contains("carona") -> SeatPosition.PASSENGER
-            else -> SeatPosition.DRIVER
-        }
+        val mentionsDriver = norm.contains("motorista")
+        val mentionsPassenger = norm.contains("passageiro") || norm.contains("carona")
+        val mentionsBothSeats = (mentionsDriver && mentionsPassenger) ||
+            norm.contains("dois bancos") ||
+            norm.contains("ambos") ||
+            (hasWord(norm, "bancos") && !mentionsDriver && !mentionsPassenger)
+
         val level = when {
             OFF_VERB.containsMatchIn(norm) || norm.contains("zero") || norm.contains(" 0") || norm.contains("off") -> 0
             norm.contains("nivel 1") || norm.contains("baixo") || norm.contains(" 1") -> 1
             norm.contains("nivel 2") || norm.contains("alto") || norm.contains("max") || norm.contains(" 2") -> 2
             else -> 2
+        }
+
+        if (level == 0 && mentionsBothSeats) {
+            return VoiceCommandResult.Climate(
+                ClimateCommand.TurnOffAllSeats,
+                "Desligando aquecimento e ventilação dos bancos."
+            )
+        }
+        if (isVent && level > 0 && mentionsBothSeats) {
+            return VoiceCommandResult.Action(
+                VehicleAction.AC_MAX_COOL,
+                "Ligando ar no máximo e ventilação dos bancos dianteiros."
+            )
+        }
+
+        val seat = when {
+            mentionsPassenger && !mentionsDriver -> SeatPosition.PASSENGER
+            else -> SeatPosition.DRIVER
         }
         return if (isVent) {
             VoiceCommandResult.Climate(

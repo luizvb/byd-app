@@ -9,6 +9,7 @@ import br.com.songplus.companion.automation.BydAutoserviceBridge
 import br.com.songplus.companion.automation.BydVehicleController
 import br.com.songplus.companion.automation.ClimateCommand
 import br.com.songplus.companion.automation.SeatPosition
+import br.com.songplus.companion.automation.VehicleAction
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.VehicleSnapshot
 import br.com.songplus.companion.data.VehicleStateStore
@@ -84,10 +85,57 @@ class ClimateSeatsGranularTest {
         assertEquals(BydAutoserviceBridge.FID_AC_WIND_LEVEL_SET, fanClamped.featureId)
         assertEquals(7, fanClamped.value) // Clamped to MAX_FAN_LEVEL
 
+        // SetMaxCool(true) emits 6-step batch: A/C power + Max Cool + driver & passenger heat OFF + vent MAX
         val maxCool = bridge.resolveClimateCommand(ClimateCommand.SetMaxCool(true), emptyMap())
-        assertEquals(2, maxCool.size)
+        assertEquals(6, maxCool.size)
+        assertEquals(BydAutoserviceBridge.DEV_AC, maxCool[0].deviceType)
         assertEquals(BydAutoserviceBridge.FID_AC_POWER_STATE_SET, maxCool[0].featureId)
+        assertEquals(1, maxCool[0].value)
+        assertEquals(120L, maxCool[0].delayAfterMs)
+        assertTrue(maxCool[0].optional)
+        assertEquals(BydAutoserviceBridge.FID_AC_POWER_STATE, maxCool[0].verifyReadFid)
+
+        assertEquals(BydAutoserviceBridge.DEV_AC, maxCool[1].deviceType)
         assertEquals(BydAutoserviceBridge.FID_AC_MAX_COOLING_STATE_SET, maxCool[1].featureId)
+        assertEquals(1, maxCool[1].value)
+        assertEquals(80L, maxCool[1].delayAfterMs)
+        assertFalse(maxCool[1].optional)
+        assertEquals(BydAutoserviceBridge.FID_AC_MAX_COOLING_STATE, maxCool[1].verifyReadFid)
+
+        assertEquals(BydAutoserviceBridge.DEV_SETTING, maxCool[2].deviceType)
+        assertEquals(BydAutoserviceBridge.FID_SEAT_HEAT_DRIVER_SET, maxCool[2].featureId)
+        assertEquals(1, maxCool[2].value) // SDK OFF
+        assertEquals(60L, maxCool[2].delayAfterMs)
+        assertTrue(maxCool[2].optional)
+        assertEquals(BydAutoserviceBridge.FID_SEAT_HEAT_DRIVER_READ, maxCool[2].verifyReadFid)
+
+        assertEquals(BydAutoserviceBridge.DEV_SETTING, maxCool[3].deviceType)
+        assertEquals(BydAutoserviceBridge.FID_SEAT_VENT_DRIVER_SET, maxCool[3].featureId)
+        assertEquals(3, maxCool[3].value) // SDK level 2
+        assertEquals(60L, maxCool[3].delayAfterMs)
+        assertTrue(maxCool[3].optional)
+        assertEquals(BydAutoserviceBridge.FID_SEAT_VENT_DRIVER_READ, maxCool[3].verifyReadFid)
+
+        assertEquals(BydAutoserviceBridge.DEV_SETTING, maxCool[4].deviceType)
+        assertEquals(BydAutoserviceBridge.FID_SEAT_HEAT_PASSENGER_SET, maxCool[4].featureId)
+        assertEquals(1, maxCool[4].value) // SDK OFF
+        assertEquals(60L, maxCool[4].delayAfterMs)
+        assertTrue(maxCool[4].optional)
+        assertEquals(BydAutoserviceBridge.FID_SEAT_HEAT_PASSENGER_READ, maxCool[4].verifyReadFid)
+
+        assertEquals(BydAutoserviceBridge.DEV_SETTING, maxCool[5].deviceType)
+        assertEquals(BydAutoserviceBridge.FID_SEAT_VENT_PASSENGER_SET, maxCool[5].featureId)
+        assertEquals(3, maxCool[5].value) // SDK level 2
+        assertEquals(0L, maxCool[5].delayAfterMs)
+        assertTrue(maxCool[5].optional)
+        assertEquals(BydAutoserviceBridge.FID_SEAT_VENT_PASSENGER_READ, maxCool[5].verifyReadFid)
+
+        // SetMaxCool(false) keeps a single write turning Max Cool OFF without touching seats
+        val maxCoolOff = bridge.resolveClimateCommand(ClimateCommand.SetMaxCool(false), emptyMap())
+        assertEquals(1, maxCoolOff.size)
+        assertEquals(BydAutoserviceBridge.DEV_AC, maxCoolOff[0].deviceType)
+        assertEquals(BydAutoserviceBridge.FID_AC_MAX_COOLING_STATE_SET, maxCoolOff[0].featureId)
+        assertEquals(0, maxCoolOff[0].value)
 
         // Mutual exclusion on driver seat: enabling vent level 2 disables heating first (SDK 1=off, 3=lvl2)
         val driverVent2 = bridge.resolveClimateCommand(ClimateCommand.SetSeatVent(SeatPosition.DRIVER, 2), emptyMap())
@@ -217,6 +265,79 @@ class ClimateSeatsGranularTest {
     }
 
     @Test
+    fun controller_maxCoolUpdatesAndRevertsBothFrontSeatsOptimistically() = runTest {
+        val initial = VehicleSnapshot(
+            acOn = false,
+            acMaxCool = false,
+            acAutoMode = true,
+            acTargetTempC = 23,
+            acPassengerTempC = 24,
+            acFanLevel = 2,
+            acCycleMode = AcCycleMode.EXTERNAL,
+            seatVentLevel = 0,
+            seatHeatLevel = 2,
+            seatPassVentLevel = 0,
+            seatPassHeatLevel = 1
+        )
+
+        // 1. SetMaxCool(true) succeeds -> enables Max Cool + both front seats vent level 2 (heat off)
+        val okStore = VehicleStateStore(initial)
+        val okController = BydVehicleController(FakeAdbClient(context), prefs, okStore)
+        val maxOn = okController.executeClimateCommand(ClimateCommand.SetMaxCool(true))
+        assertTrue(maxOn.success)
+        assertTrue(okStore.current.acOn)
+        assertTrue(okStore.current.acMaxCool)
+        assertEquals(ClimateCommand.MIN_TEMP_C, okStore.current.acTargetTempC)
+        assertEquals(ClimateCommand.MIN_TEMP_C, okStore.current.acPassengerTempC)
+        assertEquals(ClimateCommand.MAX_FAN_LEVEL, okStore.current.acFanLevel)
+        assertEquals(2, okStore.current.seatVentLevel)
+        assertEquals(0, okStore.current.seatHeatLevel)
+        assertEquals(2, okStore.current.seatPassVentLevel)
+        assertEquals(0, okStore.current.seatPassHeatLevel)
+
+        // 2. SetMaxCool(true) hard rejection -> reverts A/C AND all 4 front seat levels
+        val failAdb = FakeAdbClient(context) { cmd ->
+            val markers = Regex("""echo\s+@@(W\d+)""").findAll(cmd).map { it.groupValues[1] }.toList()
+            if (markers.isNotEmpty()) {
+                ShellResult(
+                    0,
+                    markers.joinToString("\n") { "@@$it\nResult: Parcel(00000000 ffffd8e5   '........')" }
+                )
+            } else {
+                ShellResult(0, "Result: Parcel(00000000 ffffd8e5   '........')")
+            }
+        }
+        val failStore = VehicleStateStore(initial)
+        val failController = BydVehicleController(failAdb, prefs, failStore)
+        val failedClimate = failController.executeClimateCommand(ClimateCommand.SetMaxCool(true))
+        assertFalse(failedClimate.success)
+        assertFalse(failStore.current.acMaxCool)
+        assertEquals(0, failStore.current.seatVentLevel)
+        assertEquals(2, failStore.current.seatHeatLevel)
+        assertEquals(0, failStore.current.seatPassVentLevel)
+        assertEquals(1, failStore.current.seatPassHeatLevel)
+
+        // 3. VehicleAction.AC_MAX_COOL succeeds & also reverts both front seats on failure
+        val actionOkStore = VehicleStateStore(initial)
+        val actionOkController = BydVehicleController(FakeAdbClient(context), prefs, actionOkStore)
+        assertTrue(actionOkController.executeAction(VehicleAction.AC_MAX_COOL).success)
+        assertTrue(actionOkStore.current.acMaxCool)
+        assertEquals(2, actionOkStore.current.seatVentLevel)
+        assertEquals(0, actionOkStore.current.seatHeatLevel)
+        assertEquals(2, actionOkStore.current.seatPassVentLevel)
+        assertEquals(0, actionOkStore.current.seatPassHeatLevel)
+
+        val actionFailStore = VehicleStateStore(initial)
+        val actionFailController = BydVehicleController(failAdb, prefs, actionFailStore)
+        assertFalse(actionFailController.executeAction(VehicleAction.AC_MAX_COOL).success)
+        assertFalse(actionFailStore.current.acMaxCool)
+        assertEquals(0, actionFailStore.current.seatVentLevel)
+        assertEquals(2, actionFailStore.current.seatHeatLevel)
+        assertEquals(0, actionFailStore.current.seatPassVentLevel)
+        assertEquals(1, actionFailStore.current.seatPassHeatLevel)
+    }
+
+    @Test
     fun commandKeyParser_andVoiceRouter_supportGranularClimateAndSeats() {
         assertEquals(ClimateCommand.SetDriverTemp(19), ClimateCommand.fromCommandKey("AC_TEMP_DRIVER_19"))
         assertEquals(ClimateCommand.SetPassengerTemp(23), ClimateCommand.fromCommandKey("AC_TEMP_PASS_23"))
@@ -256,6 +377,38 @@ class ClimateSeatsGranularTest {
 
         val seatOff = VoiceCommandRouter.route("Desligar bancos") as VoiceCommandResult.Climate
         assertEquals(ClimateCommand.TurnOffAllSeats, seatOff.command)
+
+        val seatVentOffBoth = VoiceCommandRouter.route("Desligar ventilação dos bancos") as VoiceCommandResult.Climate
+        assertEquals(ClimateCommand.TurnOffAllSeats, seatVentOffBoth.command)
+
+        // Hot / Max Cool PT-BR phrases route to AC_MAX_COOL (A/C Max + both front seats cooling)
+        val hotPhrases = listOf(
+            "Tá calor",
+            "Está calor",
+            "Estou com calor",
+            "Muito calor aqui",
+            "Tá muito quente",
+            "Que calorão",
+            "Resfriar cabine",
+            "Resfria a cabine",
+            "Refrigerar no máximo",
+            "Refrigera no máximo que está calor",
+            "Gela tudo",
+            "Max Cool",
+            "Hot Day",
+            "Modo calor",
+            "Refrigerar bancos",
+            "Ventilar bancos",
+            "Ventilar banco motorista e passageiro"
+        )
+        for (phrase in hotPhrases) {
+            val res = VoiceCommandRouter.route(phrase)
+            assertTrue("Expected Action(AC_MAX_COOL) for '$phrase' but got $res", res is VoiceCommandResult.Action)
+            assertEquals("Wrong action for '$phrase'", VehicleAction.AC_MAX_COOL, (res as VoiceCommandResult.Action).action)
+        }
+
+        val maxCoolOff = VoiceCommandRouter.route("Desligar max cool") as VoiceCommandResult.Climate
+        assertEquals(ClimateCommand.SetMaxCool(false), maxCoolOff.command)
 
         assertTrue(VoiceCommandRouter.route("Fluxo rosto e pés") is VoiceCommandResult.Unknown)
         assertTrue(VoiceCommandRouter.route("Ligar ionizador") is VoiceCommandResult.Unknown)

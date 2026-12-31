@@ -260,4 +260,79 @@ class DashcamCaptureTest {
         assertEquals(br.com.songplus.companion.camera.AvmLivePreviewView.LensMode.NORMAL,
             br.com.songplus.companion.camera.AvmLivePreviewView.LensMode.ORIGINAL.next())
     }
+
+    @Test
+    fun pruneOldClipsBytesPreservesExcludedFreshTripWhilePruningOlderLoops() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = AppPrefs(ctx)
+        val tempDir: File = createTempDirectory("dashcam_prune_exclude_test").toFile()
+        try {
+            val mgr = DashcamSentryManager(ctx, prefs, tempDir)
+            val oldTrip1 = mgr.createClip(isSentry = false, label = "trip1", payloadBytes = ByteArray(2048) { 1 })
+            val oldTrip2 = mgr.createClip(isSentry = false, label = "trip2", payloadBytes = ByteArray(2048) { 2 })
+            val freshTrip = mgr.createClip(isSentry = false, label = "trip3", payloadBytes = ByteArray(3072) { 3 })
+            val protectedClip = mgr.createClip(isSentry = true, label = "saved", payloadBytes = ByteArray(2048) { 4 })
+
+            oldTrip1.setLastModified(1_000L)
+            oldTrip2.setLastModified(2_000L)
+            freshTrip.setLastModified(3_000L)
+            protectedClip.setLastModified(500L)
+
+            // Total is 9216 bytes > 4096 bytes. Even though freshTrip + protectedClip = 5120 > 4096,
+            // excluding freshTrip deletes oldTrip1 & oldTrip2 without deleting the just-finished trip.
+            val deleted = mgr.pruneOldClipsBytes(
+                maxBytes = 4096L,
+                excludePaths = setOf(freshTrip.absolutePath)
+            )
+            assertEquals(2, deleted)
+            assertFalse(oldTrip1.exists())
+            assertFalse(oldTrip2.exists())
+            assertTrue(freshTrip.exists())
+            assertTrue(protectedClip.exists())
+
+            // ClipItem formats >= 1 GiB full-trip recordings cleanly in GB
+            val bigTripItem = br.com.songplus.companion.camera.ClipItem(
+                name = "LOOP_trip.mp4",
+                path = freshTrip.absolutePath,
+                sizeBytes = 2L * 1024L * 1024L * 1024L,
+                timestampMs = 3_000L,
+                isSentry = false
+            )
+            assertTrue("Expected GB format, got: ${bigTripItem.formattedSize()}", bigTripItem.formattedSize().endsWith(" GB"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun continuousTripRotationIgnoresElapsedMinutesAndEnforcesSafeFileSizeLimit() {
+        val maxLimit = br.com.songplus.companion.camera.AvmRecordingPipeline.computeEffectiveMaxFileBytes(
+            maxStorageMb = 4096,
+            freeDiskBytes = 10L * 1024L * 1024L * 1024L
+        )
+        assertEquals(br.com.songplus.companion.camera.AvmMp4Writer.SAFE_MP4_MAX_FILE_BYTES, maxLimit)
+
+        // Even after 4 hours of driving, no split occurs while under maxLimit and resolution is stable.
+        assertFalse(
+            br.com.songplus.companion.camera.AvmRecordingPipeline.shouldRotateWriter(
+                isProtected = false,
+                dimChanged = false,
+                elapsedMs = 4L * 60L * 60L * 1000L,
+                protectedMaxMs = 30_000L,
+                currentFileBytes = 1_500L * 1024L * 1024L,
+                maxFileBytes = maxLimit
+            )
+        )
+        // Hitting maxLimit rotates seamlessly to continue the trip in part #2.
+        assertTrue(
+            br.com.songplus.companion.camera.AvmRecordingPipeline.shouldRotateWriter(
+                isProtected = false,
+                dimChanged = false,
+                elapsedMs = 2L * 60L * 60L * 1000L,
+                protectedMaxMs = 30_000L,
+                currentFileBytes = maxLimit,
+                maxFileBytes = maxLimit
+            )
+        )
+    }
 }

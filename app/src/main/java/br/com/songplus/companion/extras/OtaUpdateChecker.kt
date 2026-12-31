@@ -223,7 +223,8 @@ object OtaUpdateChecker {
 
     /**
      * Parses a GitHub Releases `/latest` JSON payload into [OtaReleaseInfo].
-     * Automatically selects the best `.apk` asset from `assets`.
+     * Automatically selects the best `.apk` asset from `assets`, prioritizing
+     * companion release APKs over mobile APKs in dual-APK releases.
      */
     fun parseReleaseJson(body: String, currentVersion: String): OtaReleaseInfo {
         val json = JSONObject(body)
@@ -235,7 +236,7 @@ object OtaUpdateChecker {
         var chosenApkName = ""
         var chosenApkSize = 0L
         var chosenSha256 = ""
-        var chosenIsRelease = false
+        var chosenScore = -1
 
         val assets = json.optJSONArray("assets")
         if (assets != null) {
@@ -243,9 +244,10 @@ object OtaUpdateChecker {
                 val asset = assets.optJSONObject(i) ?: continue
                 val name = asset.optString("name", "")
                 val dlUrl = asset.optString("browser_download_url", "")
-                if (!name.lowercase(Locale.ROOT).endsWith(".apk") || dlUrl.isBlank()) continue
-                val isRelease = name.lowercase(Locale.ROOT).contains("release")
-                if (chosenApkUrl.isBlank() || (isRelease && !chosenIsRelease)) {
+                val lowerName = name.lowercase(Locale.ROOT)
+                if (!lowerName.endsWith(".apk") || dlUrl.isBlank()) continue
+                val score = scoreCompanionApkAsset(lowerName)
+                if (chosenApkUrl.isBlank() || score > chosenScore) {
                     chosenApkUrl = dlUrl
                     chosenApkName = name
                     chosenApkSize = asset.optLong("size", 0L)
@@ -255,7 +257,7 @@ object OtaUpdateChecker {
                     } else {
                         ""
                     }
-                    chosenIsRelease = isRelease
+                    chosenScore = score
                 }
             }
         }
@@ -271,6 +273,19 @@ object OtaUpdateChecker {
             apkSizeBytes = chosenApkSize,
             apkSha256 = chosenSha256
         )
+    }
+
+    private fun scoreCompanionApkAsset(lowerName: String): Int {
+        val hasCompanion = lowerName.contains("companion")
+        val hasRelease = lowerName.contains("release")
+        val hasMobile = lowerName.contains("mobile")
+        return when {
+            hasCompanion && hasRelease -> 4
+            hasCompanion -> 3
+            hasRelease && !hasMobile -> 2
+            !hasMobile -> 1
+            else -> 0
+        }
     }
 
     suspend fun checkLatest(

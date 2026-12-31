@@ -3,6 +3,7 @@ package br.com.songplus.companion.data
 import android.content.Context
 import br.com.songplus.companion.BuildConfig
 import org.json.JSONObject
+import java.security.MessageDigest
 
 class AppPrefs(context: Context) {
 
@@ -303,6 +304,31 @@ class AppPrefs(context: Context) {
     var routeRollZeroDeg: Float
         get() = prefs.getFloat("route_roll_zero_deg", 0f)
         set(value) = prefs.edit().putFloat("route_roll_zero_deg", value).apply()
+
+    /** Master toggle for optional map overlay layers (default OFF = clean, full-size map). */
+    var routeMapLayersEnabled: Boolean
+        get() = prefs.getBoolean("route_map_layers_enabled", false)
+        set(value) = prefs.edit().putBoolean("route_map_layers_enabled", value).apply()
+
+    /** Route telemetry polyline + metric coloring layer (shown only when [routeMapLayersEnabled] is true). */
+    var routeLayerTelemetry: Boolean
+        get() = prefs.getBoolean("route_layer_telemetry", true)
+        set(value) = prefs.edit().putBoolean("route_layer_telemetry", value).apply()
+
+    /** Route point inspector, summary sidebar & elevation profile chart (shown only when [routeMapLayersEnabled] is true). */
+    var routeLayerInspector: Boolean
+        get() = prefs.getBoolean("route_layer_inspector", true)
+        set(value) = prefs.edit().putBoolean("route_layer_inspector", value).apply()
+
+    /** Live inclinometer badge on the map (shown only when [routeMapLayersEnabled] is true). */
+    var routeLayerInclinometer: Boolean
+        get() = prefs.getBoolean("route_layer_inclinometer", false)
+        set(value) = prefs.edit().putBoolean("route_layer_inclinometer", value).apply()
+
+    /** Last parked spot ("Onde Parei") pin on the map (shown only when [routeMapLayersEnabled] is true). */
+    var routeLayerParking: Boolean
+        get() = prefs.getBoolean("route_layer_parking", false)
+        set(value) = prefs.edit().putBoolean("route_layer_parking", value).apply()
 
     // --- Dashcam & Sentry Mode ---
     var dashcamEnabled: Boolean
@@ -667,7 +693,66 @@ class AppPrefs(context: Context) {
             val saved = prefs.getString("gemini_api_key", "")?.trim().orEmpty()
             return saved.ifEmpty { BuildConfig.GEMINI_API_KEY.trim() }
         }
-        set(value) = prefs.edit().putString("gemini_api_key", value.trim()).apply()
+        set(value) {
+            val clean = value.trim()
+            val editor = prefs.edit()
+            if (clean.isEmpty()) {
+                editor.remove("gemini_api_key")
+            } else {
+                editor.putString("gemini_api_key", clean)
+            }
+            editor.putBoolean("gemini_key_from_embedded", false).apply()
+        }
+
+    fun hasSavedGeminiApiKey(): Boolean =
+        prefs.getString("gemini_api_key", "")?.trim().orEmpty().isNotEmpty()
+
+    fun clearGeminiApiKey() {
+        prefs.edit()
+            .remove("gemini_api_key")
+            .putBoolean("gemini_key_from_embedded", false)
+            .apply()
+    }
+
+    /** Returns a non-sensitive masked summary suitable for UI / LAN status (never exposes full secret). */
+    fun geminiApiKeyMasked(): String {
+        val key = geminiApiKey
+        if (key.isBlank()) return "Não configurada"
+        return when {
+            key.length <= 8 -> "•••• (${key.length} chars)"
+            else -> "${key.take(4)}••••${key.takeLast(4)}"
+        }
+    }
+
+    /**
+     * If a local/custom build embeds a new [BuildConfig.GEMINI_API_KEY], rotates any previously
+     * embedded key without clobbering a newer key explicitly configured by the user.
+     */
+    fun syncEmbeddedGeminiKeyIfRotated(embeddedKey: String = BuildConfig.GEMINI_API_KEY.trim()): Boolean {
+        if (embeddedKey.isEmpty()) return false
+        val newHash = sha256Hex(embeddedKey)
+        val prevHash = prefs.getString("embedded_gemini_key_hash", "")?.trim().orEmpty()
+        if (newHash == prevHash) return false
+
+        val saved = prefs.getString("gemini_api_key", "")?.trim().orEmpty()
+        val fromEmbedded = prefs.getBoolean("gemini_key_from_embedded", false)
+        val savedMatchesPrevEmbedded = saved.isNotEmpty() && prevHash.isNotEmpty() && sha256Hex(saved) == prevHash
+
+        val editor = prefs.edit().putString("embedded_gemini_key_hash", newHash)
+        var rotated = false
+        if (saved.isEmpty() || fromEmbedded || savedMatchesPrevEmbedded) {
+            editor.putString("gemini_api_key", embeddedKey)
+                .putBoolean("gemini_key_from_embedded", true)
+            rotated = true
+        }
+        editor.apply()
+        return rotated
+    }
+
+    private fun sha256Hex(value: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
 
     var geminiTtsModel: String
         get() = prefs.getString("gemini_tts_model", "gemini-3.8-flash-lite-tts")?.trim()
@@ -898,6 +983,8 @@ class AppPrefs(context: Context) {
         val obj = JSONObject()
         val sensitiveKeys = setOf(
             "gemini_api_key",
+            "embedded_gemini_key_hash",
+            "gemini_key_from_embedded",
             "remote_api_token",
             "telegram_bot_token",
             "mqtt_password",

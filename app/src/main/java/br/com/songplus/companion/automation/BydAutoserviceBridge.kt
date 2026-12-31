@@ -1396,6 +1396,10 @@ class BydAutoserviceBridge(
                 verifyReadFid = FID_AC_COMPRESSOR_MODE
             )
             is ClimateCommand.SetMaxCool -> if (cmd.on) {
+                val (driverHeatName, driverHeatFid) = seatFid(SeatPosition.DRIVER, isVent = false)
+                val (driverVentName, driverVentFid) = seatFid(SeatPosition.DRIVER, isVent = true)
+                val (passHeatName, passHeatFid) = seatFid(SeatPosition.PASSENGER, isVent = false)
+                val (passVentName, passVentFid) = seatFid(SeatPosition.PASSENGER, isVent = true)
                 listOf(
                     BydFeatureWrite(
                         deviceType = acDev,
@@ -1412,9 +1416,50 @@ class BydAutoserviceBridge(
                         featureId = lookup(listOf("AC_MAX_COOLING_STATE_SET"))?.second ?: FID_AC_MAX_COOLING_STATE_SET,
                         value = 1,
                         fieldName = "AC_MAX_COOLING_STATE_SET",
-                        delayAfterMs = 0L,
+                        delayAfterMs = 80L,
+                        optional = false,
                         verifyReadFid = FID_AC_MAX_COOLING_STATE,
                         verifyExpectedValues = setOf(1)
+                    ),
+                    BydFeatureWrite(
+                        deviceType = settingDev,
+                        featureId = driverHeatFid,
+                        value = seatLevelToSdk(0),
+                        fieldName = driverHeatName.substringAfterLast('.'),
+                        delayAfterMs = 60L,
+                        optional = true,
+                        verifyReadFid = seatReadFid(SeatPosition.DRIVER, isVent = false),
+                        verifyExpectedValues = setOf(seatLevelToSdk(0))
+                    ),
+                    BydFeatureWrite(
+                        deviceType = settingDev,
+                        featureId = driverVentFid,
+                        value = seatLevelToSdk(2),
+                        fieldName = driverVentName.substringAfterLast('.'),
+                        delayAfterMs = 60L,
+                        optional = true,
+                        verifyReadFid = seatReadFid(SeatPosition.DRIVER, isVent = true),
+                        verifyExpectedValues = setOf(seatLevelToSdk(2))
+                    ),
+                    BydFeatureWrite(
+                        deviceType = settingDev,
+                        featureId = passHeatFid,
+                        value = seatLevelToSdk(0),
+                        fieldName = passHeatName.substringAfterLast('.'),
+                        delayAfterMs = 60L,
+                        optional = true,
+                        verifyReadFid = seatReadFid(SeatPosition.PASSENGER, isVent = false),
+                        verifyExpectedValues = setOf(seatLevelToSdk(0))
+                    ),
+                    BydFeatureWrite(
+                        deviceType = settingDev,
+                        featureId = passVentFid,
+                        value = seatLevelToSdk(2),
+                        fieldName = passVentName.substringAfterLast('.'),
+                        delayAfterMs = 0L,
+                        optional = true,
+                        verifyReadFid = seatReadFid(SeatPosition.PASSENGER, isVent = true),
+                        verifyExpectedValues = setOf(seatLevelToSdk(2))
                     )
                 )
             } else {

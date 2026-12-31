@@ -1,10 +1,20 @@
 package br.com.songplus.mobile.ui
 
 import android.view.View
+import android.widget.Toast
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import br.com.songplus.mobile.data.ConnectionMode
 import br.com.songplus.mobile.data.MobilePrefs
 import br.com.songplus.mobile.data.isSafeHttpUrl
 import br.com.songplus.mobile.databinding.TabMobileOptionsBinding
+import br.com.songplus.mobile.net.CarRemoteClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class ExportOptionsTabController(
     private val binding: TabMobileOptionsBinding,
@@ -20,11 +30,24 @@ class ExportOptionsTabController(
     private val onExportRouteGpx: () -> Unit,
     private val onExportSnapshotJpg: () -> Unit,
     private val onUnitsChanged: () -> Unit,
-    private val onClearCache: () -> Unit
+    private val onClearCache: () -> Unit,
+    private val client: CarRemoteClient = CarRemoteClient(prefs)
 ) {
     private var syncingUi = false
+    private var geminiBusy = false
+    private var lastGeminiStatusKey: String = ""
+    private var lastGeminiStatusFetchMs: Long = 0L
+    private var fallbackScope: CoroutineScope? = null
 
     init {
+        binding.root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                fallbackScope?.cancel()
+                fallbackScope = null
+            }
+        })
+
         binding.pillModeDirect.setOnClickListener { selectMode(ConnectionMode.DIRECT_HTTP) }
         binding.pillModeCloud.setOnClickListener { selectMode(ConnectionMode.CLOUD_RELAY) }
         binding.pillModeDemo.setOnClickListener { selectMode(ConnectionMode.DEMO) }
@@ -56,6 +79,9 @@ class ExportOptionsTabController(
             }
         }
         binding.btnOptPastePairing.setOnClickListener { onPastePairing() }
+
+        binding.btnMobileSendGeminiKey.setOnClickListener { sendGeminiKeyToCar() }
+        binding.btnMobileClearGeminiKey.setOnClickListener { clearGeminiKeyOnCar() }
 
         binding.btnExpFullJson.setOnClickListener { onExportFullJson() }
         binding.btnExpTripsCsv.setOnClickListener { onExportTripsCsv() }
@@ -92,6 +118,125 @@ class ExportOptionsTabController(
         syncFromPrefs()
     }
 
+    private fun resolveScope(): CoroutineScope {
+        val owner = binding.root.findViewTreeLifecycleOwner()
+            ?: (binding.root.context as? LifecycleOwner)
+        if (owner != null) return owner.lifecycleScope
+        return fallbackScope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main).also {
+            fallbackScope = it
+        }
+    }
+
+    private fun sendGeminiKeyToCar() {
+        if (geminiBusy) return
+        persistFields()
+        if (prefs.connectionMode == ConnectionMode.DIRECT_HTTP && !validateCurrentModeInputs()) {
+            return
+        }
+        val key = binding.etMobileGeminiApiKey.text?.toString()?.trim().orEmpty()
+        if (key.length < 10) {
+            binding.etMobileGeminiApiKey.error = "Chave muito curta (mín. 10 caracteres)"
+            Toast.makeText(binding.root.context, "Cole uma chave Gemini válida.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        binding.etMobileGeminiApiKey.error = null
+        setGeminiBusy(true)
+        binding.tvMobileGeminiKeyStatus.text = "Status: enviando chave para o carro..."
+        resolveScope().launch {
+            try {
+                client.updateGeminiApiKey(key).fold(
+                    onSuccess = { msg ->
+                        binding.etMobileGeminiApiKey.text?.clear()
+                        Toast.makeText(binding.root.context, msg, Toast.LENGTH_SHORT).show()
+                        refreshGeminiKeyStatus(force = true)
+                    },
+                    onFailure = { err ->
+                        val errMsg = err.message ?: "Falha ao atualizar chave Gemini"
+                        binding.tvMobileGeminiKeyStatus.text = "Status: $errMsg"
+                        Toast.makeText(binding.root.context, errMsg, Toast.LENGTH_LONG).show()
+                    }
+                )
+            } finally {
+                setGeminiBusy(false)
+            }
+        }
+    }
+
+    private fun clearGeminiKeyOnCar() {
+        if (geminiBusy) return
+        persistFields()
+        if (prefs.connectionMode == ConnectionMode.DIRECT_HTTP && !validateCurrentModeInputs()) {
+            return
+        }
+        setGeminiBusy(true)
+        binding.tvMobileGeminiKeyStatus.text = "Status: removendo chave antiga..."
+        resolveScope().launch {
+            try {
+                client.clearGeminiApiKey().fold(
+                    onSuccess = { msg ->
+                        binding.etMobileGeminiApiKey.text?.clear()
+                        Toast.makeText(binding.root.context, msg, Toast.LENGTH_SHORT).show()
+                        refreshGeminiKeyStatus(force = true)
+                    },
+                    onFailure = { err ->
+                        val errMsg = err.message ?: "Falha ao limpar chave Gemini"
+                        binding.tvMobileGeminiKeyStatus.text = "Status: $errMsg"
+                        Toast.makeText(binding.root.context, errMsg, Toast.LENGTH_LONG).show()
+                    }
+                )
+            } finally {
+                setGeminiBusy(false)
+            }
+        }
+    }
+
+    fun refreshGeminiKeyStatus(force: Boolean = false) {
+        val mode = prefs.connectionMode
+        if (mode == ConnectionMode.CLOUD_RELAY) {
+            binding.tvMobileGeminiKeyStatus.text = "Status: disponível apenas em Direto/Wi-Fi"
+            return
+        }
+        if (mode == ConnectionMode.DIRECT_HTTP && !isSafeHttpUrl(prefs.directCarUrl)) {
+            binding.tvMobileGeminiKeyStatus.text = "Status: configure a URL direta acima"
+            return
+        }
+        val cacheKey = "${mode.name}|${prefs.directCarUrl.trim()}"
+        val now = System.currentTimeMillis()
+        if (!force && cacheKey == lastGeminiStatusKey && now - lastGeminiStatusFetchMs < 15_000L) {
+            return
+        }
+        lastGeminiStatusKey = cacheKey
+        lastGeminiStatusFetchMs = now
+        resolveScope().launch {
+            client.fetchGeminiKeyStatus().fold(
+                onSuccess = { status ->
+                    val label = if (status.configured) status.masked else "Não configurada"
+                    binding.tvMobileGeminiKeyStatus.text = "Status: $label"
+                },
+                onFailure = {
+                    if (mode == ConnectionMode.DIRECT_HTTP) {
+                        binding.tvMobileGeminiKeyStatus.text = "Status: aguardando conexão com o carro"
+                    }
+                }
+            )
+        }
+    }
+
+    private fun setGeminiBusy(busy: Boolean) {
+        geminiBusy = busy
+        updateGeminiControlsState()
+    }
+
+    private fun updateGeminiControlsState() {
+        val canUse = prefs.connectionMode != ConnectionMode.CLOUD_RELAY && !geminiBusy
+        binding.etMobileGeminiApiKey.isEnabled = canUse
+        binding.etMobileGeminiApiKey.alpha = if (canUse) 1f else 0.55f
+        binding.btnMobileSendGeminiKey.isEnabled = canUse
+        binding.btnMobileSendGeminiKey.alpha = if (canUse) 1f else 0.55f
+        binding.btnMobileClearGeminiKey.isEnabled = canUse
+        binding.btnMobileClearGeminiKey.alpha = if (canUse) 1f else 0.55f
+    }
+
     private fun validateCurrentModeInputs(): Boolean {
         return when (prefs.connectionMode) {
             ConnectionMode.DEMO -> true
@@ -123,6 +268,7 @@ class ExportOptionsTabController(
         prefs.connectionMode = mode
         updateModePills()
         updateModeFieldVisibility()
+        refreshGeminiKeyStatus(force = true)
         onModeChanged()
     }
 
@@ -133,6 +279,7 @@ class ExportOptionsTabController(
         binding.etApiToken.visibility = if (m == ConnectionMode.DEMO) View.GONE else View.VISIBLE
         binding.btnOptTestConn.isEnabled = m != ConnectionMode.DEMO
         binding.btnOptTestConn.alpha = if (m != ConnectionMode.DEMO) 1f else 0.5f
+        updateGeminiControlsState()
     }
 
     fun persistFields() {
@@ -157,6 +304,7 @@ class ExportOptionsTabController(
             updateModePills()
             updateModeFieldVisibility()
             updateIntervalPills()
+            refreshGeminiKeyStatus(force = false)
         } finally {
             syncingUi = false
         }
@@ -164,6 +312,9 @@ class ExportOptionsTabController(
 
     fun setStatusText(text: String) {
         binding.tvOptConnStatus.text = text
+        if (text.startsWith("✓")) {
+            refreshGeminiKeyStatus(force = false)
+        }
     }
 
     fun setCacheText(text: String) {

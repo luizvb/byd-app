@@ -1322,7 +1322,27 @@
                                     android:maxLines="1"
                                     android:minHeight="44dp"
                                     android:text="Salvar chave" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnClearGeminiKey"
+                                    style="@style/Widget.SongPlus.Button.Ocean.Ghost"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="44dp"
+                                    android:layout_marginStart="8dp"
+                                    android:maxLines="1"
+                                    android:minHeight="44dp"
+                                    android:text="Limpar antiga"
+                                    android:textColor="@color/obsidian_error" />
                             </LinearLayout>
+
+                            <TextView
+                                android:id="@+id/tvGeminiKeyLanHint"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:text="Dica: você também pode colar/atualizar esta chave pelo celular em App Mobile → Opções ou no Painel Web local (Wi-Fi)."
+                                android:textColor="@color/ocean_muted"
+                                android:textSize="11.5sp" />
 
                             <LinearLayout
                                 android:layout_width="match_parent"

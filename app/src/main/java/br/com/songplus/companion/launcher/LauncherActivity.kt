@@ -16,6 +16,7 @@ import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -49,23 +50,22 @@ import br.com.songplus.companion.service.CompanionService
 import br.com.songplus.companion.split.FreeformSplitManager
 import br.com.songplus.companion.ui.ActionPopover
 import br.com.songplus.companion.ui.AppToast
-import br.com.songplus.companion.ui.HmiNavigator
 import br.com.songplus.companion.ui.ClimateAndSeatsController
 import br.com.songplus.companion.ui.ClimateAndSeatsDialog
 import br.com.songplus.companion.ui.ConsumptionExportFormat
 import br.com.songplus.companion.ui.GeminiLiveDialog
 import br.com.songplus.companion.ui.HmiFonts
 import br.com.songplus.companion.ui.HmiNavDestination
+import br.com.songplus.companion.ui.HmiNavigator
+import br.com.songplus.companion.ui.HmiRoute
 import br.com.songplus.companion.ui.HmiShellController
 import br.com.songplus.companion.ui.HmiUiUtils
-import br.com.songplus.companion.ui.TelemetryFreshness
-import br.com.songplus.companion.ui.MainActivity
 import br.com.songplus.companion.ui.ObsidianDialogs
 import br.com.songplus.companion.ui.ObsidianTokens
 import br.com.songplus.companion.ui.OceanClimateAndSeatsController
 import br.com.songplus.companion.ui.OtaUpdateDialog
-import br.com.songplus.companion.ui.RouteMapActivity
 import br.com.songplus.companion.ui.SplitDialogs
+import br.com.songplus.companion.ui.TelemetryFreshness
 import br.com.songplus.companion.ui.TripDialogs
 import br.com.songplus.companion.ui.VehicleQuickDialogs
 import kotlinx.coroutines.Job
@@ -241,36 +241,98 @@ class LauncherActivity : AppCompatActivity() {
         )
         setupWidgetGrid()
         rebuildDock()
-        setActiveSection(HomeSection.COCKPIT)
-        if (intent?.getBooleanExtra(CompanionService.EXTRA_OPEN_WIDGETS, false) == true) {
-            binding.root.post { setActiveSection(HomeSection.WIDGETS) }
-        } else if (intent?.getBooleanExtra(CompanionService.EXTRA_OPEN_CLIMATE, false) == true) {
-            binding.root.post { openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC) }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                handleLauncherBack()
+            }
+        })
+
+        val isBack = intent?.getBooleanExtra(HmiNavigator.EXTRA_IS_BACK_NAVIGATION, false) == true
+        val initialSection = when {
+            intent?.getBooleanExtra(CompanionService.EXTRA_OPEN_WIDGETS, false) == true -> HomeSection.WIDGETS
+            intent?.getBooleanExtra(CompanionService.EXTRA_OPEN_CLIMATE, false) == true -> HomeSection.CLIMATE
+            else -> HomeSection.COCKPIT
+        }
+        setActiveSection(initialSection, recordHistory = false, animate = false)
+        if (!isBack) {
+            if (initialSection == HomeSection.COCKPIT && intent?.getBooleanExtra(HmiNavigator.EXTRA_OPEN_COCKPIT, false) == true) {
+                HmiNavigator.resetToRoot()
+            } else {
+                HmiNavigator.recordCurrent(currentRoute())
+            }
+        }
+        if (intent?.getBooleanExtra(HmiNavigator.EXTRA_OPEN_VOICE, false) == true) {
+            binding.root.post { triggerVoiceFlow() }
+        }
+    }
+
+    private fun currentRoute(): HmiRoute = when (activeSection) {
+        HomeSection.WIDGETS -> HmiRoute(HmiNavDestination.WIDGETS)
+        HomeSection.CLIMATE -> HmiRoute(HmiNavDestination.CLIMATE)
+        HomeSection.COCKPIT -> HmiRoute(HmiNavDestination.COCKPIT)
+    }
+
+    private fun triggerVoiceFlow() {
+        if (prefs.geminiLiveEnabled && companionService != null) {
+            openGeminiLiveDialog()
+        } else {
+            startVoiceCommand()
+        }
+    }
+
+    private fun handleLauncherBack() {
+        if (activeSection == HomeSection.COCKPIT) {
+            return
+        }
+        val handled = HmiNavigator.navigateBack(this, currentRoute()) { prev ->
+            when (prev.destination) {
+                HmiNavDestination.COCKPIT -> {
+                    setActiveSection(HomeSection.COCKPIT, recordHistory = false)
+                    true
+                }
+                HmiNavDestination.WIDGETS -> {
+                    setActiveSection(HomeSection.WIDGETS, recordHistory = false)
+                    true
+                }
+                HmiNavDestination.CLIMATE -> {
+                    openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC, recordHistory = false)
+                    true
+                }
+                else -> false
+            }
+        }
+        if (!handled) {
+            setActiveSection(HomeSection.COCKPIT, recordHistory = false)
         }
     }
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
+        val isBack = intent?.getBooleanExtra(HmiNavigator.EXTRA_IS_BACK_NAVIGATION, false) == true
         if (intent?.getBooleanExtra(CompanionService.EXTRA_OPEN_TRIP_SUMMARY, false) == true) {
             maybeShowPendingTripSummary()
         }
-        if (intent?.getBooleanExtra(CompanionService.EXTRA_OPEN_WIDGETS, false) == true) {
-            setActiveSection(HomeSection.WIDGETS)
+        when {
+            intent?.getBooleanExtra(CompanionService.EXTRA_OPEN_WIDGETS, false) == true -> {
+                setActiveSection(HomeSection.WIDGETS, recordHistory = !isBack)
+            }
+            intent?.getBooleanExtra(CompanionService.EXTRA_OPEN_CLIMATE, false) == true -> {
+                openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC, recordHistory = !isBack)
+            }
+            intent?.getBooleanExtra(HmiNavigator.EXTRA_OPEN_COCKPIT, false) == true -> {
+                setActiveSection(HomeSection.COCKPIT, recordHistory = false)
+                if (!isBack) {
+                    HmiNavigator.resetToRoot()
+                }
+            }
         }
-        if (intent?.getBooleanExtra(CompanionService.EXTRA_OPEN_CLIMATE, false) == true) {
-            openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC)
+        if (intent?.getBooleanExtra(HmiNavigator.EXTRA_OPEN_VOICE, false) == true) {
+            binding.root.post { triggerVoiceFlow() }
         }
         if (intent?.getBooleanExtra(CompanionService.EXTRA_OPEN_GEMINI_LIVE_BOOT, false) == true) {
             openGeminiLiveDialog(bootMode = true)
-        }
-    }
-
-    @Deprecated("Deprecated in Java")
-    @android.annotation.SuppressLint("MissingSuperCall")
-    override fun onBackPressed() {
-        if (activeSection != HomeSection.COCKPIT) {
-            setActiveSection(HomeSection.COCKPIT)
         }
     }
 
@@ -310,7 +372,7 @@ class LauncherActivity : AppCompatActivity() {
         oceanYtPlayingOverride = null
         widgetsAdapterDirty = true
         rebuildDock()
-        setActiveSection(activeSection)
+        setActiveSection(activeSection, recordHistory = false, animate = false)
         if (::adapter.isInitialized && activeSection == HomeSection.WIDGETS && widgetsAdapterDirty) {
             adapter.refreshDynamic()
             widgetsAdapterDirty = false
@@ -388,7 +450,11 @@ class LauncherActivity : AppCompatActivity() {
                 is ClimateCommand.SetMaxCool -> s.copy(
                     acMaxCool = cmd.on,
                     acOn = if (cmd.on) true else s.acOn,
-                    acTargetTempC = if (cmd.on) ClimateCommand.MIN_TEMP_C else s.acTargetTempC
+                    acTargetTempC = if (cmd.on) ClimateCommand.MIN_TEMP_C else s.acTargetTempC,
+                    seatVentLevel = if (cmd.on) 2 else s.seatVentLevel,
+                    seatHeatLevel = if (cmd.on) 0 else s.seatHeatLevel,
+                    seatPassVentLevel = if (cmd.on) 2 else s.seatPassVentLevel,
+                    seatPassHeatLevel = if (cmd.on) 0 else s.seatPassHeatLevel
                 )
                 is ClimateCommand.SetDualZone -> s.copy(
                     acDualZone = cmd.dual,
@@ -1298,17 +1364,33 @@ class LauncherActivity : AppCompatActivity() {
         setTextColorIfChanged(view, if (active) ObsidianTokens.ON_PRIMARY else ObsidianTokens.ON_SURFACE_VARIANT)
     }
 
-    private fun setActiveSection(section: HomeSection) {
-        if (::binding.isInitialized && section != activeSection) {
+    private fun setActiveSection(
+        section: HomeSection,
+        recordHistory: Boolean = true,
+        animate: Boolean = true
+    ) {
+        if (animate && ::binding.isInitialized && section != activeSection) {
             HmiNavigator.fadeSections(binding.launcherRoot as android.view.ViewGroup)
         }
         activeSection = section
+        if (recordHistory) {
+            if (section == HomeSection.COCKPIT) {
+                HmiNavigator.resetToRoot()
+            } else {
+                HmiNavigator.recordCurrent(currentRoute())
+            }
+        }
         val showCockpit = section == HomeSection.COCKPIT
         val showWidgets = section == HomeSection.WIDGETS
         val showClimate = section == HomeSection.CLIMATE
+        val showBack = !showCockpit
         val isOcean = activeTheme == CockpitTheme.OCEAN_SPATIAL
         val isDay = ObsidianTokens.isHighContrastDay(this)
         val palette = ObsidianTokens.palette(activeTheme, isDay)
+
+        HmiShellController.setObsidianBackVisible(binding.obsidianTopBar, showBack)
+        HmiShellController.setOceanBackVisible(binding.oceanWidgetsTopBar, showBack)
+        HmiShellController.setOceanBackVisible(binding.oceanClimateBoardContainer.oceanClimateTopBar, showBack)
 
         binding.ivOceanHeroCar.visibility = if (isOcean) View.VISIBLE else View.GONE
         binding.oceanSpatialCockpitContainer.visibility = if (showCockpit && isOcean) View.VISIBLE else View.GONE
@@ -1377,20 +1459,12 @@ class LauncherActivity : AppCompatActivity() {
             onCockpit = { setActiveSection(HomeSection.COCKPIT) },
             onWidgets = { setActiveSection(HomeSection.WIDGETS) },
             onClimate = { openClimateAndSeatsPanel(ClimateAndSeatsDialog.Tab.AC) },
-            onMap = { HmiNavigator.navigate(this, HmiNavDestination.MAP) },
-            onSentry = { HmiNavigator.navigate(this, HmiNavDestination.SENTRY) },
-            onSettings = { HmiNavigator.navigate(this, HmiNavDestination.SETTINGS) },
+            onMap = { HmiNavigator.navigate(this, HmiNavDestination.MAP, fromRoute = currentRoute()) },
+            onSentry = { HmiNavigator.navigate(this, HmiNavDestination.SENTRY, fromRoute = currentRoute()) },
+            onSettings = { HmiNavigator.navigate(this, HmiNavDestination.SETTINGS, fromRoute = currentRoute()) },
             onCockpitLongPress = { showThemeSelectorDialog() },
             onCockpitLongPressAnchor = { anchor -> showThemeSelectorDialog(anchor) }
         )
-
-        val triggerVoice = {
-            if (prefs.geminiLiveEnabled && companionService != null) {
-                openGeminiLiveDialog()
-            } else {
-                startVoiceCommand()
-            }
-        }
 
         val topCallbacks = HmiShellController.TopBarCallbacks(
             nav = navCallbacks,
@@ -1400,7 +1474,7 @@ class LauncherActivity : AppCompatActivity() {
             on12vSyncClick = { triggerLiveTelemetrySync() },
             onProfileClick = { showProfileSelectorDialog() },
             onProfileAnchorClick = { anchor -> showProfileSelectorDialog(anchor) },
-            onVoiceClick = triggerVoice,
+            onVoiceClick = { triggerVoiceFlow() },
             onVoiceLongClick = { startVoiceCommand() },
             onBydHomeClick = {
                 prefs.pauseHomeInterceptUntilMs = System.currentTimeMillis() + 20_000L
@@ -1412,7 +1486,8 @@ class LauncherActivity : AppCompatActivity() {
                 } else {
                     toast("Tela BYD original não encontrada.")
                 }
-            }
+            },
+            onBackClick = { handleLauncherBack() }
         )
 
         val toggleBassEq = {
@@ -1775,7 +1850,7 @@ class LauncherActivity : AppCompatActivity() {
             onThemeSelected = { chosen ->
                 activeTheme = chosen
                 widgetsAdapterDirty = true
-                setActiveSection(activeSection)
+                setActiveSection(activeSection, recordHistory = false, animate = false)
                 toast("Tema ativado: ${chosen.titlePt}")
             },
             onToggleRoadPreview = {
@@ -1923,7 +1998,7 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun openAutonomyPage() {
-        HmiNavigator.navigate(this, HmiNavDestination.MAP, autonomy = true)
+        HmiNavigator.navigate(this, HmiNavDestination.MAP, autonomy = true, fromRoute = currentRoute())
     }
 
     private fun showRenameDriverDialog() {
@@ -2011,8 +2086,11 @@ class LauncherActivity : AppCompatActivity() {
         }
     }
 
-    private fun openClimateAndSeatsPanel(@Suppress("UNUSED_PARAMETER") initialTab: ClimateAndSeatsDialog.Tab) {
-        setActiveSection(HomeSection.CLIMATE)
+    private fun openClimateAndSeatsPanel(
+        @Suppress("UNUSED_PARAMETER") initialTab: ClimateAndSeatsDialog.Tab,
+        recordHistory: Boolean = true
+    ) {
+        setActiveSection(HomeSection.CLIMATE, recordHistory = recordHistory)
         val svc = companionService
         if (svc != null && svc.adbClient.isConnected()) {
             lifecycleScope.launch {
@@ -2274,7 +2352,7 @@ class LauncherActivity : AppCompatActivity() {
                 }
 
                 override fun onOpenDiagnostics() {
-                    startActivity(Intent(this@LauncherActivity, MainActivity::class.java))
+                    HmiNavigator.navigate(this@LauncherActivity, HmiNavDestination.SETTINGS, fromRoute = currentRoute())
                 }
 
                 override fun onHotDayStartNow() = runHotDayStart()
@@ -2328,10 +2406,11 @@ class LauncherActivity : AppCompatActivity() {
                 override fun getClipsStorageMb(): Double =
                     (companionService?.dashcamManager?.totalStorageBytes() ?: 0L) / (1024.0 * 1024.0)
                 override fun onOpenClips() {
-                    startActivity(
-                        Intent(this@LauncherActivity, br.com.songplus.companion.ui.SentryActivity::class.java).apply {
-                            putExtra(br.com.songplus.companion.ui.SentryActivity.EXTRA_VIEW_RECORDINGS, true)
-                        }
+                    HmiNavigator.navigate(
+                        this@LauncherActivity,
+                        HmiNavDestination.SENTRY,
+                        recordings = true,
+                        fromRoute = currentRoute()
                     )
                 }
             }

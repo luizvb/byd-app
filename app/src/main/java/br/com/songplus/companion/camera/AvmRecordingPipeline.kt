@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.graphics.YuvImage
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import br.com.songplus.companion.data.AppPrefs
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -125,8 +126,9 @@ class AvmRecordingPipeline(
     @Volatile private var writerActive = false
     @Volatile private var writerAudioActive = false
     @Volatile private var writerAudioNote: String? = null
-    private var writerStartMs = 0L
-    private var writerMaxMs = 0L
+    private var writerStartElapsedMs = 0L
+    private var writerProtectedMaxMs = 0L
+    private var writerMaxFileBytes = AvmMp4Writer.SAFE_MP4_MAX_FILE_BYTES
     private var retryAfterMs = 0L
     private var viewBuf: ByteArray? = null
     private var lastViewW = 0
@@ -208,6 +210,7 @@ class AvmRecordingPipeline(
         halTsScaleToNs = 1L
         reopenBackoffMs = INITIAL_REOPEN_BACKOFF_MS
         lastReopenAttemptMs = 0L
+        segmentCounter = 0
         cadenceGate.reset()
         frozenDetector.reset()
 
@@ -280,6 +283,9 @@ class AvmRecordingPipeline(
             if (!recordLoop && writer != null && !writerIsProtected) {
                 finishWriter(stopNote ?: "Gravação em loop encerrada")
             }
+            if (!wantRecordLoop && writer == null) {
+                segmentCounter = 0
+            }
             if (!recordLoop && livePreview && firstFrameSeen) {
                 callbacks.onStatus(
                     if (prefs.dashcamEnabled) "Ao vivo · gravação em loop inicia em D"
@@ -293,7 +299,7 @@ class AvmRecordingPipeline(
     fun rotateForAudioChange() {
         handler?.post {
             if (writer != null) {
-                finishWriter("Reiniciando segmento com nova configuração de áudio…")
+                finishWriter("Reiniciando gravação com nova configuração de áudio…")
             }
         }
     }
@@ -320,6 +326,7 @@ class AvmRecordingPipeline(
             val done = java.util.concurrent.CountDownLatch(1)
             h.post {
                 finishWriter(null, quick = true)
+                segmentCounter = 0
                 overlayRenderer.release()
                 viewBuf = null
                 done.countDown()
@@ -350,6 +357,7 @@ class AvmRecordingPipeline(
             val done = java.util.concurrent.CountDownLatch(1)
             h.post {
                 finishWriter(null, quick = false)
+                segmentCounter = 0
                 overlayRenderer.release()
                 viewBuf = null
                 done.countDown()
@@ -558,23 +566,44 @@ class AvmRecordingPipeline(
 
         if (!needEncode) return
 
-        // Segment rotation / resolution change / protected manual clip completion
+        // Continuous full-trip recording (D → P): rotate ONLY on resolution change, max safe file size,
+        // or protected manual clip duration completion (never split driving trips by elapsed minutes).
         writer?.let { existing ->
             val dimChanged = existing.encodedWidth != (vw and 1.inv()).coerceAtLeast(16) ||
                 existing.encodedHeight != (vh and 1.inv()).coerceAtLeast(16)
-            if (dimChanged || now - writerStartMs >= writerMaxMs) {
-                finishWriter(if (dimChanged) "Ajustando resolução da câmera…" else null)
+            val elapsedMs = (SystemClock.elapsedRealtime() - writerStartElapsedMs).coerceAtLeast(0L)
+            val currentFileBytes = existing.currentFileSizeBytes()
+            val hitMaxSize = existing.hasReachedMaxFileSize(writerMaxFileBytes)
+            val effectiveCurrentBytes = if (hitMaxSize) maxOf(currentFileBytes, writerMaxFileBytes) else currentFileBytes
+            if (shouldRotateWriter(
+                    isProtected = writerIsProtected,
+                    dimChanged = dimChanged,
+                    elapsedMs = elapsedMs,
+                    protectedMaxMs = writerProtectedMaxMs,
+                    currentFileBytes = effectiveCurrentBytes,
+                    maxFileBytes = writerMaxFileBytes
+                )
+            ) {
+                val note = when {
+                    dimChanged -> "Ajustando resolução da câmera…"
+                    hitMaxSize -> "Limite máximo do arquivo atingido — continuando gravação…"
+                    else -> null
+                }
+                finishWriter(note)
             }
         }
 
-        // Start loop recording automatically while driving (D → P)
+        // Start continuous full-trip recording automatically while driving (D → P)
         if (wantRecordLoop && writer == null) {
             if (now >= retryAfterMs) {
                 startWriter(vw, vh, isProtected = false, now)
             }
         } else if (!wantRecordLoop && writer != null && !writerIsProtected) {
             finishWriter("Gravação encerrada (marcha P)")
+            segmentCounter = 0
             return
+        } else if (!wantRecordLoop && writer == null) {
+            segmentCounter = 0
         }
 
         // Feed the H.264 encoder with burned-in telemetry overlay & HAL-anchored monotonic microsecond PTS
@@ -587,7 +616,7 @@ class AvmRecordingPipeline(
             overlayRenderer.applyToNv21(nv21, vw, vh, telemetry)
             val monoTimeUs = if (frameMonoNs > 0L) frameMonoNs / 1000L else System.nanoTime() / 1000L
             if (!w.writeFrame(nv21, monoTimeUs)) {
-                callbacks.onStatus("Falha ao codificar frame – reiniciando segmento")
+                callbacks.onStatus("Falha ao codificar frame – reiniciando gravação")
                 finishWriter(null)
             }
         }
@@ -678,9 +707,15 @@ class AvmRecordingPipeline(
         writerFile = file
         writerIsProtected = isProtected
         writerActive = true
-        writerStartMs = now
-        writerMaxMs = if (isProtected) prefs.sentryClipSeconds * 1000L else prefs.dashcamSegmentMinutes * 60_000L
-        segmentCounter++
+        writerStartElapsedMs = SystemClock.elapsedRealtime()
+        writerProtectedMaxMs = if (isProtected) prefs.protectedClipSeconds * 1000L else 0L
+        writerMaxFileBytes = computeEffectiveMaxFileBytes(
+            maxStorageMb = prefs.dashcamMaxStorageMb,
+            freeDiskBytes = runCatching { file.parentFile?.takeIf { it.exists() }?.usableSpace }.getOrNull()
+        )
+        if (!isProtected) {
+            segmentCounter++
+        }
         retryAfterMs = 0L
         callbacks.onRecording(true)
         val audioSuffix = when {
@@ -689,8 +724,11 @@ class AvmRecordingPipeline(
             else -> ""
         }
         callbacks.onStatus(
-            if (isProtected) "Salvando clipe protegido · AVM (${w}×${h})$audioSuffix"
-            else "Gravando loop (D → P) · seg #$segmentCounter (${w}×${h})$audioSuffix"
+            when {
+                isProtected -> "Salvando clipe protegido · AVM (${w}×${h})$audioSuffix"
+                segmentCounter <= 1 -> "Gravando viagem completa (D → P) · (${w}×${h})$audioSuffix"
+                else -> "Gravando viagem contínua · parte #$segmentCounter (${w}×${h})$audioSuffix"
+            }
         )
     }
 
@@ -708,13 +746,13 @@ class AvmRecordingPipeline(
         callbacks.onRecording(false)
         if (ok && file != null) {
             manager.invalidateCache(file.absolutePath)
-            val pruned = if (quick) 0 else manager.pruneOldClips()
+            val pruned = if (quick) 0 else manager.pruneOldClips(excludePaths = setOf(file.absolutePath))
             val extra = if (pruned > 0) " ($pruned antigo(s) removido(s))" else ""
             callbacks.onStatus(note ?: "Clipe salvo: ${file.name}$extra")
         } else if (note != null) {
             callbacks.onStatus(note)
         } else {
-            callbacks.onStatus("Segmento descartado (sem vídeo válido)")
+            callbacks.onStatus("Gravação descartada (sem vídeo válido)")
         }
     }
 
@@ -811,7 +849,7 @@ class AvmRecordingPipeline(
                 true to "Clipe protegido: ${promoted.name}"
             } else if (targetDims != null) {
                 startWriter(targetDims.first, targetDims.second, isProtected = true, now)
-                (writer != null) to (if (writer != null) "Gravando clipe protegido (${prefs.sentryClipSeconds}s)" else "Falha ao iniciar gravação")
+                (writer != null) to (if (writer != null) "Gravando clipe protegido (${prefs.protectedClipSeconds}s)" else "Falha ao iniciar gravação")
             } else {
                 false to "Aguardando frame da câmera AVM…"
             }
@@ -822,7 +860,7 @@ class AvmRecordingPipeline(
                 if (promoted != null) true to "Clipe protegido: ${promoted.name}" else false to "Falha ao proteger clipe."
             } else if (targetDims != null) {
                 startWriter(targetDims.first, targetDims.second, isProtected = true, now)
-                (writer != null) to (if (writer != null) "Gravando clipe protegido (${prefs.sentryClipSeconds}s)" else "Falha ao iniciar gravação")
+                (writer != null) to (if (writer != null) "Gravando clipe protegido (${prefs.protectedClipSeconds}s)" else "Falha ao iniciar gravação")
             } else if (latest != null) {
                 val promoted = manager.promoteClipToSentry(latest, "manual")
                 if (promoted != null) true to "Clipe protegido: ${promoted.name}" else false to "Falha ao proteger clipe."
@@ -843,9 +881,55 @@ class AvmRecordingPipeline(
         const val TARGET_FPS = CaptureCadenceGate.DEFAULT_TARGET_FPS
         const val REMOTE_SNAPSHOT_INTERVAL_MS = 1_000L
         const val TELEMETRY_INTERVAL_MS = 500L
+        private const val BYTES_PER_MB = 1024L * 1024L
+        private const val QUOTA_HEADROOM_BYTES = 64L * 1024L * 1024L
         private const val WATCHDOG_INTERVAL_MS = 2_500L
         private const val STALL_REOPEN_MS = 6_000L
         private const val INITIAL_REOPEN_BACKOFF_MS = 2_000L
         private const val MAX_REOPEN_BACKOFF_MS = 12_000L
+
+        /**
+         * Computes the maximum safe MP4 file size for a continuous trip recording, bounded by:
+         *  1. [AvmMp4Writer.SAFE_MP4_MAX_FILE_BYTES] (~3.8 GiB, safely under 32-bit MP4 `stco` 4 GiB ceiling),
+         *  2. the user's configured storage quota ([maxStorageMb]) with headroom so one file fits cleanly, and
+         *  3. available disk space ([freeDiskBytes]) minus [AvmMp4Writer.MIN_FREE_DISK_HEADROOM_BYTES],
+         * clamped at or above [AvmMp4Writer.MIN_TRIP_FILE_BYTES].
+         */
+        fun computeEffectiveMaxFileBytes(maxStorageMb: Int, freeDiskBytes: Long? = null): Long {
+            val quotaBytes = maxStorageMb.toLong().coerceAtLeast(1L) * BYTES_PER_MB
+            val quotaCap = if (maxStorageMb <= 128) {
+                (quotaBytes * 85L) / 100L
+            } else {
+                quotaBytes - QUOTA_HEADROOM_BYTES
+            }
+            var limit = minOf(AvmMp4Writer.SAFE_MP4_MAX_FILE_BYTES, quotaCap)
+            if (freeDiskBytes != null) {
+                val diskCap = (freeDiskBytes - AvmMp4Writer.MIN_FREE_DISK_HEADROOM_BYTES)
+                    .coerceAtLeast(AvmMp4Writer.MIN_TRIP_FILE_BYTES)
+                limit = minOf(limit, diskCap)
+            }
+            return limit.coerceAtLeast(AvmMp4Writer.MIN_TRIP_FILE_BYTES)
+        }
+
+        /**
+         * Pure rotation policy for [AvmMp4Writer]:
+         *  - Resolution change ([dimChanged]) always rotates immediately.
+         *  - Reaching [maxFileBytes] always rotates to protect MP4 container integrity & disk quota.
+         *  - Protected manual clips ([isProtected]) rotate when [elapsedMs] reaches [protectedMaxMs].
+         *  - Normal driving trips (`!isProtected`) NEVER rotate based on elapsed duration/minutes.
+         */
+        fun shouldRotateWriter(
+            isProtected: Boolean,
+            dimChanged: Boolean,
+            elapsedMs: Long,
+            protectedMaxMs: Long,
+            currentFileBytes: Long,
+            maxFileBytes: Long
+        ): Boolean {
+            if (dimChanged) return true
+            if (maxFileBytes > 0L && currentFileBytes >= maxFileBytes) return true
+            if (isProtected && protectedMaxMs > 0L && elapsedMs >= protectedMaxMs) return true
+            return false
+        }
     }
 }

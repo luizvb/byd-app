@@ -155,9 +155,23 @@ class SongPlusV2FeaturesTest {
         assertTrue(controller.executeAction(VehicleAction.TRUNK_TOGGLE).success)
         assertTrue(store.current.trunkOpen)
 
+        var hotDaySpeech = ""
+        controller.onCustomSpeech = { hotDaySpeech = it }
         val hotDay = controller.runHotDayStart(outsideTempC = 32)
         assertTrue(hotDay.success)
         assertTrue(hotDay.summary.contains("60s"))
+        assertTrue(hotDay.summary.contains("bancos ventilados"))
+        assertTrue(hotDaySpeech.contains("bancos dianteiros"))
+        assertTrue(store.current.acMaxCool)
+        assertEquals(2, store.current.seatVentLevel)
+        assertEquals(0, store.current.seatHeatLevel)
+        assertEquals(2, store.current.seatPassVentLevel)
+        assertEquals(0, store.current.seatPassHeatLevel)
+        assertTrue(
+            fakeAdb.commands.any {
+                it.contains("1125122064 i32 3") && it.contains("1125122072 i32 3")
+            }
+        )
 
         assertTrue(controller.ensureWifiEnabled().isSuccess)
         assertTrue(fakeAdb.commands.contains("svc wifi enable"))
@@ -414,6 +428,8 @@ class SongPlusV2FeaturesTest {
         assertEquals(VehicleAction.WINDOWS_VENT, (VoiceCommandRouter.route("Fresta nos vidros") as VoiceCommandResult.Action).action)
         assertEquals(VehicleAction.DRIVE_MODE_ECO, (VoiceCommandRouter.route("Ativar modo eco") as VoiceCommandResult.Action).action)
         assertEquals(VehicleAction.TRUNK_TOGGLE, (VoiceCommandRouter.route("Abrir porta-malas") as VoiceCommandResult.Action).action)
+        assertEquals(VehicleAction.AC_MAX_COOL, (VoiceCommandRouter.route("Tá calor") as VoiceCommandResult.Action).action)
+        assertEquals(VehicleAction.AC_MAX_COOL, (VoiceCommandRouter.route("Refrigerar no máximo") as VoiceCommandResult.Action).action)
         assertTrue(VoiceCommandRouter.route("Abrir Waze e YouTube") is VoiceCommandResult.Split)
         assertTrue((VoiceCommandRouter.route("Ativar bass") as VoiceCommandResult.BassToggle).enabled)
         assertTrue((VoiceCommandRouter.route("Ligar sentinela") as VoiceCommandResult.SentryToggle).enabled)

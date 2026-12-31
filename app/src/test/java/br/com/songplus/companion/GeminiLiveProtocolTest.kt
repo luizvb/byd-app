@@ -75,6 +75,8 @@ class GeminiLiveProtocolTest {
         assertTrue(sysText.contains("Luiz"))
         assertTrue(sysText.contains("Google Search"))
         assertTrue(sysText.contains("BYD Song Plus DM-i 2024"))
+        assertTrue(sysText.contains("maxCool: true"))
+        assertTrue(sysText.contains("motorista e passageiro"))
         assertTrue(sysText.contains(GeminiLiveProtocol.END_CONVERSATION_TOOL_NAME))
     }
 
@@ -370,6 +372,9 @@ class GeminiLiveProtocolTest {
         assertEquals("Rua Exemplo, 123, São Paulo", afternoonHome.suggestedNavigationQuery)
         assertEquals(ThermalAdvice.VERY_HOT_SUGGEST_MAX, afternoonHome.thermalAdvice)
         assertEquals(17, afternoonHome.suggestedAcTempC)
+        assertTrue(afternoonHome.bootTurnPrompt.contains("bancos dianteiros"))
+        assertTrue(afternoonHome.systemContextAddendum.contains("maxCool: true"))
+        assertTrue(afternoonHome.systemContextAddendum.contains("motorista e passageiro"))
 
         // 4. Afternoon at Vila Olímpia WITHOUT home saved -> asks instead of inventing address
         val afternoonNoHome = GeminiBootRoutineEvaluator.evaluate(

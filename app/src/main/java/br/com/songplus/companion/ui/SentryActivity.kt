@@ -51,9 +51,11 @@ import br.com.songplus.companion.camera.Mp4Validator
 import br.com.songplus.companion.camera.RecordingOverlayRenderer
 import br.com.songplus.companion.data.AppPrefs
 import br.com.songplus.companion.data.CockpitTheme
+import br.com.songplus.companion.data.DriverProfileRepository
 import br.com.songplus.companion.data.VehicleSnapshot
 import br.com.songplus.companion.data.VehicleStateStore
 import br.com.songplus.companion.databinding.ActivitySentryBinding
+import br.com.songplus.companion.launcher.OfficialHomeManager
 import br.com.songplus.companion.overlay.SystemNavBarController
 import br.com.songplus.companion.service.CompanionService
 import kotlinx.coroutines.Dispatchers
@@ -70,8 +72,8 @@ import kotlin.math.roundToInt
 
 /**
  * Dedicated top-level **Câmeras & Dashcam** HMI screen for full-bleed OpenGL ES 2.0 4-camera
- * live viewing, automatic D → P driving loop recording with optional mic audio, and maximized
- * MP4 playback with collapsible slide-over controls.
+ * live viewing, automatic D → P continuous full-trip recording with optional mic audio, and
+ * maximized MP4 playback with collapsible slide-over controls.
  *
  * Intentionally **never** gated on Park (P): live cameras work in P, R, N, and D.
  */
@@ -79,6 +81,7 @@ class SentryActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivitySentryBinding
     private lateinit var prefs: AppPrefs
+    private lateinit var profileRepo: DriverProfileRepository
     private lateinit var uiPrefs: android.content.SharedPreferences
     private lateinit var localDashcamManager: DashcamSentryManager
     private lateinit var audioManager: AudioManager
@@ -280,7 +283,9 @@ class SentryActivity : AppCompatActivity() {
             bound = true
             svc.onActivityForeground()
             observeServiceFlows(svc)
-            renderVehicleBadges(activeStateStore().current)
+            val snap = activeStateStore().current
+            renderVehicleBadges(snap)
+            renderShellChrome(snap)
             refreshStorageAndClips()
             updateMicUi()
             renderLiveTelemetryHud()
@@ -306,17 +311,18 @@ class SentryActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         prefs = AppPrefs(this)
+        profileRepo = DriverProfileRepository(this)
         uiPrefs = getSharedPreferences(SENTRY_UI_PREFS, Context.MODE_PRIVATE)
         localDashcamManager = DashcamSentryManager(this, prefs)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         activeTheme = prefs.activeCockpitTheme
         scaleMode = AvmLivePreviewView.ScaleMode.fromPref(uiPrefs.getString(KEY_SCALE_MODE, null))
 
-        intent?.getBooleanExtra(EXTRA_VIEW_RECORDINGS, false)?.let {
-            showingRecordings = it
-        }
+        showingRecordings = wantsRecordings(intent)
+        val isBack = intent?.getBooleanExtra(HmiNavigator.EXTRA_IS_BACK_NAVIGATION, false) == true
 
         setupBackNavigation()
+        setupShellControls()
         setupLiveGpuView()
         setupTexturePlayer()
         roundCameraCards()
@@ -325,8 +331,10 @@ class SentryActivity : AppCompatActivity() {
         setupPlayerControls()
         applyCockpitTheme()
         applyScaleMode(scaleMode, persist = false)
-        setViewMode(recordings = showingRecordings)
-        renderVehicleBadges(activeStateStore().current)
+        setViewMode(recordings = showingRecordings, recordHistory = !isBack)
+        val initialSnap = activeStateStore().current
+        renderVehicleBadges(initialSnap)
+        renderShellChrome(initialSnap)
         refreshStorageAndClips()
         syncControlsFromPrefs()
         updateCameraFocusUi()
@@ -342,9 +350,9 @@ class SentryActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent?.getBooleanExtra(EXTRA_VIEW_RECORDINGS, false) == true) {
-            setViewMode(recordings = true)
-        }
+        val wantRecordings = wantsRecordings(intent)
+        val isBack = intent?.getBooleanExtra(HmiNavigator.EXTRA_IS_BACK_NAVIGATION, false) == true
+        setViewMode(recordings = wantRecordings, recordHistory = !isBack)
     }
 
     override fun onResume() {
@@ -358,7 +366,9 @@ class SentryActivity : AppCompatActivity() {
         companionService?.onActivityForeground()
         syncControlsFromPrefs()
         updateMicUi()
-        renderVehicleBadges(activeStateStore().current)
+        val snap = activeStateStore().current
+        renderVehicleBadges(snap)
+        renderShellChrome(snap)
         refreshStorageAndClips()
         if (!showingRecordings) {
             binding.avmLivePreview.visibility = View.VISIBLE
@@ -401,16 +411,165 @@ class SentryActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private fun currentRoute(): HmiRoute =
+        HmiRoute(HmiNavDestination.SENTRY, recordings = showingRecordings)
+
+    private fun wantsRecordings(intent: Intent?): Boolean =
+        intent?.getBooleanExtra(EXTRA_VIEW_RECORDINGS, false) == true ||
+            intent?.getBooleanExtra(HmiNavigator.EXTRA_VIEW_RECORDINGS, false) == true
+
+    private fun activeProfileCode(): String {
+        val all = profileRepo.loadAll()
+        val active = profileRepo.getActive(prefs)
+        val idx = all.indexOfFirst { it.id == active.id }.coerceAtLeast(0)
+        return "P${idx + 1}"
+    }
+
     private fun setupBackNavigation() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                when {
-                    activeDrawer != DrawerKind.NONE -> setDrawer(DrawerKind.NONE)
-                    !chromeVisible -> setChromeVisible(true)
-                    else -> finish()
-                }
+                handleHierarchicalBack()
             }
         })
+    }
+
+    private fun handleHierarchicalBack() {
+        when {
+            activeDrawer != DrawerKind.NONE -> setDrawer(DrawerKind.NONE)
+            !chromeVisible -> setChromeVisible(true)
+            !showingRecordings && focusedCameraIndex != 0 -> setFocusedCamera(0)
+            else -> {
+                val handled = HmiNavigator.navigateBack(this, currentRoute()) { prev ->
+                    if (prev.destination == HmiNavDestination.SENTRY) {
+                        setViewMode(recordings = prev.recordings, recordHistory = false)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (!handled) {
+                    finish()
+                }
+            }
+        }
+    }
+
+    private fun setupShellControls() {
+        val navCallbacks = HmiShellController.NavCallbacks(
+            onCockpit = { HmiNavigator.navigate(this, HmiNavDestination.COCKPIT, fromRoute = currentRoute()) },
+            onWidgets = { HmiNavigator.navigate(this, HmiNavDestination.WIDGETS, fromRoute = currentRoute()) },
+            onClimate = { HmiNavigator.navigate(this, HmiNavDestination.CLIMATE, fromRoute = currentRoute()) },
+            onMap = { HmiNavigator.navigate(this, HmiNavDestination.MAP, fromRoute = currentRoute()) },
+            onSentry = {
+                if (showingRecordings) {
+                    setViewMode(recordings = false)
+                } else if (focusedCameraIndex != 0) {
+                    setFocusedCamera(0)
+                }
+            },
+            onSettings = { HmiNavigator.navigate(this, HmiNavDestination.SETTINGS, fromRoute = currentRoute()) },
+            onCockpitLongPress = { showThemeSelectorDialog(null) },
+            onCockpitLongPressAnchor = { anchor -> showThemeSelectorDialog(anchor) }
+        )
+
+        val topCallbacks = HmiShellController.TopBarCallbacks(
+            nav = navCallbacks,
+            onLeftPillClick = { triggerLiveTelemetrySync() },
+            on12vSyncClick = { triggerLiveTelemetrySync() },
+            onProfileClick = { showProfileQuickDialog() },
+            onProfileAnchorClick = { anchor -> showProfileQuickDialog(anchor) },
+            onVoiceClick = {
+                startActivity(HmiNavigator.intentFor(this, HmiNavDestination.COCKPIT, openVoice = true))
+                overridePendingTransition(R.anim.hmi_fade_in, R.anim.hmi_fade_out)
+            },
+            onBydHomeClick = { openBydStockHome() },
+            onBackClick = { handleHierarchicalBack() }
+        )
+
+        binding.obsidianTopBar.ivObsidianHeaderIcon.setImageResource(R.drawable.ic_sentry)
+        binding.obsidianTopBar.obsidianTelemetryRightGroup.visibility = View.VISIBLE
+        binding.obsidianTopBar.obsidianRouteActionsGroup.visibility = View.GONE
+
+        HmiShellController.bindOceanTopBar(binding.oceanSentryHeader, topCallbacks)
+        HmiShellController.bindObsidianTopBar(this, binding.obsidianTopBar, topCallbacks)
+    }
+
+    private fun renderShellChrome(snapshot: VehicleSnapshot) {
+        val code = activeProfileCode()
+        HmiShellController.renderOceanTopBar(
+            binding.oceanSentryHeader,
+            HmiNavDestination.SENTRY,
+            snapshot,
+            code
+        )
+        HmiShellController.renderObsidianTopBar(
+            binding.obsidianTopBar,
+            HmiNavDestination.SENTRY,
+            snapshot,
+            code
+        )
+        binding.obsidianTopBar.ivObsidianHeaderIcon.setImageResource(R.drawable.ic_sentry)
+        binding.obsidianTopBar.tvGreeting.text =
+            if (showingRecordings) "Gravações da Dashcam" else "Câmeras 360° & Dashcam"
+        binding.obsidianTopBar.obsidianTelemetryRightGroup.visibility = View.VISIBLE
+        binding.obsidianTopBar.obsidianRouteActionsGroup.visibility = View.GONE
+
+        val gearLabel = snapshot.gear.ifBlank { "P" }
+        val recording = companionService?.dashcamEngine?.isRecording?.value == true || snapshot.dashcamRecording
+        val (motionStatus, statusColor) = when {
+            showingRecordings -> "$gearLabel · BIBLIOTECA · $cachedClipsCount VÍDEO(S)" to ObsidianTokens.ON_SURFACE_VARIANT
+            recording -> "$gearLabel · GRAVANDO VIAGEM CONTÍNUA · 360°" to ObsidianTokens.SECONDARY
+            prefs.dashcamEnabled -> "$gearLabel · DASHCAM ARMADA (D → P) · 360°" to ObsidianTokens.PRIMARY
+            else -> "$gearLabel · LIVRE EM QUALQUER MARCHA · 360°" to ObsidianTokens.ON_SURFACE_VARIANT
+        }
+        binding.obsidianTopBar.tvLiveMotionStatus.text = motionStatus
+        binding.obsidianTopBar.tvLiveMotionStatus.setTextColor(statusColor)
+    }
+
+    private fun triggerLiveTelemetrySync() {
+        val svc = companionService
+        if (svc == null) {
+            AppToast.show(this, "Serviço inicializando…")
+            return
+        }
+        AppToast.show(this, "Sincronizando telemetria…")
+        lifecycleScope.launch {
+            val r = svc.refreshLiveTelemetryNow(priority = true)
+            val current = svc.stateStore.current
+            renderShellChrome(current)
+            renderVehicleBadges(current)
+            renderLiveTelemetryHud()
+            AppToast.show(
+                this@SentryActivity,
+                "Live: SoC ${r.socPercent ?: "--"}% · 12V ${r.battery12vVolts?.let { "%.1fV".format(ptBr, it) } ?: "--"} · ${r.gear ?: "--"}"
+            )
+        }
+    }
+
+    private fun showProfileQuickDialog(anchorView: View? = null) {
+        VehicleQuickDialogs.showDriverProfileDialog(
+            context = this,
+            scope = lifecycleScope,
+            prefs = prefs,
+            profileRepo = profileRepo,
+            companionService = companionService,
+            anchorView = anchorView
+        ) { _, summary ->
+            renderShellChrome(activeStateStore().current)
+            summary?.let { AppToast.show(this, it) }
+        }
+    }
+
+    private fun openBydStockHome() {
+        prefs.pauseHomeInterceptUntilMs = System.currentTimeMillis() + 20_000L
+        val bydHome = OfficialHomeManager.findStockBydHomeIntent(this)
+        if (bydHome != null) {
+            runCatching { startActivity(bydHome) }.onFailure {
+                AppToast.show(this, "Tela BYD original não encontrada.")
+            }
+        } else {
+            AppToast.show(this, "Tela BYD original não encontrada.")
+        }
     }
 
     private fun setupLiveGpuView() {
@@ -548,6 +707,7 @@ class SentryActivity : AppCompatActivity() {
         vehicleStateJob = lifecycleScope.launch {
             svc.stateStore.state.collectLatest { snap ->
                 renderVehicleBadges(snap)
+                renderShellChrome(snap)
                 renderLiveTelemetryHud()
             }
         }
@@ -566,6 +726,7 @@ class SentryActivity : AppCompatActivity() {
         recordingFlagJob = lifecycleScope.launch {
             svc.dashcamEngine.isRecording.collectLatest {
                 updateDashcamStateBadge()
+                renderShellChrome(activeStateStore().current)
                 refreshStorageAndClips()
                 renderLiveTelemetryHud()
             }
@@ -665,6 +826,9 @@ class SentryActivity : AppCompatActivity() {
 
         binding.ivOceanSentryBackdrop.visibility = if (isOcean) View.VISIBLE else View.GONE
         binding.vOceanSentryScrim.visibility = if (isOcean) View.VISIBLE else View.GONE
+        binding.oceanTopBar.visibility = if (chromeVisible && isOcean) View.VISIBLE else View.GONE
+        binding.obsidianTopBar.root.visibility = if (chromeVisible && !isOcean) View.VISIBLE else View.GONE
+        binding.obsidianTopDivider.visibility = if (chromeVisible && !isOcean) View.VISIBLE else View.GONE
 
         val floatingBarBg = if (isOcean) R.drawable.bg_sentry_floating_bar_ocean else R.drawable.bg_sentry_floating_bar_obsidian
         val drawerBg = if (isOcean) R.drawable.bg_sentry_drawer_ocean else R.drawable.bg_sentry_drawer_obsidian
@@ -743,6 +907,7 @@ class SentryActivity : AppCompatActivity() {
         updateMicUi()
         updateMuteButtonUi()
         updateDashcamStateBadge()
+        renderShellChrome(activeStateStore().current)
     }
 
     private fun renderVehicleBadges(snapshot: VehicleSnapshot) {
@@ -755,8 +920,11 @@ class SentryActivity : AppCompatActivity() {
     // View Mode, Drawers & Auto-Hiding Chrome
     // ------------------------------------------------------------------
 
-    private fun setViewMode(recordings: Boolean) {
+    private fun setViewMode(recordings: Boolean, recordHistory: Boolean = true) {
         showingRecordings = recordings
+        if (recordHistory) {
+            HmiNavigator.recordCurrent(currentRoute())
+        }
         setDrawer(DrawerKind.NONE)
         cancelAutoHideChrome()
         setChromeVisible(true)
@@ -772,6 +940,7 @@ class SentryActivity : AppCompatActivity() {
 
         styleViewSwitch()
         updateDrawerToggleButton()
+        renderShellChrome(activeStateStore().current)
 
         if (recordings) {
             stopTelemetryHudTicker()
@@ -830,6 +999,10 @@ class SentryActivity : AppCompatActivity() {
 
     private fun setChromeVisible(visible: Boolean) {
         chromeVisible = visible
+        val isOcean = isOceanTheme()
+        binding.oceanTopBar.visibility = if (visible && isOcean) View.VISIBLE else View.GONE
+        binding.obsidianTopBar.root.visibility = if (visible && !isOcean) View.VISIBLE else View.GONE
+        binding.obsidianTopDivider.visibility = if (visible && !isOcean) View.VISIBLE else View.GONE
         binding.floatingTopBar.visibility = if (visible) View.VISIBLE else View.GONE
         binding.floatingLiveBottomBar.visibility = if (visible && !showingRecordings) View.VISIBLE else View.GONE
         binding.floatingPlayerBottomBar.visibility = if (visible && showingRecordings) View.VISIBLE else View.GONE
@@ -909,7 +1082,7 @@ class SentryActivity : AppCompatActivity() {
 
     private fun setupTopAndBottomControls() {
         binding.btnBackToCockpit.setOnClickListener {
-            HmiNavigator.navigate(this, HmiNavDestination.COCKPIT)
+            handleHierarchicalBack()
         }
         binding.btnViewLive.setOnClickListener { setViewMode(recordings = false) }
         binding.btnViewRecordings.setOnClickListener { setViewMode(recordings = true) }
@@ -1021,9 +1194,9 @@ class SentryActivity : AppCompatActivity() {
         }
 
         binding.btnSentryQuickClips.setOnClickListener { setViewMode(recordings = true) }
-        binding.btnSegmentMinutes.setOnClickListener { showSegmentDurationDialog() }
+        binding.btnSegmentMinutes.visibility = View.GONE
         binding.btnStorageQuota.setOnClickListener { showStorageQuotaDialog() }
-        binding.btnDrawerThemeSwitch.setOnClickListener { showThemeSelectorDialog() }
+        binding.btnDrawerThemeSwitch.setOnClickListener { showThemeSelectorDialog(binding.btnDrawerThemeSwitch) }
         binding.btnDeleteAllClipsLive.setOnClickListener { confirmDeleteAllClips() }
         binding.btnDeleteAllClipsLibrary.setOnClickListener { confirmDeleteAllClips() }
     }
@@ -1109,6 +1282,7 @@ class SentryActivity : AppCompatActivity() {
         binding.tvSentryStatusStrip.text = msg
         updateDashcamStateBadge()
         renderVehicleBadges(svc.stateStore.current)
+        renderShellChrome(svc.stateStore.current)
         AppToast.show(this, msg)
     }
 
@@ -1120,7 +1294,7 @@ class SentryActivity : AppCompatActivity() {
             syncingSwitches = false
         }
         applyLensMode(AvmLivePreviewView.LensMode.fromPref(prefs.avmLensMode))
-        binding.btnSegmentMinutes.text = "Segmento: ${prefs.dashcamSegmentMinutes} min"
+        binding.btnSegmentMinutes.visibility = View.GONE
         binding.btnStorageQuota.text = "Limite: ${formatQuotaLabel(prefs.dashcamMaxStorageMb)}"
         updateMicUi()
     }
@@ -1247,37 +1421,17 @@ class SentryActivity : AppCompatActivity() {
         }
     }
 
-    private fun showSegmentDurationDialog() {
-        val values = listOf(1, 2, 3, 5)
-        ObsidianDialogs.showOptionList(
-            context = this,
-            title = "Duração de cada vídeo (loop)",
-            subtitle = "Tamanho de cada segmento MP4 gravado ao dirigir",
-            options = values.map { min ->
-                ObsidianDialogs.Option(
-                    title = "$min minuto${if (min > 1) "s" else ""}",
-                    subtitle = if (min == 3) "Recomendado" else "Rotaciona a cada $min min em D",
-                    selected = prefs.dashcamSegmentMinutes == min
-                )
-            },
-            cancelText = "Fechar"
-        ) { idx ->
-            prefs.dashcamSegmentMinutes = values[idx]
-            syncControlsFromPrefs()
-            refreshStorageAndClips()
-        }
-    }
-
     private fun showStorageQuotaDialog() {
-        val values = listOf(512, 1024, 2048, 4096, 8192)
+        val values = listOf(2048, 4096, 8192, 16384, 32768)
         ObsidianDialogs.showOptionList(
             context = this,
-            title = "Limite de armazenamento do loop",
-            subtitle = "Apaga os vídeos de loop mais antigos automaticamente ao atingir o limite",
+            title = "Limite de armazenamento da Dashcam",
+            subtitle = "Grava viagens completas em arquivo contínuo e remove as gravações mais antigas ao atingir o limite",
             options = values.map { mb ->
+                val maxFile = DashcamSentryManager.formatFileLimitGb(mb)
                 ObsidianDialogs.Option(
                     title = formatQuotaLabel(mb),
-                    subtitle = if (mb == 2048) "Padrão recomendado" else "Máximo reservado para a Dashcam",
+                    subtitle = if (mb == 4096) "Recomendado para viagens longas · máx. $maxFile/arq." else "Máximo reservado · até $maxFile/arq.",
                     selected = prefs.dashcamMaxStorageMb == mb
                 )
             },
@@ -1289,15 +1443,17 @@ class SentryActivity : AppCompatActivity() {
         }
     }
 
-    private fun showThemeSelectorDialog() {
+    private fun showThemeSelectorDialog(anchorView: View? = binding.btnDrawerThemeSwitch) {
         VehicleQuickDialogs.showCockpitThemeDialog(
             context = this,
             prefs = prefs,
-            anchorView = binding.btnDrawerThemeSwitch,
+            anchorView = anchorView,
             onThemeSelected = { chosen ->
                 activeTheme = chosen
                 applyCockpitTheme()
-                renderVehicleBadges(activeStateStore().current)
+                val snap = activeStateStore().current
+                renderVehicleBadges(snap)
+                renderShellChrome(snap)
                 AppToast.show(this, "Tema ativado: ${chosen.titlePt}")
             }
         )
@@ -1522,12 +1678,13 @@ class SentryActivity : AppCompatActivity() {
 
             binding.pbStorageUsage.progress = pct
             binding.tvStorageSummary.text =
-                "${"%.1f".format(ptBr, usedMb)} / $quota MB$overFlag · Seg. ${prefs.dashcamSegmentMinutes} min"
+                "${"%.1f".format(ptBr, usedMb)} / $quota MB$overFlag · Viagem contínua (máx. ${DashcamSentryManager.formatFileLimitGb(quota)}/arq.)"
             binding.btnSentryQuickClips.text = "Abrir gravações (${clips.size})"
             binding.btnViewRecordings.text = if (clips.isNotEmpty()) "Gravações (${clips.size})" else getString(R.string.sentry_tab_recordings)
             binding.tvLibraryHeader.text = "Gravações (${clips.size})"
             binding.tvLibraryStorage.text = "Uso: ${"%.1f".format(ptBr, usedMb)} / $quota MB$overFlag$invalidNote"
             updateDrawerToggleButton()
+            renderShellChrome(activeStateStore().current)
 
             updateFilterPills()
             renderClipsList(clips)
@@ -2173,7 +2330,7 @@ class SentryActivity : AppCompatActivity() {
     }
 
     companion object {
-        const val EXTRA_VIEW_RECORDINGS = "extra_view_recordings"
+        const val EXTRA_VIEW_RECORDINGS = HmiNavigator.EXTRA_VIEW_RECORDINGS
         private const val SENTRY_UI_PREFS = "sentry_ui_prefs"
         private const val KEY_SCALE_MODE = "scale_mode"
         private const val PLAYER_PROGRESS_INTERVAL_MS = 350L

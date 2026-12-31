@@ -231,25 +231,35 @@ class CockpitThemeTest {
 
     @Test
     fun routeMapShowsOceanSpatialByDefaultAndSwitchesToObsidian() {
-        // Default: Ocean Spatial (unified full-parity profile chart, Speed chip & Dark Map button)
+        // Default: Ocean Spatial with clean full-size map (layers OFF by default, no unrelated footers)
         val oceanMap = Robolectric.buildActivity(RouteMapActivity::class.java).setup().get()
         assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.oceanTopBar).visibility)
-        assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.oceanFooterBar).visibility)
+        assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.btnOceanNavBack).visibility)
+        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.oceanFooterBar).visibility)
         assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.oceanInlineProfileChart).visibility)
         assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.obsidianTopBar).visibility)
-        assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.obsidianProfileCard).visibility)
-        assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.chipMetricSpeed).visibility)
+        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.obsidianProfileCard).visibility)
+        assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.mapInspectorColumn).visibility)
+        assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.btnMapLayers).visibility)
         assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.btnMapTheme).visibility)
         assertEquals(View.GONE, oceanMap.findViewById<View>(R.id.obsidianFooterBar).visibility)
 
-        // Secondary: Obsidian Detailed
+        // Enabling optional layers reveals inspector, profile chart and metric chips
+        oceanMap.findViewById<View>(R.id.btnMapLayers).performClick()
+        oceanMap.findViewById<android.widget.Switch>(R.id.switchMapLayersMaster).isChecked = true
+        assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.obsidianProfileCard).visibility)
+        assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.mapInspectorColumn).visibility)
+        assertEquals(View.VISIBLE, oceanMap.findViewById<View>(R.id.chipMetricSpeed).visibility)
+
+        // Secondary: Obsidian Detailed (layers persist while footers remain hidden)
         prefs.cockpitTheme = CockpitTheme.OBSIDIAN_DETAILED.key
         val obsidianMap = Robolectric.buildActivity(RouteMapActivity::class.java).setup().get()
         assertEquals(View.GONE, obsidianMap.findViewById<View>(R.id.oceanTopBar).visibility)
         assertEquals(View.GONE, obsidianMap.findViewById<View>(R.id.oceanFooterBar).visibility)
         assertEquals(View.GONE, obsidianMap.findViewById<View>(R.id.oceanInlineProfileChart).visibility)
         assertEquals(View.VISIBLE, obsidianMap.findViewById<View>(R.id.obsidianTopBar).visibility)
+        assertEquals(View.VISIBLE, obsidianMap.findViewById<View>(R.id.btnObsidianNavBack).visibility)
         assertEquals(View.VISIBLE, obsidianMap.findViewById<View>(R.id.obsidianProfileCard).visibility)
-        assertEquals(View.VISIBLE, obsidianMap.findViewById<View>(R.id.obsidianFooterBar).visibility)
+        assertEquals(View.GONE, obsidianMap.findViewById<View>(R.id.obsidianFooterBar).visibility)
     }
 }

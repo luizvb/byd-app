@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -327,6 +328,119 @@ class MobileClientAndExportTest {
         } finally {
             mock.close()
             tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun demoClient_maxCoolActivatesBothSeatsCoolingAndClearsHeat() = runTest {
+        val client = CarRemoteClient(prefs)
+        client.sendVehicleCommand("SEAT_HEAT_DRIVER_2").getOrThrow()
+        client.sendVehicleCommand("SEAT_HEAT_PASSENGER_2").getOrThrow()
+        val msg = client.sendVehicleCommand("AC_MAX_COOL").getOrThrow()
+        assertTrue(msg.contains("MAX COOL"))
+
+        val status = client.fetchSyncBundle(includeSnapshot = false).getOrThrow().status
+        assertTrue(status.acOn)
+        assertTrue(status.acMaxCool)
+        assertEquals(17, status.acTargetTempC)
+        assertEquals(7, status.acFanLevel)
+        assertEquals(2, status.seatVentLevel)
+        assertEquals(2, status.seatPassVentLevel)
+        assertEquals(0, status.seatHeatLevel)
+        assertEquals(0, status.seatPassHeatLevel)
+    }
+
+    @Test
+    fun geminiKeyManagement_worksInDemoAndDirectHttpModes() = runTest {
+        // 1) Demo mode
+        prefs.connectionMode = ConnectionMode.DEMO
+        val demoClient = CarRemoteClient(prefs)
+        val initial = demoClient.fetchGeminiKeyStatus().getOrThrow()
+        assertTrue(initial.configured)
+        assertEquals("AIza••••DEMO", initial.masked)
+
+        assertTrue(demoClient.updateGeminiApiKey("short").isFailure)
+
+        val demoSecret = "AIzaSyMobileDemoKey_44556677"
+        val updateMsg = demoClient.updateGeminiApiKey(demoSecret).getOrThrow()
+        assertFalse(updateMsg.contains(demoSecret))
+        val afterUpdate = demoClient.fetchGeminiKeyStatus().getOrThrow()
+        assertTrue(afterUpdate.configured)
+        assertEquals("AIza••••6677", afterUpdate.masked)
+
+        val clearMsg = demoClient.clearGeminiApiKey().getOrThrow()
+        assertTrue(clearMsg.isNotBlank())
+        val afterClear = demoClient.fetchGeminiKeyStatus().getOrThrow()
+        assertFalse(afterClear.configured)
+        assertEquals("Não configurada", afterClear.masked)
+
+        // 2) Direct HTTP mode against mock LAN server
+        val mock = ServerSocket(0)
+        val lanSecret = "AIzaSyDirectLanKey_99887766"
+        val rawRequests = mutableListOf<String>()
+        try {
+            prefs.connectionMode = ConnectionMode.DIRECT_HTTP
+            prefs.directCarUrl = "http://127.0.0.1:${mock.localPort}"
+            prefs.apiToken = "LANKEY"
+            val directClient = CarRemoteClient(prefs)
+
+            val serverJob = async(Dispatchers.IO) {
+                // 1) GET /api/config/gemini-key
+                mock.accept().use { s ->
+                    rawRequests.add(readHttpRaw(s))
+                    val resp = JSONObject()
+                        .put("ok", true)
+                        .put("configured", true)
+                        .put("savedInDevice", true)
+                        .put("masked", "AIza••••1111")
+                        .toString()
+                    writeHttp(s, "application/json", resp.toByteArray(Charsets.UTF_8))
+                }
+                // 2) POST /api/config/gemini-key (update)
+                mock.accept().use { s ->
+                    rawRequests.add(readHttpRaw(s))
+                    val resp = JSONObject()
+                        .put("ok", true)
+                        .put("configured", true)
+                        .put("masked", "AIza••••7766")
+                        .put("message", "Chave Gemini atualizada no carro com sucesso.")
+                        .toString()
+                    writeHttp(s, "application/json", resp.toByteArray(Charsets.UTF_8))
+                }
+                // 3) POST /api/config/gemini-key (clear)
+                mock.accept().use { s ->
+                    rawRequests.add(readHttpRaw(s))
+                    val resp = JSONObject()
+                        .put("ok", true)
+                        .put("configured", false)
+                        .put("masked", "Não configurada")
+                        .put("message", "Chave Gemini removida do carro.")
+                        .toString()
+                    writeHttp(s, "application/json", resp.toByteArray(Charsets.UTF_8))
+                }
+            }
+
+            val st = directClient.fetchGeminiKeyStatus().getOrThrow()
+            assertTrue(st.configured)
+            assertEquals("AIza••••1111", st.masked)
+
+            val directUpdateMsg = directClient.updateGeminiApiKey(lanSecret).getOrThrow()
+            assertTrue(directUpdateMsg.contains("atualizada"))
+            assertFalse(directUpdateMsg.contains(lanSecret))
+
+            val directClearMsg = directClient.clearGeminiApiKey().getOrThrow()
+            assertTrue(directClearMsg.contains("removida"))
+
+            serverJob.await()
+            assertEquals(3, rawRequests.size)
+            assertTrue(rawRequests[0].startsWith("GET /api/config/gemini-key"))
+            assertTrue(rawRequests[1].startsWith("POST /api/config/gemini-key"))
+            assertTrue(rawRequests[1].contains(lanSecret))
+            assertTrue(rawRequests[2].startsWith("POST /api/config/gemini-key"))
+            assertTrue(rawRequests[2].contains("\"clear\":true"))
+            assertTrue(rawRequests.all { it.contains("X-SongPlus-Token: LANKEY") })
+        } finally {
+            mock.close()
         }
     }
 

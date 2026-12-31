@@ -38,6 +38,7 @@ class ScreenshotRenderTest {
 
     @Test
     fun renderLauncherV2AllContextsAndEditMode() {
+        HmiNavigator.resetToRoot()
         val prefs = AppPrefs(ApplicationProvider.getApplicationContext())
 
         // 0. Default Ocean Translúcido spatial cockpit (Expanded Autonomy + Waze & YouTube widgets for P and D)
@@ -72,6 +73,7 @@ class ScreenshotRenderTest {
         assertTrue("launcher_ocean_widgets.png missing or tiny", File(outDir, "launcher_ocean_widgets.png").length() > 4096)
 
         // Switch to secondary Obsidian Detailed theme for legacy/detailed views
+        HmiNavigator.resetToRoot()
         prefs.cockpitTheme = CockpitTheme.OBSIDIAN_DETAILED.key
         val controller = Robolectric.buildActivity(LauncherActivity::class.java).setup()
         val activity = controller.get()
@@ -114,8 +116,11 @@ class ScreenshotRenderTest {
 
     @Test
     fun renderSettingsPanelV2() {
+        HmiNavigator.resetToRoot()
         val controller = Robolectric.buildActivity(MainActivity::class.java, Intent()).setup()
         val activity = controller.get()
+
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.btnOceanNavBack).visibility)
 
         // Default Oceano Settings landing panel: Tela Dividida (Split)
         renderAndSave(activity, 1280, 720, "settings_v2_driving_split.png")
@@ -123,6 +128,8 @@ class ScreenshotRenderTest {
 
         // Áudio & Equalizador
         activity.findViewById<TextView>(R.id.tabConfigAudio).performClick()
+        val clearGeminiBtn = activity.findViewById<View>(R.id.btnClearGeminiKey)
+        assertTrue("btnClearGeminiKey missing or disabled", clearGeminiBtn != null && clearGeminiBtn.isEnabled)
         renderAndSave(activity, 1280, 720, "settings_ocean_audio.png")
         assertTrue(File(outDir, "settings_ocean_audio.png").length() > 4096)
 
@@ -144,6 +151,7 @@ class ScreenshotRenderTest {
 
         // Live toggle to Obsidian Detailed inside Settings
         activity.findViewById<View>(R.id.cardThemeObsidian).performClick()
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.btnObsidianNavBack).visibility)
         renderAndSave(activity, 1280, 720, "settings_obsidian_panel.png")
         assertTrue(File(outDir, "settings_obsidian_panel.png").length() > 4096)
 
@@ -153,6 +161,7 @@ class ScreenshotRenderTest {
 
     @Test
     fun renderRouteMapV2() {
+        HmiNavigator.resetToRoot()
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val prefs = AppPrefs(ctx)
         val routeRepo = RouteRepository(ctx)
@@ -198,18 +207,54 @@ class ScreenshotRenderTest {
         }
         routeRepo.finishSession(session.id, endedAtMs = baseTs + 26 * 60_000L)
 
-        // 1. Default Ocean Spatial Route Map (selected Point #42)
+        // 1. Default Ocean Spatial Route Map (clean map with layers OFF by default)
         prefs.cockpitTheme = CockpitTheme.OCEAN_SPATIAL.key
+        prefs.routeMapLayersEnabled = false
         val oceanActivity = Robolectric.buildActivity(RouteMapActivity::class.java, Intent()).setup().get()
         oceanActivity.selectPoint(41, panToPoint = false)
+        assertEquals(View.GONE, oceanActivity.findViewById<View>(R.id.mapInspectorColumn).visibility)
+        assertEquals(View.GONE, oceanActivity.findViewById<View>(R.id.obsidianProfileCard).visibility)
+        assertEquals(View.GONE, oceanActivity.findViewById<View>(R.id.oceanFooterBar).visibility)
+        assertEquals(View.GONE, oceanActivity.findViewById<View>(R.id.obsidianFooterBar).visibility)
+        assertEquals(View.VISIBLE, oceanActivity.findViewById<View>(R.id.btnMapLayers).visibility)
+        assertEquals(View.VISIBLE, oceanActivity.findViewById<View>(R.id.btnOceanNavBack).visibility)
         renderAndSave(oceanActivity, 1280, 720, "route_map_ocean_default.png")
         assertTrue(File(outDir, "route_map_ocean_default.png").length() > 4096)
 
-        // 2. Secondary Obsidian Detailed Route Map
+        // 2. Ocean Spatial Route Map with optional telemetry/inspector layers enabled
+        HmiNavigator.resetToRoot()
+        prefs.cockpitTheme = CockpitTheme.OCEAN_SPATIAL.key
+        prefs.routeMapLayersEnabled = true
+        prefs.routeLayerInspector = true
+        val oceanLayersActivity = Robolectric.buildActivity(RouteMapActivity::class.java, Intent()).setup().get()
+        oceanLayersActivity.selectPoint(41, panToPoint = false)
+        assertEquals(View.VISIBLE, oceanLayersActivity.findViewById<View>(R.id.mapInspectorColumn).visibility)
+        assertEquals(View.VISIBLE, oceanLayersActivity.findViewById<View>(R.id.obsidianProfileCard).visibility)
+        renderAndSave(oceanLayersActivity, 1280, 720, "route_map_ocean_layers_on.png")
+        assertTrue(File(outDir, "route_map_ocean_layers_on.png").length() > 4096)
+
+        // 3. Ocean Spatial pure informational Autonomy view (controls & write buttons hidden)
+        HmiNavigator.resetToRoot()
+        prefs.cockpitTheme = CockpitTheme.OCEAN_SPATIAL.key
+        prefs.routeMapLayersEnabled = false
+        val autonomyIntent = Intent().putExtra(HmiNavigator.EXTRA_VIEW_AUTONOMY, true)
+        val oceanAutonomy = Robolectric.buildActivity(RouteMapActivity::class.java, autonomyIntent).setup().get()
+        assertEquals(View.GONE, oceanAutonomy.findViewById<View>(R.id.cardAutoStudioControls).visibility)
+        assertEquals(View.GONE, oceanAutonomy.findViewById<View>(R.id.btnResetActiveTrip).visibility)
+        assertEquals(View.GONE, oceanAutonomy.findViewById<View>(R.id.btnAutonomyCalibrate).visibility)
+        assertEquals(View.GONE, oceanAutonomy.findViewById<View>(R.id.btnLogFuelTrip).visibility)
+        renderAndSave(oceanAutonomy, 1280, 720, "route_map_ocean_autonomy.png")
+        assertTrue(File(outDir, "route_map_ocean_autonomy.png").length() > 4096)
+
+        // 4. Secondary Obsidian Detailed clean Route Map
+        HmiNavigator.resetToRoot()
         prefs.cockpitTheme = CockpitTheme.OBSIDIAN_DETAILED.key
+        prefs.routeMapLayersEnabled = false
         val controller = Robolectric.buildActivity(RouteMapActivity::class.java, Intent()).setup()
         val activity = controller.get()
         activity.selectPoint(41, panToPoint = false)
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.btnObsidianNavBack).visibility)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.obsidianFooterBar).visibility)
 
         renderAndSave(activity, 1280, 720, "route_map_v2.png")
         assertTrue(File(outDir, "route_map_v2.png").length() > 4096)
@@ -217,6 +262,7 @@ class ScreenshotRenderTest {
 
     @Test
     fun renderSentryLiveAndRecordingsInBothThemes() {
+        HmiNavigator.resetToRoot()
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val prefs = AppPrefs(ctx)
         val mgr = DashcamSentryManager(ctx, prefs)
@@ -233,11 +279,15 @@ class ScreenshotRenderTest {
             // 1. Ocean Translúcido — Live 2×2 cameras grid + analyzer
             prefs.cockpitTheme = CockpitTheme.OCEAN_SPATIAL.key
             val oceanSentry = Robolectric.buildActivity(SentryActivity::class.java, Intent()).setup().get()
+            assertEquals(View.VISIBLE, oceanSentry.findViewById<View>(R.id.oceanTopBar).visibility)
+            assertEquals(View.VISIBLE, oceanSentry.findViewById<View>(R.id.btnOceanNavBack).visibility)
+            assertEquals(View.GONE, oceanSentry.findViewById<View>(R.id.btnSegmentMinutes).visibility)
             renderAndSave(oceanSentry, 1280, 720, "sentry_ocean_live.png")
             assertTrue(File(outDir, "sentry_ocean_live.png").length() > 4096)
 
             // 2. Ocean Translúcido — Live with collapsible Dashcam & Mic settings drawer open
             oceanSentry.findViewById<View>(R.id.btnToggleDrawer).performClick()
+            assertEquals(View.GONE, oceanSentry.findViewById<View>(R.id.btnSegmentMinutes).visibility)
             renderAndSave(oceanSentry, 1280, 720, "sentry_ocean_settings_drawer.png")
             assertTrue(File(outDir, "sentry_ocean_settings_drawer.png").length() > 4096)
 
@@ -247,8 +297,11 @@ class ScreenshotRenderTest {
             assertTrue(File(outDir, "sentry_ocean_recordings.png").length() > 4096)
 
             // 4. Obsidian Graphite — Live 2×2 full-bleed cameras grid
+            HmiNavigator.resetToRoot()
             prefs.cockpitTheme = CockpitTheme.OBSIDIAN_DETAILED.key
             val obsidianSentry = Robolectric.buildActivity(SentryActivity::class.java, Intent()).setup().get()
+            assertEquals(View.VISIBLE, obsidianSentry.findViewById<View>(R.id.obsidianTopBar).visibility)
+            assertEquals(View.VISIBLE, obsidianSentry.findViewById<View>(R.id.btnObsidianNavBack).visibility)
             renderAndSave(obsidianSentry, 1280, 720, "sentry_obsidian_live.png")
             assertTrue(File(outDir, "sentry_obsidian_live.png").length() > 4096)
 

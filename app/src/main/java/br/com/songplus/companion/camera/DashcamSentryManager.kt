@@ -37,6 +37,7 @@ data class ClipItem(
     }
 
     fun formattedSize(): String = when {
+        sizeBytes >= 1024L * 1024L * 1024L -> "${"%.2f".format(Locale("pt", "BR"), sizeBytes / (1024.0 * 1024.0 * 1024.0))} GB"
         sizeBytes >= 1024L * 1024L -> "${"%.1f".format(Locale("pt", "BR"), sizeBytes / (1024.0 * 1024.0))} MB"
         sizeBytes >= 1024L -> "${sizeBytes / 1024L} KB"
         else -> "$sizeBytes B"
@@ -391,21 +392,33 @@ class DashcamSentryManager(
 
     /**
      * Deletes oldest unlocked loop clips until loop storage fits within [maxStorageMb],
-     * preserving protected clips under a separate protected quota (`maxProtectedMb`).
+     * preserving protected clips under a separate protected quota (`maxProtectedMb`)
+     * and optionally keeping canonical paths listed in [excludePaths] (e.g. a just-finished trip).
      */
     fun pruneOldClips(
         maxStorageMb: Int = prefs.dashcamMaxStorageMb,
-        maxProtectedMb: Int = maxOf(maxStorageMb, DEFAULT_MIN_PROTECTED_QUOTA_MB)
+        maxProtectedMb: Int = maxOf(maxStorageMb, DEFAULT_MIN_PROTECTED_QUOTA_MB),
+        excludePaths: Set<String> = emptySet()
     ): Int {
         val maxLoopBytes = maxStorageMb.toLong().coerceAtLeast(1L) * 1024L * 1024L
         val maxProtectedBytes = maxProtectedMb.toLong().coerceAtLeast(1L) * 1024L * 1024L
-        return pruneOldClipsBytes(maxBytes = maxLoopBytes, maxProtectedBytes = maxProtectedBytes)
+        return pruneOldClipsBytes(
+            maxBytes = maxLoopBytes,
+            maxProtectedBytes = maxProtectedBytes,
+            excludePaths = excludePaths
+        )
     }
 
     fun pruneOldClipsBytes(
         maxBytes: Long,
-        maxProtectedBytes: Long = maxOf(maxBytes, DEFAULT_MIN_PROTECTED_QUOTA_BYTES)
+        maxProtectedBytes: Long = maxOf(maxBytes, DEFAULT_MIN_PROTECTED_QUOTA_BYTES),
+        excludePaths: Set<String> = emptySet()
     ): Int {
+        val excluded = if (excludePaths.isEmpty()) {
+            emptySet()
+        } else {
+            excludePaths.mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }.toSet()
+        }
         val all = listClips()
         val loops = all.filter { !it.isSentry }.sortedBy { it.timestampMs }
         val sentries = all.filter { it.isSentry }.sortedBy { it.timestampMs }
@@ -416,6 +429,10 @@ class DashcamSentryManager(
         for (clip in loops) {
             if (total <= maxBytes) break
             val f = File(clip.path)
+            if (excluded.isNotEmpty()) {
+                val canonical = runCatching { f.canonicalPath }.getOrNull()
+                if (canonical != null && canonical in excluded) continue
+            }
             if (f.delete()) {
                 invalidateCache(clip.path)
                 total -= clip.sizeBytes
@@ -428,6 +445,10 @@ class DashcamSentryManager(
             for (clip in sentries) {
                 if (protectedTotal <= maxProtectedBytes) break
                 val f = File(clip.path)
+                if (excluded.isNotEmpty()) {
+                    val canonical = runCatching { f.canonicalPath }.getOrNull()
+                    if (canonical != null && canonical in excluded) continue
+                }
                 if (f.delete()) {
                     invalidateCache(clip.path)
                     protectedTotal -= clip.sizeBytes
@@ -464,6 +485,20 @@ class DashcamSentryManager(
         const val LENS_AVM = -100
         const val DEFAULT_MIN_PROTECTED_QUOTA_MB = 1024
         const val DEFAULT_MIN_PROTECTED_QUOTA_BYTES = DEFAULT_MIN_PROTECTED_QUOTA_MB.toLong() * 1024L * 1024L
+
+        /**
+         * Formats the effective maximum single-file trip recording size for [maxStorageMb]
+         * (e.g. `"3,7 GB"` or `"448 MB"`), reflecting the safe MP4 container ceiling and quota cap.
+         */
+        fun formatFileLimitGb(maxStorageMb: Int, freeDiskBytes: Long? = null): String {
+            val maxBytes = AvmRecordingPipeline.computeEffectiveMaxFileBytes(maxStorageMb, freeDiskBytes)
+            val ptBr = Locale("pt", "BR")
+            return if (maxBytes >= 1024L * 1024L * 1024L) {
+                "${"%.1f".format(ptBr, maxBytes / (1024.0 * 1024.0 * 1024.0))} GB"
+            } else {
+                "${maxBytes / (1024L * 1024L)} MB"
+            }
+        }
 
         /**
          * Picks the best practical MP4 video size <= 1280x720 (preferred for DiLink 3.0 stability & storage).

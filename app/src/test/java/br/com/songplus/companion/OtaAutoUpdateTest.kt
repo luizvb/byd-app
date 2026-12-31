@@ -57,6 +57,93 @@ class OtaAutoUpdateTest {
     }
 
     @Test
+    fun parseReleaseJson_prioritizesCompanionReleaseApkOverMobileApk() {
+        val json = """
+            {
+              "tag_name": "v3.4.0",
+              "html_url": "https://github.com/luizvb/byd-app/releases/tag/v3.4.0",
+              "body": "Dual APK release",
+              "assets": [
+                {
+                  "name": "song-plus-mobile-v3.4.0-release.apk",
+                  "browser_download_url": "https://github.com/luizvb/byd-app/releases/download/v3.4.0/song-plus-mobile-v3.4.0-release.apk",
+                  "size": 8500000,
+                  "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+                },
+                {
+                  "name": "song-plus-companion-v3.4.0-release.apk",
+                  "browser_download_url": "https://github.com/luizvb/byd-app/releases/download/v3.4.0/song-plus-companion-v3.4.0-release.apk",
+                  "size": 14200000,
+                  "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+                },
+                {
+                  "name": "song-plus-companion-v3.4.0-debug.apk",
+                  "browser_download_url": "https://github.com/luizvb/byd-app/releases/download/v3.4.0/song-plus-companion-v3.4.0-debug.apk",
+                  "size": 15000000,
+                  "digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val info = OtaUpdateChecker.parseReleaseJson(json, "3.3.0")
+        assertTrue(info.hasUpdate)
+        assertEquals("3.4.0", info.latestVersion)
+        assertEquals("song-plus-companion-v3.4.0-release.apk", info.apkFileName)
+        assertEquals(
+            "https://github.com/luizvb/byd-app/releases/download/v3.4.0/song-plus-companion-v3.4.0-release.apk",
+            info.apkDownloadUrl
+        )
+        assertEquals(14200000L, info.apkSizeBytes)
+        assertEquals(
+            "2222222222222222222222222222222222222222222222222222222222222222",
+            info.apkSha256
+        )
+    }
+
+    @Test
+    fun parseReleaseJson_prefersNonMobileApkOverMobileReleaseAndFallsBackWhenOnlyMobileExists() {
+        val mixedJson = """
+            {
+              "tag_name": "v3.4.1",
+              "html_url": "https://github.com/luizvb/byd-app/releases/tag/v3.4.1",
+              "body": "Mixed assets",
+              "assets": [
+                {
+                  "name": "song-plus-mobile-v3.4.1-release.apk",
+                  "browser_download_url": "https://github.com/luizvb/byd-app/releases/download/v3.4.1/mobile.apk",
+                  "size": 8000000
+                },
+                {
+                  "name": "song-plus-v3.4.1-release.apk",
+                  "browser_download_url": "https://github.com/luizvb/byd-app/releases/download/v3.4.1/headunit.apk",
+                  "size": 12000000
+                }
+              ]
+            }
+        """.trimIndent()
+        val mixed = OtaUpdateChecker.parseReleaseJson(mixedJson, "3.4.0")
+        assertEquals("song-plus-v3.4.1-release.apk", mixed.apkFileName)
+
+        val mobileOnlyJson = """
+            {
+              "tag_name": "v3.4.2",
+              "html_url": "https://github.com/luizvb/byd-app/releases/tag/v3.4.2",
+              "body": "Fallback",
+              "assets": [
+                {
+                  "name": "song-plus-mobile-v3.4.2-release.apk",
+                  "browser_download_url": "https://github.com/luizvb/byd-app/releases/download/v3.4.2/mobile.apk",
+                  "size": 8000000
+                }
+              ]
+            }
+        """.trimIndent()
+        val fallback = OtaUpdateChecker.parseReleaseJson(mobileOnlyJson, "3.4.0")
+        assertEquals("song-plus-mobile-v3.4.2-release.apk", fallback.apkFileName)
+    }
+
+    @Test
     fun appPrefs_migratesLegacyOtaRepoSlugToLuizvb() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = AppPrefs(context)

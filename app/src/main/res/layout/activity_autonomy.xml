@@ -27,12 +27,13 @@
             android:text="← Voltar"
             android:textColor="@color/obsidian_on_surface"
             android:textSize="12sp"
-            android:textStyle="bold" />
+            android:textStyle="bold"
+            android:visibility="gone" />
 
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="4dp"
             android:layout_weight="1"
             android:orientation="vertical">
 
@@ -86,7 +87,8 @@
             android:text="km/L ⇄"
             android:textColor="@color/obsidian_on_surface"
             android:textSize="11.5sp"
-            android:textStyle="bold" />
+            android:textStyle="bold"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/btnAutonomyOpenMap"
@@ -99,7 +101,8 @@
             android:text="Mapa ↗"
             android:textColor="@color/obsidian_ev_cyan"
             android:textSize="11.5sp"
-            android:textStyle="bold" />
+            android:textStyle="bold"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/btnAutonomyOpenHistory"
@@ -112,7 +115,8 @@
             android:text="Histórico"
             android:textColor="@color/obsidian_on_surface"
             android:textSize="11.5sp"
-            android:textStyle="bold" />
+            android:textStyle="bold"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/btnAutonomyRefresh"
@@ -125,7 +129,8 @@
             android:text="↻ Sync"
             android:textColor="@color/obsidian_primary"
             android:textSize="11.5sp"
-            android:textStyle="bold" />
+            android:textStyle="bold"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/btnAutonomyCalibrate"
@@ -137,14 +142,16 @@
             android:text="⚙ Calibrar"
             android:textColor="@color/obsidian_secondary"
             android:textSize="11.5sp"
-            android:textStyle="bold" />
+            android:textStyle="bold"
+            android:visibility="gone" />
     </LinearLayout>
 
-    <!-- ROW 1: Dual-Arc Autonomy Hero + 2x2 KPIs & DM-i Controls -->
+    <!-- ROW 1: Dual-Arc Autonomy Hero + 2x2 KPI Summary Grid -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginBottom="10dp"
+        android:baselineAligned="false"
         android:minHeight="274dp"
         android:orientation="horizontal">
 
@@ -355,32 +362,36 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Right Bento: 2x2 KPI Grid + DM-i Quick Efficiency Controls -->
+        <!-- Right Bento: 2x2 KPI Summary Grid (matches Dual-Arc Hero full height) -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="63"
+            android:minHeight="274dp"
             android:orientation="vertical">
 
             <!-- KPI Row 1 -->
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
+                android:layout_height="0dp"
+                android:layout_marginBottom="10dp"
+                android:layout_weight="1"
+                android:baselineAligned="false"
+                android:minHeight="116dp"
                 android:orientation="horizontal">
 
                 <!-- KPI 1: Consumo Agora -->
                 <LinearLayout
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="10dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_seg_container"
                     android:gravity="center_vertical"
-                    android:minHeight="90dp"
+                    android:minHeight="116dp"
                     android:orientation="vertical"
-                    android:paddingHorizontal="16dp"
-                    android:paddingVertical="10dp">
+                    android:paddingHorizontal="18dp"
+                    android:paddingVertical="14dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -415,37 +426,37 @@
                         android:id="@+id/tvKpiNowValue"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
+                        android:layout_marginTop="6dp"
                         android:fontFeatureSettings="tnum"
                         android:includeFontPadding="false"
                         android:text="19,2 km/L"
                         android:textColor="@color/obsidian_on_surface"
-                        android:textSize="23sp"
+                        android:textSize="25sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/tvKpiNowSub"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="3dp"
+                        android:layout_marginTop="6dp"
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:text="14,2 kWh/100km · R$ 0,32/km"
                         android:textColor="@color/obsidian_on_surface_variant"
-                        android:textSize="10.5sp" />
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <!-- KPI 2: Média BYD 50 km -->
                 <LinearLayout
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:background="@drawable/bg_seg_container"
                     android:gravity="center_vertical"
-                    android:minHeight="90dp"
+                    android:minHeight="116dp"
                     android:orientation="vertical"
-                    android:paddingHorizontal="16dp"
-                    android:paddingVertical="10dp">
+                    android:paddingHorizontal="18dp"
+                    android:paddingVertical="14dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -477,46 +488,48 @@
                         android:id="@+id/tvKpiByd50Value"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
+                        android:layout_marginTop="6dp"
                         android:fontFeatureSettings="tnum"
                         android:includeFontPadding="false"
                         android:text="20,4 km/L"
                         android:textColor="@color/obsidian_ev_cyan"
-                        android:textSize="23sp"
+                        android:textSize="25sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/tvKpiByd50Sub"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="3dp"
+                        android:layout_marginTop="6dp"
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:text="Tanque cheio: ~1.224 km"
                         android:textColor="@color/obsidian_on_surface_variant"
-                        android:textSize="10.5sp" />
+                        android:textSize="11sp" />
                 </LinearLayout>
             </LinearLayout>
 
             <!-- KPI Row 2 -->
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:baselineAligned="false"
+                android:minHeight="116dp"
                 android:orientation="horizontal">
 
                 <!-- KPI 3: Sua Média Real -->
                 <LinearLayout
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="10dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_seg_container"
                     android:gravity="center_vertical"
-                    android:minHeight="90dp"
+                    android:minHeight="116dp"
                     android:orientation="vertical"
-                    android:paddingHorizontal="16dp"
-                    android:paddingVertical="10dp">
+                    android:paddingHorizontal="18dp"
+                    android:paddingVertical="14dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -548,37 +561,37 @@
                         android:id="@+id/tvKpiUserAvgValue"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
+                        android:layout_marginTop="6dp"
                         android:fontFeatureSettings="tnum"
                         android:includeFontPadding="false"
                         android:text="20,4 km/L"
                         android:textColor="@color/obsidian_secondary"
-                        android:textSize="23sp"
+                        android:textSize="25sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/tvKpiUserAvgSub"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="3dp"
+                        android:layout_marginTop="6dp"
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:text="Sem viagens registradas · usando BYD"
                         android:textColor="@color/obsidian_on_surface_variant"
-                        android:textSize="10.5sp" />
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <!-- KPI 4: Viagem Atual -->
                 <LinearLayout
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:background="@drawable/bg_seg_container"
                     android:gravity="center_vertical"
-                    android:minHeight="90dp"
+                    android:minHeight="116dp"
                     android:orientation="vertical"
-                    android:paddingHorizontal="16dp"
-                    android:paddingVertical="10dp">
+                    android:paddingHorizontal="18dp"
+                    android:paddingVertical="14dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -607,35 +620,36 @@
                             android:text="Zerar"
                             android:textColor="@color/obsidian_on_surface_variant"
                             android:textSize="9.5sp"
-                            android:textStyle="bold" />
+                            android:textStyle="bold"
+                            android:visibility="gone" />
                     </LinearLayout>
 
                     <TextView
                         android:id="@+id/tvKpiTripValue"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
+                        android:layout_marginTop="6dp"
                         android:fontFeatureSettings="tnum"
                         android:includeFontPadding="false"
                         android:text="-- km/L"
                         android:textColor="@color/obsidian_on_surface"
-                        android:textSize="23sp"
+                        android:textSize="25sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/tvKpiTripSub"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="3dp"
+                        android:layout_marginTop="6dp"
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:text="0,0 km · 0,0 kWh · 0,00 L"
                         android:textColor="@color/obsidian_on_surface_variant"
-                        android:textSize="10.5sp" />
+                        android:textSize="11sp" />
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Compact DM-i Efficiency Control Bar -->
+            <!-- Compact DM-i Efficiency Control Bar (permanently hidden: pure informational Autonomy screen) -->
             <LinearLayout
                 android:id="@+id/cardAutoStudioControls"
                 android:layout_width="match_parent"
@@ -644,7 +658,8 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingHorizontal="12dp"
-                android:paddingVertical="8dp">
+                android:paddingVertical="8dp"
+                android:visibility="gone">
 
                 <!-- Energia: EV / HEV -->
                 <LinearLayout
@@ -1253,7 +1268,8 @@
                     android:text="Ver tudo ↗"
                     android:textColor="@color/obsidian_ev_cyan"
                     android:textSize="10.5sp"
-                    android:textStyle="bold" />
+                    android:textStyle="bold"
+                    android:visibility="gone" />
             </LinearLayout>
 
             <!-- PANEL 1: Atividade (Viagens, Abastecimentos & Recargas AC) -->
@@ -1264,12 +1280,14 @@
                 android:layout_weight="1"
                 android:orientation="vertical">
 
-                <!-- Quick Add Strip -->
+                <!-- Quick Add Strip (permanently hidden: pure informational Autonomy screen) -->
                 <LinearLayout
+                    android:id="@+id/activityQuickActionsStrip"
                     android:layout_width="match_parent"
                     android:layout_height="34dp"
                     android:layout_marginBottom="10dp"
-                    android:orientation="horizontal">
+                    android:orientation="horizontal"
+                    android:visibility="gone">
 
                     <TextView
                         android:id="@+id/btnLogFuelTrip"
@@ -1282,7 +1300,8 @@
                         android:text="+ Abastec. / Viagem"
                         android:textColor="@color/obsidian_on_ev_cyan"
                         android:textSize="11sp"
-                        android:textStyle="bold" />
+                        android:textStyle="bold"
+                        android:visibility="gone" />
 
                     <TextView
                         android:id="@+id/btnLogAcCharge"
@@ -1295,7 +1314,8 @@
                         android:text="+ Recarga AC"
                         android:textColor="@color/obsidian_primary"
                         android:textSize="11sp"
-                        android:textStyle="bold" />
+                        android:textStyle="bold"
+                        android:visibility="gone" />
 
                     <TextView
                         android:id="@+id/btnQuickExportCsv"
@@ -1307,7 +1327,8 @@
                         android:text="CSV"
                         android:textColor="@color/obsidian_on_surface"
                         android:textSize="11sp"
-                        android:textStyle="bold" />
+                        android:textStyle="bold"
+                        android:visibility="gone" />
                 </LinearLayout>
 
                 <ScrollView

@@ -22,6 +22,12 @@ import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
+data class GeminiKeyStatus(
+    val configured: Boolean,
+    val masked: String,
+    val savedInDevice: Boolean = configured
+)
+
 /**
  * Unified remote client used by the Android mobile app to talk to the BYD Song Plus DM-i:
  *   - DIRECT_HTTP: connects to the car's embedded WebDashboardServer (LAN, Tailscale, Cloudflare Tunnel)
@@ -32,6 +38,13 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
 
     @Volatile
     private var demoBundle: CarSyncBundle = DemoDataFactory.buildInitialBundle()
+
+    @Volatile
+    private var demoGeminiKeyStatus: GeminiKeyStatus = GeminiKeyStatus(
+        configured = true,
+        masked = "AIza••••DEMO",
+        savedInDevice = true
+    )
 
     fun isFirebaseRtdbUrl(url: String): Boolean {
         val lower = url.lowercase()
@@ -472,6 +485,104 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
         }
     }
 
+    suspend fun fetchGeminiKeyStatus(): Result<GeminiKeyStatus> = withContext(Dispatchers.IO) {
+        when (prefs.connectionMode) {
+            ConnectionMode.DEMO -> Result.success(demoGeminiKeyStatus)
+
+            ConnectionMode.DIRECT_HTTP -> runCatching {
+                val base = requireDirectUrl()
+                val token = prefs.apiToken.trim()
+                val (code, body) = executeHttp("GET", "$base/api/config/gemini-key", token, null)
+                val obj = runCatching { JSONObject(body) }.getOrNull()
+                if (code == 401 || code == 403) error("Token inválido ou ausente (HTTP $code)")
+                if (code !in 200..299 || obj?.optBoolean("ok", true) == false) {
+                    val err = obj?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: "HTTP $code ao consultar chave Gemini do carro"
+                    error(sanitizeToken(err, token))
+                }
+                val configured = obj?.optBoolean("configured", false) == true
+                val masked = obj?.optString("masked", "")?.takeIf { it.isNotBlank() }
+                    ?: if (configured) "Configurada" else "Não configurada"
+                val savedInDevice = obj?.optBoolean("savedInDevice", configured) == true
+                GeminiKeyStatus(configured = configured, masked = masked, savedInDevice = savedInDevice)
+            }
+
+            ConnectionMode.CLOUD_RELAY -> Result.failure(
+                UnsupportedOperationException("Gerenciamento da chave Gemini requer conexão Direta/Wi-Fi com o carro.")
+            )
+        }
+    }
+
+    suspend fun updateGeminiApiKey(apiKey: String): Result<String> = withContext(Dispatchers.IO) {
+        val clean = apiKey.trim()
+        if (clean.length < 10) {
+            return@withContext Result.failure(IllegalArgumentException("Chave Gemini inválida (mínimo 10 caracteres)."))
+        }
+        when (prefs.connectionMode) {
+            ConnectionMode.DEMO -> {
+                val masked = "${clean.take(4)}••••${clean.takeLast(4)}"
+                demoGeminiKeyStatus = GeminiKeyStatus(configured = true, masked = masked, savedInDevice = true)
+                Result.success("Chave Gemini atualizada (Demo): $masked")
+            }
+
+            ConnectionMode.DIRECT_HTTP -> runCatching {
+                val base = requireDirectUrl()
+                val token = prefs.apiToken.trim()
+                val payload = JSONObject().put("apiKey", clean).toString()
+                val (code, body) = executeHttp("POST", "$base/api/config/gemini-key", token, payload)
+                val obj = runCatching { JSONObject(body) }.getOrNull()
+                if (code == 401 || code == 403) error("Token inválido ou ausente (HTTP $code)")
+                if (code !in 200..299 || obj?.optBoolean("ok", true) == false) {
+                    val err = obj?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: obj?.optString("message")?.takeIf { it.isNotBlank() }
+                        ?: "HTTP $code ao atualizar chave Gemini"
+                    error(sanitizeToken(err, token).replace(clean, "[REDACTED]"))
+                }
+                val msg = obj?.optString("message")?.takeIf { it.isNotBlank() }
+                    ?: "Chave Gemini atualizada no carro com sucesso."
+                sanitizeToken(msg, token).replace(clean, "[REDACTED]")
+            }
+
+            ConnectionMode.CLOUD_RELAY -> Result.failure(
+                UnsupportedOperationException("Atualização da chave Gemini requer conexão Direta/Wi-Fi com o carro.")
+            )
+        }
+    }
+
+    suspend fun clearGeminiApiKey(): Result<String> = withContext(Dispatchers.IO) {
+        when (prefs.connectionMode) {
+            ConnectionMode.DEMO -> {
+                demoGeminiKeyStatus = GeminiKeyStatus(
+                    configured = false,
+                    masked = "Não configurada",
+                    savedInDevice = false
+                )
+                Result.success("Chave Gemini removida (Demo).")
+            }
+
+            ConnectionMode.DIRECT_HTTP -> runCatching {
+                val base = requireDirectUrl()
+                val token = prefs.apiToken.trim()
+                val payload = JSONObject().put("clear", true).toString()
+                val (code, body) = executeHttp("POST", "$base/api/config/gemini-key", token, payload)
+                val obj = runCatching { JSONObject(body) }.getOrNull()
+                if (code == 401 || code == 403) error("Token inválido ou ausente (HTTP $code)")
+                if (code !in 200..299 || obj?.optBoolean("ok", true) == false) {
+                    val err = obj?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: obj?.optString("message")?.takeIf { it.isNotBlank() }
+                        ?: "HTTP $code ao remover chave Gemini"
+                    error(sanitizeToken(err, token))
+                }
+                obj?.optString("message")?.takeIf { it.isNotBlank() }
+                    ?: "Chave Gemini removida do carro."
+            }
+
+            ConnectionMode.CLOUD_RELAY -> Result.failure(
+                UnsupportedOperationException("Remoção da chave Gemini requer conexão Direta/Wi-Fi com o carro.")
+            )
+        }
+    }
+
     private fun applyDemoCommand(cmd: String): String {
         val s = demoBundle.status
         val upper = cmd.uppercase()
@@ -497,7 +608,19 @@ class CarRemoteClient(private val prefs: MobilePrefs) {
             upper == "AC_ON" -> { updatedStatus = s.copy(acOn = true, acMaxCool = false); msg = "A/C ligado (Demo)" }
             upper == "AC_OFF" -> { updatedStatus = s.copy(acOn = false, acMaxCool = false); msg = "A/C desligado (Demo)" }
             upper == "AC_AUTO_ON" -> { updatedStatus = s.copy(acOn = true, acAutoMode = true); msg = "A/C modo AUTO ativo (Demo)" }
-            upper == "AC_MAX_COOL" -> { updatedStatus = s.copy(acOn = true, acMaxCool = true, acTargetTempC = 17, acFanLevel = 7); msg = "A/C MAX COOL 17°C (Demo)" }
+            upper == "AC_MAX_COOL" -> {
+                updatedStatus = s.copy(
+                    acOn = true,
+                    acMaxCool = true,
+                    acTargetTempC = 17,
+                    acFanLevel = 7,
+                    seatVentLevel = 2,
+                    seatPassVentLevel = 2,
+                    seatHeatLevel = 0,
+                    seatPassHeatLevel = 0
+                )
+                msg = "A/C MAX COOL 17°C + Bancos Vent. 2 (Demo)"
+            }
             upper == "AC_CYCLE_INTERNAL" -> { updatedStatus = s.copy(acCycleMode = "INTERNAL"); msg = "Recirculação interna (Demo)" }
             upper == "AC_CYCLE_EXTERNAL" -> { updatedStatus = s.copy(acCycleMode = "EXTERNAL"); msg = "Ar externo (Demo)" }
             upper == "AC_DEFROST_ON" -> { updatedStatus = s.copy(acFrontDefrost = true); msg = "Desembaçador dianteiro ON (Demo)" }

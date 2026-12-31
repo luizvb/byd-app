@@ -86,15 +86,17 @@
             android:layout_weight="1"
             android:background="@drawable/bg_luxury_card"
             android:clickable="true"
+            android:contentDescription="Max Cool e ventilação dos bancos dianteiros"
             android:focusable="true"
             android:gravity="center"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp">
 
             <ImageView
                 android:id="@+id/ivAcMaxCool"
                 android:layout_width="18dp"
                 android:layout_height="18dp"
-                android:contentDescription="Max Cool"
+                android:contentDescription="Max Cool e bancos"
                 android:src="@drawable/ic_climate"
                 app:tint="@color/obsidian_ev_cyan" />
 
@@ -103,7 +105,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
-                android:text="Max Cool"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Max Cool + Bancos"
                 android:textColor="@color/obsidian_on_surface"
                 android:textSize="13sp"
                 android:textStyle="bold" />
@@ -116,15 +120,17 @@
             android:layout_weight="1"
             android:background="@drawable/bg_luxury_card"
             android:clickable="true"
+            android:contentDescription="Hot Day Start: A/C máximo, ventilação dos bancos dianteiros e fresta nos vidros"
             android:focusable="true"
             android:gravity="center"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp">
 
             <ImageView
                 android:id="@+id/ivAcHotDay"
                 android:layout_width="18dp"
                 android:layout_height="18dp"
-                android:contentDescription="Hot Day Start"
+                android:contentDescription="Hot Day Start com bancos"
                 android:src="@drawable/ic_sun"
                 app:tint="@color/obsidian_secondary" />
 
@@ -133,7 +139,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
-                android:text="Hot Day Start"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Hot Day + Bancos"
                 android:textColor="@color/obsidian_secondary"
                 android:textSize="13sp"
                 android:textStyle="bold" />
