@@ -193,7 +193,8 @@ class GeminiLiveAudioEngine(
 
     private data class PlaybackItem(val epoch: Long, val pcm: ByteArray)
 
-    private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     @Volatile
     private var voiceCommEnabled: Boolean = useVoiceCommunication
@@ -430,6 +431,11 @@ class GeminiLiveAudioEngine(
     }
 
     private fun createBestRecorder(minBuf: Int): Pair<AudioRecord, String>? {
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            appContext,
+            android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted) return null
         val candidates = listOf(
             MediaRecorder.AudioSource.VOICE_COMMUNICATION to "VOICE_COMMUNICATION",
             MediaRecorder.AudioSource.MIC to "MIC"

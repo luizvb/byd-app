@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/oceanClimateRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -43,7 +44,7 @@
                     android:layout_height="18dp"
                     android:contentDescription="A/C"
                     android:src="@drawable/ic_power"
-                    android:tint="@color/ocean_deep" />
+                    app:tint="@color/ocean_deep" />
 
                 <TextView
                     android:id="@+id/tvOcAcPower"
@@ -75,7 +76,7 @@
                     android:layout_height="18dp"
                     android:contentDescription="Modo AUTO"
                     android:src="@drawable/ic_hdr_auto"
-                    android:tint="@color/ocean_mint" />
+                    app:tint="@color/ocean_mint" />
 
                 <TextView
                     android:id="@+id/tvOcAcAuto"
@@ -107,7 +108,7 @@
                     android:layout_height="18dp"
                     android:contentDescription="Max Cool"
                     android:src="@drawable/ic_climate"
-                    android:tint="@color/ocean_cyan" />
+                    app:tint="@color/ocean_cyan" />
 
                 <TextView
                     android:id="@+id/tvOcAcMaxCool"
@@ -138,7 +139,7 @@
                     android:layout_height="18dp"
                     android:contentDescription="Hot Day Start"
                     android:src="@drawable/ic_sun"
-                    android:tint="@color/ocean_mint" />
+                    app:tint="@color/ocean_mint" />
 
                 <TextView
                     android:id="@+id/tvOcAcHotDay"
@@ -346,7 +347,7 @@
                         android:layout_height="15dp"
                         android:contentDescription="Banco Motorista"
                         android:src="@drawable/ic_seat"
-                        android:tint="@color/ocean_cyan" />
+                        app:tint="@color/ocean_cyan" />
 
                     <TextView
                         android:layout_width="0dp"
@@ -423,7 +424,7 @@
                         android:layout_height="22dp"
                         android:contentDescription="SYNC"
                         android:src="@drawable/ic_sync_alt"
-                        android:tint="@color/ocean_deep" />
+                        app:tint="@color/ocean_deep" />
 
                     <TextView
                         android:id="@+id/tvOcSyncLabel"
@@ -644,7 +645,7 @@
                         android:layout_height="15dp"
                         android:contentDescription="Banco Passageiro"
                         android:src="@drawable/ic_seat"
-                        android:tint="@color/ocean_cyan" />
+                        app:tint="@color/ocean_cyan" />
 
                     <TextView
                         android:layout_width="0dp"

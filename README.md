@@ -1,4 +1,4 @@
-# Song Plus Companion v3.2.x (`3.2.10` · DiLink 3.0 · `13.1.32.2608`)
+# Song Plus Companion v3.3.0 (DiLink 3.0 · `13.1.32.2608`)
 
 Aplicativo Android (Kotlin) **local-first, open-source e sem nuvem obrigatória**, desenvolvido para o **BYD Song Plus DM-i 2024 (Brasil · Branco)** rodando **DiLink 3.0 / firmware `13.1.32.2608`** (Android 10 / API 29, `1920×1080`, `240 dpi`, single-OS).
 

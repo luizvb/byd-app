@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="@dimen/obsidian_header_height"
     android:background="@color/obsidian_bg"
@@ -30,7 +31,7 @@
                 android:layout_gravity="center"
                 android:contentDescription="Veículo"
                 android:src="@drawable/ic_car_front"
-                android:tint="@color/obsidian_primary" />
+                app:tint="@color/obsidian_primary" />
         </FrameLayout>
 
         <LinearLayout
@@ -207,7 +208,7 @@
                 android:focusable="true"
                 android:padding="8dp"
                 android:src="@drawable/ic_mic"
-                android:tint="@color/obsidian_primary" />
+                app:tint="@color/obsidian_primary" />
 
             <TextView
                 android:id="@+id/btnBydHome"

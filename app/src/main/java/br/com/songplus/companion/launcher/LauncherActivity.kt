@@ -267,6 +267,7 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     @Deprecated("Deprecated in Java")
+    @android.annotation.SuppressLint("MissingSuperCall")
     override fun onBackPressed() {
         if (activeSection != HomeSection.COCKPIT) {
             setActiveSection(HomeSection.COCKPIT)

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical">
@@ -70,7 +71,7 @@
             android:focusable="true"
             android:padding="8dp"
             android:src="@drawable/ic_overlay"
-            android:tint="@color/obsidian_on_surface_variant" />
+            app:tint="@color/obsidian_on_surface_variant" />
 
         <TextView
             android:id="@+id/btnQuickBassToggle"

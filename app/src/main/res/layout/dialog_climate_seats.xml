@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/obsidian_surface"
@@ -33,7 +34,7 @@
                 android:layout_height="18dp"
                 android:contentDescription="A/C"
                 android:src="@drawable/ic_power"
-                android:tint="@color/obsidian_on_ev_cyan" />
+                app:tint="@color/obsidian_on_ev_cyan" />
 
             <TextView
                 android:id="@+id/tvAcPower"
@@ -64,7 +65,7 @@
                 android:layout_height="18dp"
                 android:contentDescription="Modo AUTO"
                 android:src="@drawable/ic_hdr_auto"
-                android:tint="@color/obsidian_primary" />
+                app:tint="@color/obsidian_primary" />
 
             <TextView
                 android:id="@+id/tvAcAuto"
@@ -95,7 +96,7 @@
                 android:layout_height="18dp"
                 android:contentDescription="Max Cool"
                 android:src="@drawable/ic_climate"
-                android:tint="@color/obsidian_ev_cyan" />
+                app:tint="@color/obsidian_ev_cyan" />
 
             <TextView
                 android:id="@+id/tvAcMaxCool"
@@ -125,7 +126,7 @@
                 android:layout_height="18dp"
                 android:contentDescription="Hot Day Start"
                 android:src="@drawable/ic_sun"
-                android:tint="@color/obsidian_secondary" />
+                app:tint="@color/obsidian_secondary" />
 
             <TextView
                 android:id="@+id/tvAcHotDay"
@@ -341,7 +342,7 @@
                     android:layout_height="22dp"
                     android:contentDescription="SYNC"
                     android:src="@drawable/ic_sync_alt"
-                    android:tint="@color/obsidian_on_primary" />
+                    app:tint="@color/obsidian_on_primary" />
 
                 <TextView
                     android:id="@+id/tvSyncLabel"

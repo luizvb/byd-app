@@ -2099,9 +2099,18 @@ class CompanionService : Service() {
 
     private fun currentLatLon(): Pair<Double, Double>? {
         routeTracker.latestPoint.value?.let { return it.latitude to it.longitude }
+        val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
+            this,
+            android.Manifest.permission.ACCESS_FINE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(
+            this,
+            android.Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) return null
         return runCatching {
             val lm = getSystemService(android.location.LocationManager::class.java) ?: return@runCatching null
-            val gps = lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
+            val gps = if (hasFine) lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER) else null
             val net = lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
             val best = listOfNotNull(gps, net).maxByOrNull { it.time } ?: return@runCatching null
             best.latitude to best.longitude
