@@ -236,8 +236,8 @@ class AppPrefs(context: Context) {
         set(value) = prefs.edit().putFloat("fuel_tank_capacity_liters", value.coerceIn(20f, 120f)).apply()
 
     var driverDisplayName: String
-        get() = prefs.getString("driver_display_name", "Motorista") ?: "Motorista"
-        set(value) = prefs.edit().putString("driver_display_name", value.trim().ifBlank { "Motorista" }).apply()
+        get() = prefs.getString("driver_display_name", "Luiz") ?: "Luiz"
+        set(value) = prefs.edit().putString("driver_display_name", value.trim().ifBlank { "Luiz" }).apply()
 
     var socTargetPercent: Int
         get() = prefs.getInt("soc_target_percent", 0)

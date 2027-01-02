@@ -22,6 +22,7 @@ object GeminiLiveProtocol {
 
     const val END_CONVERSATION_TOOL_NAME = "end_conversation"
     const val PROACTIVE_TRIP_MODE_TOOL_NAME = "proactive_trip_mode"
+    const val USER_MEMORY_TOOL_NAME = "user_memory_manage"
 
     fun buildEndConversationToolDeclaration(): JSONObject = JSONObject().apply {
         put("name", END_CONVERSATION_TOOL_NAME)
@@ -91,6 +92,65 @@ object GeminiLiveProtocol {
         )
     }
 
+    fun buildUserMemoryToolDeclaration(): JSONObject = JSONObject().apply {
+        put("name", USER_MEMORY_TOOL_NAME)
+        put(
+            "description",
+            "Gerencia memórias persistentes, preferências do usuário e nome do condutor no Song Plus Companion. " +
+                "Chame para salvar preferências (ex: 'lembre-se que gosto de 21 graus', 'minha música favorita é rock', 'trabalho na Vila Olímpia'), " +
+                "atualizar o nome do usuário (ex: 'meu nome é Luiz'), consultar memórias ou remover uma preferência antiga."
+        )
+        put(
+            "parameters",
+            JSONObject().apply {
+                put("type", "OBJECT")
+                put(
+                    "properties",
+                    JSONObject().apply {
+                        put(
+                            "action",
+                            JSONObject().apply {
+                                put("type", "STRING")
+                                put("description", "Ação a executar: 'save' (salvar preferência ou fato), 'update_name' (atualizar nome do condutor), 'list' (listar memórias), 'delete' (remover uma memória), 'save_context' (anotar contexto recente da conversa).")
+                                put("enum", JSONArray().put("save").put("update_name").put("list").put("delete").put("save_context"))
+                            }
+                        )
+                        put(
+                            "key",
+                            JSONObject().apply {
+                                put("type", "STRING")
+                                put("description", "Chave ou tópico da preferência/memória (ex: 'nome', 'ar_condicionado', 'gosto_musical', 'trabalho', 'casa', 'esposa', 'cafe', 'modo_conducao').")
+                            }
+                        )
+                        put(
+                            "content",
+                            JSONObject().apply {
+                                put("type", "STRING")
+                                put("description", "Descrição detalhada da preferência, fato ou memória a lembrar (ex: 'Prefere ar-condicionado em 21°C com recirculação', 'Gosta de ouvir Queen e rock clássico').")
+                            }
+                        )
+                        put(
+                            "name",
+                            JSONObject().apply {
+                                put("type", "STRING")
+                                put("description", "Novo nome do condutor quando action for 'update_name' ou ao salvar a identidade.")
+                            }
+                        )
+                        put(
+                            "category",
+                            JSONObject().apply {
+                                put("type", "STRING")
+                                put("description", "Categoria opcional da memória.")
+                                put("enum", JSONArray().put("preference").put("identity").put("vehicle").put("routine").put("personal").put("general"))
+                            }
+                        )
+                    }
+                )
+                put("required", JSONArray().put("action"))
+            }
+        )
+    }
+
     /**
      * Returns a copy of [baseDeclarations] with Gemini Live session-only tools appended
      * (without exposing voice-session controls on the remote HTTP MCP server).
@@ -99,6 +159,7 @@ object GeminiLiveProtocol {
         val result = JSONArray()
         var hasEndConversation = false
         var hasProactiveMode = false
+        var hasUserMemory = false
         for (i in 0 until baseDeclarations.length()) {
             val item = baseDeclarations.optJSONObject(i) ?: continue
             val name = item.optString("name", "")
@@ -106,6 +167,8 @@ object GeminiLiveProtocol {
                 hasEndConversation = true
             } else if (name == PROACTIVE_TRIP_MODE_TOOL_NAME) {
                 hasProactiveMode = true
+            } else if (name == USER_MEMORY_TOOL_NAME) {
+                hasUserMemory = true
             }
             result.put(item)
         }
@@ -114,6 +177,9 @@ object GeminiLiveProtocol {
         }
         if (!hasProactiveMode) {
             result.put(buildProactiveTripModeToolDeclaration())
+        }
+        if (!hasUserMemory) {
+            result.put(buildUserMemoryToolDeclaration())
         }
         return result
     }

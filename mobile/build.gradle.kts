@@ -57,8 +57,8 @@ android {
         applicationId = "br.com.songplus.mobile"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
     }
 
     signingConfigs {
@@ -124,6 +124,8 @@ android {
             isIncludeAndroidResources = true
             all {
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
+                it.systemProperty("robolectric.dependency.repo.id", "alimaven")
+                it.systemProperty("robolectric.dependency.repo.url", "https://maven.aliyun.com/repository/public")
             }
         }
     }

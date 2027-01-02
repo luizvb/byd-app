@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import br.com.songplus.companion.data.AppPrefs
+import br.com.songplus.companion.data.UserMemoryRepository
 import br.com.songplus.companion.data.VehicleSnapshot
 import br.com.songplus.companion.mcp.McpAuditEntry
 import br.com.songplus.companion.mcp.McpToolDefinition
@@ -48,7 +49,8 @@ class GeminiLiveSessionManager(
     private val routeInfoProvider: () -> WazeRouteInfo? = { WazeRouteMonitor.getEffectiveRoute() },
     private val onRefreshTelemetry: (suspend () -> Unit)? = null,
     private val onMicSessionChanged: ((Boolean) -> Unit)? = null,
-    private val useVoiceCommunicationProvider: () -> Boolean = { false }
+    private val useVoiceCommunicationProvider: () -> Boolean = { false },
+    private val memoryRepo: UserMemoryRepository = UserMemoryRepository(context.applicationContext, prefs)
 ) {
     companion object {
         private const val MAX_RECONNECT_ATTEMPTS = 3
@@ -94,7 +96,10 @@ class GeminiLiveSessionManager(
         get() = currentConfig?.googleSearchEnabled ?: prefs.geminiLiveGoogleSearchEnabled
 
     val driverDisplayName: String
-        get() = prefs.driverDisplayName
+        get() = memoryRepo.getDriverName(prefs.driverDisplayName)
+
+    val userMemoryRepo: UserMemoryRepository
+        get() = memoryRepo
 
     private var watchdogJob: Job? = null
     private var toolExecutionJob: Job? = null
@@ -240,7 +245,17 @@ class GeminiLiveSessionManager(
             useVoiceCommunication = useVoiceComm
         )
         currentConfig = config
+        val activeDriver = memoryRepo.getDriverName(prefs.driverDisplayName)
+        val memText = memoryRepo.formatMemoriesForPrompt(activeDriver)
+        val ctxText = memoryRepo.formatContextForPrompt(
+            vehicle = vehicleStateFlow?.value,
+            route = routeInfoProvider(),
+            driverName = activeDriver
+        )
         currentSystemInstruction = GeminiLivePromptBuilder.buildSystemInstruction(
+            driverName = activeDriver,
+            userMemoriesText = memText,
+            vehicleContextText = ctxText,
             bootAddendum = bootSystemAddendum,
             googleSearchEnabled = config.googleSearchEnabled
         )
@@ -627,6 +642,12 @@ class GeminiLiveSessionManager(
                         GeminiLiveProtocol.PROACTIVE_TRIP_MODE_TOOL_NAME -> {
                             handleProactiveToolCall(call)
                         }
+                        GeminiLiveProtocol.USER_MEMORY_TOOL_NAME,
+                        "user_preference_save",
+                        "save_user_memory",
+                        "user_memory_save" -> {
+                            handleUserMemoryToolCall(call)
+                        }
                         else -> {
                             val toolDef = mcpServer.getTool(call.name)
                             val isReadOnly = toolDef?.annotations?.readOnlyHint == true
@@ -641,9 +662,24 @@ class GeminiLiveSessionManager(
                                     mcpServer.callTool(call.name, call.args, source = "gemini_live")
                                 }
                             } ?: return@async null
-                            if (call.name == br.com.songplus.companion.extras.ExternalAppNavigator.TOOL_YOUTUBE_SEARCH_MUSIC && !result.isError) {
-                                shouldAutoCloseForMedia.set(true)
+
+                            if (!result.isError) {
+                                when (call.name) {
+                                    "waze_navigate" -> {
+                                        val q = call.args.optString("query").trim()
+                                        if (q.isNotBlank()) memoryRepo.recordAction("Waze", "Navegação para: $q")
+                                    }
+                                    br.com.songplus.companion.extras.ExternalAppNavigator.TOOL_YOUTUBE_SEARCH_MUSIC -> {
+                                        val q = call.args.optString("query").trim()
+                                        if (q.isNotBlank()) memoryRepo.recordAction("Música", "Busca: $q")
+                                        shouldAutoCloseForMedia.set(true)
+                                    }
+                                    "climate_control" -> {
+                                        memoryRepo.recordAction("Clima", "Comando A/C executado")
+                                    }
+                                }
                             }
+
                             GeminiLiveProtocol.FunctionResponseItem(
                                 id = call.id,
                                 name = call.name,
@@ -734,6 +770,84 @@ class GeminiLiveSessionManager(
                 stopSession(resetState = true)
             }
         }
+    }
+
+    private fun handleUserMemoryToolCall(
+        call: GeminiLiveProtocol.ParsedFunctionCall
+    ): GeminiLiveProtocol.FunctionResponseItem {
+        val args = call.args
+        val action = args.optString("action", "save").trim().lowercase()
+        val rawKey = args.optString("key", "").trim()
+        val rawContent = args.optString("content", "").trim().ifBlank { args.optString("value", "").trim() }
+        val rawName = args.optString("name", "").trim()
+        val category = args.optString("category", "preference").trim().ifBlank { "preference" }
+
+        val payload = org.json.JSONObject()
+        when (action) {
+            "save", "set" -> {
+                if (rawKey.isBlank() && rawName.isNotBlank()) {
+                    val updatedName = memoryRepo.updateDriverName(rawName)
+                    payload.put("ok", true)
+                    payload.put("action", "update_name")
+                    payload.put("driverName", updatedName)
+                    payload.put("message", "Nome do condutor atualizado para '$updatedName'.")
+                } else if (rawKey.isBlank() && rawContent.isNotBlank()) {
+                    val item = memoryRepo.saveMemory("preferencia_geral", rawContent, category)
+                    payload.put("ok", true)
+                    payload.put("action", "save")
+                    payload.put("memory", item.toJson())
+                    payload.put("message", "Preferência salva com sucesso: ${item.content}")
+                } else {
+                    val item = memoryRepo.saveMemory(rawKey.ifBlank { "preferencia" }, rawContent, category)
+                    payload.put("ok", true)
+                    payload.put("action", "save")
+                    payload.put("memory", item.toJson())
+                    payload.put("driverName", memoryRepo.getDriverName())
+                    payload.put("message", "Memória salva com sucesso para '${item.key}': ${item.content}")
+                }
+            }
+            "update_name" -> {
+                val targetName = if (rawName.isNotBlank()) rawName else rawContent.ifBlank { rawKey }
+                val updatedName = memoryRepo.updateDriverName(targetName)
+                payload.put("ok", true)
+                payload.put("action", "update_name")
+                payload.put("driverName", updatedName)
+                payload.put("message", "Nome do condutor atualizado para '$updatedName'.")
+            }
+            "list", "get" -> {
+                val all = memoryRepo.loadAll()
+                val arr = org.json.JSONArray()
+                all.forEach { arr.put(it.toJson()) }
+                payload.put("ok", true)
+                payload.put("action", "list")
+                payload.put("driverName", memoryRepo.getDriverName())
+                payload.put("memories", arr)
+                payload.put("count", all.size)
+            }
+            "delete", "remove" -> {
+                val removed = memoryRepo.deleteMemory(rawKey)
+                payload.put("ok", removed)
+                payload.put("action", "delete")
+                payload.put("message", if (removed) "Memória '$rawKey' removida com sucesso." else "Memória '$rawKey' não encontrada.")
+            }
+            "save_context" -> {
+                val text = rawContent.ifBlank { rawKey }
+                memoryRepo.saveRecentContext(text)
+                payload.put("ok", true)
+                payload.put("action", "save_context")
+                payload.put("message", "Contexto recente da conversa anotado com sucesso.")
+            }
+            else -> {
+                payload.put("ok", false)
+                payload.put("error", "Ação desconhecida: $action")
+            }
+        }
+
+        return GeminiLiveProtocol.FunctionResponseItem(
+            id = call.id,
+            name = call.name,
+            output = payload
+        )
     }
 
     private suspend fun handleProactiveToolCall(

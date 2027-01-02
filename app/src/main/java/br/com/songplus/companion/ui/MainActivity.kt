@@ -2567,6 +2567,11 @@ class MainActivity : AppCompatActivity() {
             isChecked = prefs.geminiLiveBootGreetingEnabled
             setPadding(0, HmiUiUtils.dp(this@MainActivity, 8), 0, HmiUiUtils.dp(this@MainActivity, 4))
         }
+        val etDriverName = ObsidianDialogs.styledInput(
+            this,
+            "Ex.: Luiz",
+            prefs.driverDisplayName
+        )
         val etBootSilence = ObsidianDialogs.styledInput(
             this,
             "Ex.: 3 segundos",
@@ -2598,6 +2603,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         listOf(
+            "NOME DO CONDUTOR (PREFERÊNCIA / SAUDAÇÃO)" to etDriverName,
             "GEMINI API KEY (COMPARTILHADA COM TTS)" to etApiKey,
             "MODELO GEMINI LIVE" to etModel,
             "VOZ" to etVoice,
@@ -2634,6 +2640,9 @@ class MainActivity : AppCompatActivity() {
             widthFraction = 0.58f,
             maxWidthDp = 640
         ) {
+            val cleanDriver = etDriverName.text.toString().trim().ifBlank { "Luiz" }
+            prefs.driverDisplayName = cleanDriver
+            companionService?.geminiLiveManager?.userMemoryRepo?.updateDriverName(cleanDriver)
             prefs.geminiApiKey = etApiKey.text.toString()
             prefs.geminiLiveModel = etModel.text.toString()
             prefs.geminiLiveVoice = etVoice.text.toString()

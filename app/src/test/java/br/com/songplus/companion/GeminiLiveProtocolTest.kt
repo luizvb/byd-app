@@ -169,7 +169,7 @@ class GeminiLiveProtocolTest {
 
         val enriched = GeminiLiveProtocol.withSessionTools(base)
         assertEquals(1, base.length()) // input array not mutated
-        assertEquals(3, enriched.length())
+        assertEquals(4, enriched.length())
 
         val endDecl = enriched.getJSONObject(1)
         assertEquals(GeminiLiveProtocol.END_CONVERSATION_TOOL_NAME, endDecl.getString("name"))
@@ -185,9 +185,17 @@ class GeminiLiveProtocolTest {
             proactiveDecl.getJSONObject("parameters").getJSONObject("properties").getJSONObject("action").getString("type")
         )
 
+        val memoryDecl = enriched.getJSONObject(3)
+        assertEquals(GeminiLiveProtocol.USER_MEMORY_TOOL_NAME, memoryDecl.getString("name"))
+        assertEquals("OBJECT", memoryDecl.getJSONObject("parameters").getString("type"))
+        assertEquals(
+            "STRING",
+            memoryDecl.getJSONObject("parameters").getJSONObject("properties").getJSONObject("action").getString("type")
+        )
+
         // Calling again does not duplicate session tools
         val deduped = GeminiLiveProtocol.withSessionTools(enriched)
-        assertEquals(3, deduped.length())
+        assertEquals(4, deduped.length())
 
         // Server toolCall with parallel action + end_conversation parses cleanly
         val json = """
